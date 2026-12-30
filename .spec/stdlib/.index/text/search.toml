@@ -1,0 +1,11 @@
+description = "Full text search and indexing."
+
+[functions]
+edit_distance = "Count the least insertions, deletions and substitutions between sequences."
+suffix_index = "Build a suffix array and locate matching substrings."
+find = "Locate a substring or character and return its offset."
+find_last = "Search backwards from an optional upper bound."
+find_all = "Enumerate occurrences with an explicit overlap policy."
+starts_with = "Test for a prefix."
+ends_with = "Test for a suffix."
+scan = "Consume a run of characters satisfying a predicate."

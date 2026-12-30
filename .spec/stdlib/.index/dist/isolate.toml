@@ -1,0 +1,5 @@
+description = "Isolated concurrent workers."
+
+[functions]
+start = "Create an isolated context with explicit shared resources."
+transfer = "Move a supported value between execution contexts."

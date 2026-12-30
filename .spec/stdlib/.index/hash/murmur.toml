@@ -1,0 +1,10 @@
+description = "MurmurHash variants with optional seeds."
+
+[functions]
+murmur2_32 = "Compute a 32-bit MurmurHash2 value."
+murmur2_64a = "Compute the 64A variant of MurmurHash2."
+murmur2_64b = "Compute the 64B variant of MurmurHash2."
+murmur3_x86_32 = "Compute the 32-bit x86 variant of MurmurHash3."
+murmur3_x86_128 = "Compute the 128-bit x86 variant of MurmurHash3."
+murmur3_x64_128 = "Compute the 128-bit x64 variant of MurmurHash3."
+hash_integer = "Hash a 32- or 64-bit integer with a defined byte order and optional seed."

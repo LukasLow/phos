@@ -1,0 +1,1 @@
+description = "Attach to a scene and its UIKit window and report lifecycle, orientation and safe-area changes."

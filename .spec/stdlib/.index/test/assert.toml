@@ -1,0 +1,25 @@
+description = "Assertions for synchronous and asynchronous tests."
+
+[types]
+AssertionError = "An assertion failure with actual and expected values."
+Assert = "A set of assertions with configurable strict comparison and failure reporting."
+
+[functions]
+assert = "Check a condition and fail with a useful diagnostic."
+assert_equal = "Compare expected and actual values."
+assert_strict_equal = "Compare values without coercion."
+assert_deep_equal = "Compare nested values."
+assert_throws = "Require a call or expression to raise an expected error."
+assert_rejects = "Check that an async call rejects."
+assert_match = "Check that text matches a regular expression."
+assert_fail = "Raise an assertion failure."
+assert_not_equal = "Fail if the compared values are equal."
+assert_not_strict_equal = "Fail if the values are equal without coercion."
+assert_not_deep_equal = "Fail if nested values match structurally."
+assert_deep_strict_equal = "Compare nested values without coercion."
+assert_not_deep_strict_equal = "Reject a strict structural match."
+assert_partial_deep_strict_equal = "Require every expected nested member to match strictly while allowing additional members."
+assert_does_not_match = "Fail if the pattern matches the text."
+assert_does_not_throw = "Fail if a call raises an error."
+assert_does_not_reject = "Fail if an asynchronous operation rejects."
+assert_no_error = "Fail with the supplied error and its original diagnostic context."

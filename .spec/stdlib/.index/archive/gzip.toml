@@ -1,0 +1,6 @@
+description = "Gzip stream compression."
+
+[functions]
+read_header = "Inspect the member name, timestamp and optional fields."
+encode = "Wrap compressed data in a checksummed member."
+decode = "Validate member trailers and support concatenated members."

@@ -1,0 +1,8 @@
+description = "Detach and run as a service."
+
+[types]
+ServiceLifetime = "Lifetime controller for a hosted operating system service."
+
+[functions]
+notify = "Report readiness or shutdown to the service manager."
+run_as_service = "Run an application under the operating system service manager."

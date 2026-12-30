@@ -1,0 +1,8 @@
+description = "Runtime management and introspection."
+
+[functions]
+limits = "Inspect and adjust process resource limits."
+registry = "Read, enumerate and update system settings where supported."
+parallelism = "Estimate available processors and recommend worker counts from current load."
+runtime_info = "Inspect runtime version, path configuration, resource limits and process identity."
+runtime_hooks = "Inspect exception, tracing, profiling and shutdown hooks when provided by the runtime."

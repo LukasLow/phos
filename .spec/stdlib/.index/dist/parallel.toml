@@ -1,0 +1,10 @@
+description = "Data and task parallelism."
+
+[functions]
+map = "Run independent calls with a concurrency bound and ordering policy."
+reduce = "Combine partial results with an explicit identity."
+domain = "Run independent work with local storage, exit handlers and a joinable result."
+offload = "Check whether a target accepts a partitioned computation and report unsupported transfers or launch failures."
+
+[enums]
+ExecutionPolicy = "Choose sequential or parallel execution and whether independent iterations may be unsequenced."

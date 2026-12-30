@@ -1,0 +1,27 @@
+description = "Spawning and controlling processes."
+
+[types]
+Command = "An executable with argument, environment and stream configuration."
+Child = "A running child with a process identifier and owned pipes."
+ExitStatus = "Normal exit code or signal termination."
+
+[functions]
+on_exit = "Register cleanup to run before normal process termination."
+pipe = "Create linked handles for interprocess byte streams."
+wait_for_exit = "Register completion handlers and collect child exit information."
+spawn = "Launch a process with explicit inherited resources."
+exec = "Replace the current program image."
+wait = "Collect exit status with optional polling and timeout."
+output = "Capture output and errors without blocking on full pipes."
+terminate = "Request shutdown or force termination."
+exit = "End the current process with an exit status."
+quick_exit = "End the process after running only quick-exit callbacks."
+abort = "Request abnormal termination without normal exit callbacks."
+monitor = "Observe process termination and detach monitoring when no longer needed."
+communicate = "Exchange messages through a child process port and inspect its state."
+executable = "Resolve an executable using explicit search paths."
+current_id = "Read the current process identifier."
+resources = "Inspect process limits, parent identity, runtime parameters and resource usage."
+priority = "Read or change scheduling priority within the current permissions."
+spawn_actions = "Configure working directory, descriptor actions, process groups, signal handling and scheduling before launch."
+wait_status = "Inspect child exit cause, resource usage and termination signals."

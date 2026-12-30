@@ -1,0 +1,20 @@
+description = "IMAP mail access and folders."
+
+[types]
+Client = "An authenticated IMAP connection with selected mailbox state."
+Mailbox = "Mailbox name, flags and message counts."
+FetchItem = "A requested message attribute or body section."
+
+[functions]
+connect = "Open an IMAP connection and read the greeting."
+
+[methods.Client]
+login = "Authenticate to the IMAP server."
+select = "Select a mailbox for message operations."
+search = "Search selected messages using IMAP search criteria."
+fetch = "Fetch message metadata or body sections."
+append = "Append a message to a mailbox."
+store = "Change message flags."
+copy = "Copy messages to another mailbox."
+idle = "Wait for mailbox change notifications."
+logout = "Close the session."

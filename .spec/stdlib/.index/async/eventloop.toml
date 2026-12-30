@@ -1,0 +1,8 @@
+description = "Event loop and readiness notification."
+
+[functions]
+register = "Watch a descriptor, timer or callback for readiness."
+run_once = "Dispatch ready work within a time budget."
+wake = "Interrupt a blocked event loop from another thread."
+timer = "Schedule a delayed callback and return a cancellation handle."
+completion = "Deliver queued I/O completions, timers and cross-thread notifications with cancellation and shutdown handling."

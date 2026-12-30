@@ -1,0 +1,4 @@
+description = "Persistent immutable collections."
+
+[functions]
+freeze = "Prevent further mutations of a value."

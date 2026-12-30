@@ -1,0 +1,12 @@
+description = "Terminal control and ANSI sequences."
+
+[functions]
+size = "Query rows and columns and receive resize notifications."
+raw_mode = "Enable immediate key input and restore prior settings on exit."
+style = "Apply colors and attributes with capability detection."
+cursor = "Read or change cursor position and visibility."
+pseudo_terminal = "Open a pseudoterminal pair, manage the peer endpoint and report its device name."
+edit_line = "Read editable input with completion, screen refresh and bounded persistent history."
+progress = "Track nested progress, adjust totals and forward updates between processes."
+complete = "Offer context-sensitive completions for an input prefix."
+spawn_terminal = "Run a child process on a pseudoterminal and relay input, output and exit state."

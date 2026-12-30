@@ -1,0 +1,5 @@
+[alias]
+# Schnelle Iteration: Unit-Tests + das eine Integrations-Binary, ohne langsame (#[ignore]) Tests.
+soft = "test -p phos --lib --test suite"
+# Vollständig: alle Tests inkl. als langsam markierter Tests.
+slow = "test --workspace -- --include-ignored"

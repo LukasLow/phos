@@ -1,0 +1,5 @@
+description = "Isolated toolchain environments."
+
+[functions]
+create = "Create an isolated project environment."
+activate = "Select environment-specific tools and package paths for a process."

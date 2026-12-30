@@ -1,0 +1,23 @@
+description = "Composable paths for reading and updating nested fields and collections."
+
+[types]
+Path = "A sequence of selectors that can address one or several values."
+Field = "Typed field descriptor used for property access."
+
+[functions]
+field = "Construct a field descriptor."
+key = "Select a map key with an optional default for missing entries."
+require_key = "Select a map key or report a missing key."
+at = "Select a sequence element by index, counting negative indices from the end."
+require_at = "Select an element or report an out-of-range index."
+elem = "Select a tuple element by position."
+all = "Select every element of a sequence."
+values = "Select every value of a map."
+filter = "Select all elements matching a predicate."
+find = "Select the first element matching a predicate."
+slice = "Select a range of elements."
+get = "Read a path with a fallback for missing values."
+fetch = "Distinguish a missing value from a present value."
+require = "Read a path or report the missing component."
+get_and_update = "Return the selected result and the updated structure in one traversal."
+pop = "Return the removed value and the remaining structure."

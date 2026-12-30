@@ -1,0 +1,28 @@
+description = "Dense matrix and linear algebra."
+
+[types]
+Matrix = "A dense multidimensional numeric array with shape and storage layout."
+BitMatrix = "Packed Boolean matrix supporting indexed updates, row union, copying, population counts and set-bit traversal."
+SparseMatrix = "Store sparse vectors and matrices by index, including compressed columns and block diagonals."
+StructuredMatrix = "Represent diagonal, triangular, symmetric, Hermitian, banded or uniformly scaled operators."
+Factorization = "A reusable decomposition with selectable pivoting and dense or sparse storage."
+
+[functions]
+reshape = "Change dimensions without changing element order."
+transpose = "Exchange selected axes."
+multiply = "Compute the matrix product of compatible operands."
+sparse = "Construct sparse data from coordinates, diagonals or random samples."
+nonzeros = "Traverse stored entries and expose index ranges and values."
+prune = "Drop explicit zeros or values below a tolerance."
+permute = "Reorder rows and columns, including sparsity-preserving orderings."
+factorize = "Compute LU, QR, LQ, Cholesky, LDL, Hessenberg or Schur factors as applicable."
+solve = "Solve equations and least-squares problems from a matrix or reusable factors."
+spectrum = "Compute eigenvalues, eigenvectors and singular values for ordinary or generalized problems."
+properties = "Inspect rank, determinant, trace, norm, condition and structural properties."
+adjoint = "Form a conjugate transpose as a view or copy."
+inverse = "Compute an inverse or pseudoinverse with an explicit tolerance."
+products = "Compute dot, cross, outer and Kronecker products."
+accumulate = "Combine scaled vectors or matrix products into an existing destination."
+transform = "Compose, decompose and interpolate affine transforms, projections, rotations and coordinate frames."
+orthonormalize = "Build an orthonormal basis and report dependent inputs."
+cofactors = "Compute minors, cofactors, the adjugate and the inverse transpose when defined."

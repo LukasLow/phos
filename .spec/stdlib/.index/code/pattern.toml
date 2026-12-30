@@ -1,0 +1,4 @@
+description = "Structural pattern matching."
+
+[functions]
+pat = "Construct a pattern-matching expression."

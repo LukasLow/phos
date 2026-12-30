@@ -1,0 +1,5 @@
+description = "Cancellation and scoped request values."
+
+[functions]
+derive = "Create a child context carrying values, cancellation and a deadline."
+bind_callback = "Propagate a selected execution context to a callback and restore the caller’s context on exit."

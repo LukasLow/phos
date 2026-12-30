@@ -1,0 +1,9 @@
+description = "Server-sent event streams."
+
+[types]
+Event = "An event name, identifier, data lines and optional retry delay."
+
+[functions]
+parse = "Decode UTF-8 event streams across arbitrary chunk boundaries."
+format = "Serialize fields and delimit events with a blank line."
+resume = "Reconnect using the last event identifier."

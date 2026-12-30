@@ -1,0 +1,9 @@
+description = "Human readable printing of data structures."
+
+[functions]
+inspect = "Render nested values with depth limits and cycle detection."
+group = "Choose a compact or multiline representation within a width limit."
+indent = "Apply indentation to nested groups."
+wrap = "Break lines at word boundaries within a display width."
+document = "Compose grouped documents with indentation, break hints and width-sensitive formatting."
+literal = "Render escaped literals with parentheses determined by expression precedence."

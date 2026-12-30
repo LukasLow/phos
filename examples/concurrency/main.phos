@@ -1,0 +1,11 @@
+def double(value Int) -> Int:
+    return value * 2
+
+def main():
+    base := 20
+    start:
+        print("Hintergrund")
+    wait:
+        first := double(base)
+        second := double(base + 1)
+    print(first, second)

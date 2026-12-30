@@ -1,0 +1,8 @@
+description = "Traversal, connectivity, spanning trees, flow."
+
+[types]
+TopologicalSorter = "Build a dependency relation and emit keys in an order that places each dependency before its dependent."
+
+[functions]
+topological_sort = "Order nodes after their dependencies and identify cycles."
+add_dependency = "Record that one key must precede another in a topological ordering."

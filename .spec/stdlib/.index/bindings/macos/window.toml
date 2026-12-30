@@ -1,0 +1,1 @@
+description = "Manage AppKit windows and views on the main thread and translate backing scale and close requests."

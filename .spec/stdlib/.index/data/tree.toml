@@ -1,0 +1,4 @@
+description = "Tree-based data structures."
+
+[types]
+Treap = "Ordered map or set backed by a randomized search tree."

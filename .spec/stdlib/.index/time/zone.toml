@@ -1,0 +1,13 @@
+description = "Time zone database and conversion."
+
+[types]
+Zone = "A named time zone with offset transitions."
+
+[functions]
+load = "Read zone rules by identifier."
+offset_at = "Determine the applicable offset at an instant."
+resolve = "Return possible instants for missing, unique or repeated local times."
+convert = "Preserve an instant while changing its local representation."
+reload_local = "Refresh local timezone settings after an environment change."
+periods = "Find applicable timezone periods for a UTC instant or local wall time, preserving gaps and overlaps."
+embedded_database = "Resolve zones from supplied timezone data when the host database is unavailable."

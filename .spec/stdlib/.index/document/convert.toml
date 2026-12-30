@@ -1,0 +1,5 @@
+description = "Convert between document formats."
+
+[functions]
+document_parse = "Parse documentation markup into a document tree."
+documentation_render = "Render a document tree into an output format."

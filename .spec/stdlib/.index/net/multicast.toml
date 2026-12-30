@@ -1,0 +1,13 @@
+description = "IPv4 and IPv6 multicast group membership and delivery."
+
+[types]
+Membership = "A group, interface and optional source filter."
+
+[functions]
+listen = "Bind a datagram socket and join a multicast group."
+join = "Subscribe to a group, optionally for a specific source."
+leave = "Drop a group or source-specific membership."
+set_interface = "Choose the outgoing multicast interface."
+set_loopback = "Control delivery of locally sent multicast packets."
+set_hop_limit = "Set multicast IPv4 TTL or IPv6 hop limit."
+scope = "Identify how far a multicast address can reach."

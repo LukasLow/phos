@@ -1,0 +1,18 @@
+description = "Use the system SQLite library dynamically without embedding SQLite in the application."
+
+[types]
+Connection = "A handle to an open SQLite database."
+Statement = "A prepared SQLite statement with bound parameters."
+Blob = "A handle for incremental reads and writes to a database blob."
+
+[functions]
+version = "Report the version of the loaded SQLite library."
+open = "Open a SQLite database through the system library."
+close = "Release a database connection."
+prepare = "Compile SQL into a reusable statement."
+bind = "Bind a value to a statement parameter."
+step = "Advance to the next row or report completion."
+column = "Read a typed value from the current row."
+reset = "Reset a statement for another execution."
+finalize = "Release a prepared statement."
+register_function = "Register a callable SQL function on a connection."

@@ -1,0 +1,26 @@
+description = "Image decoding and encoding."
+
+[types]
+Image = "Pixel image with bounds, dimensions and color model."
+ImageMetadata = "Image format, dimensions and associated metadata."
+ImageFormat = "Supported raster image format."
+
+[functions]
+decode_image = "Decode an image from bytes or a stream."
+encode_image = "Encode an image to bytes or a stream."
+detect_format = "Identify an image format from its signature."
+resize_image = "Resize an image to requested dimensions."
+crop_image = "Extract a rectangular region from an image."
+decode_bmp = "Decode BMP image data."
+decode_gif = "Decode GIF frames and animation."
+decode_jpeg = "Decode JPEG image data."
+decode_png = "Decode PNG image data."
+decode_netpbm = "Decode PBM, PGM, PPM and PAM image data."
+decode_qoi = "Decode QOI image data."
+decode_tga = "Decode TGA image data."
+encode_gif = "Encode a GIF image or animation."
+encode_jpeg = "Encode a JPEG image with quality options."
+encode_png = "Encode PNG image data with compression options."
+encode_qoi = "Encode QOI image data."
+encode_tga = "Encode TGA image data."
+bng = "Read or write bounded BNG image data from a file, byte buffer or stream with configurable encoding options."

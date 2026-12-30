@@ -1,0 +1,12 @@
+description = "Weak references that do not own."
+
+[types]
+WeakMap = "Keyed associations that do not keep object keys alive, with lookup, insertion and deletion."
+WeakSet = "Unique object membership that does not keep members alive."
+WeakRef = "Non-owning reference with explicit dereference."
+FinalizationRegistry = "Register and unregister cleanup callbacks for objects after collection."
+Weak = "A non-owning handle to a value managed by another owner."
+
+[functions]
+upgrade = "Try to obtain an owning handle while the value is still alive."
+make_weak = "Create a weak handle from an owning reference."

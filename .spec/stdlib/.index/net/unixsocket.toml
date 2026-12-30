@@ -1,0 +1,22 @@
+description = "Local stream and datagram communication over Unix domain sockets."
+
+[types]
+Address = "A filesystem path or platform-supported abstract name."
+Socket = "A local stream or datagram endpoint."
+Listener = "A local endpoint accepting stream connections."
+
+[functions]
+connect = "Connect to a local socket address."
+listen = "Bind a local stream listener."
+bind_datagram = "Bind a local datagram endpoint."
+pair = "Create two connected local sockets."
+peer_credentials = "Read the peer process, user and group identifiers when supported."
+
+[methods.Listener]
+accept = "Accept a local stream."
+unlink_on_close = "Control removal of the bound socket path on close."
+
+[methods.Socket]
+send_handles = "Pass file descriptors alongside a message."
+receive_handles = "Receive descriptors with explicit ownership."
+credentials = "Inspect peer credentials when supported."

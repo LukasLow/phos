@@ -1,0 +1,11 @@
+description = "Durations and time arithmetic."
+
+[types]
+Duration = "A signed interval with explicit precision."
+
+[functions]
+convert = "Change units with checked rounding."
+parse = "Read a sequence of values and unit suffixes."
+format = "Render a duration with selected precision."
+add = "Combine intervals and detect overflow."
+scale = "Multiply or divide an interval by a scalar."

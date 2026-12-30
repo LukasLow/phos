@@ -1,0 +1,14 @@
+description = "Higher order type abstractions."
+
+[types]
+Functor = "A type abstraction that supports applying a function to values in a context."
+
+[functions]
+map = "Apply a function to a value while preserving its type context."
+sequence = "Evaluate or transpose a sequence of computations in a type context."
+traverse_both = "Transform both sides of a two-parameter structure while threading state in either direction."
+lift_io = "Lift an I/O action into a compatible computation."
+zip_contexts = "Pair corresponding values from compatible computations."
+apply = "Apply a contextual function to contextual arguments."
+flatten = "Combine two nested levels of a computation."
+bind = "Chain a computation with the next operation determined by its result."

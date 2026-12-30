@@ -1,0 +1,12 @@
+description = "Database connections and pooling."
+
+[types]
+SqlRows = "Cursor over rows returned by a database query."
+SqlResult = "Result metadata from a database execution."
+
+[functions]
+scan_row = "Read the current SQL row into destination values."
+set_connection_limits = "Configure database connection pool limits."
+database_stats = "Read connection pool statistics."
+ping_database = "Check that a database connection is responsive."
+transaction_scope = "Coordinate enlisted operations, isolation, timeout, completion and rollback with explicit uncertain outcomes."

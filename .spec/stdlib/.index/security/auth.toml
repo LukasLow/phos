@@ -1,0 +1,8 @@
+description = "Authentication primitives."
+
+[types]
+Principal = "Claims, identities, and principals used to represent authenticated users."
+
+[functions]
+negotiate = "Exchange authentication tokens for a named service and report negotiated identity and protection level."
+credentials_file = "Read machine-specific login records with path and line diagnostics and redact credentials in errors."

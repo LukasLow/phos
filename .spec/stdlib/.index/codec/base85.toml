@@ -1,0 +1,14 @@
+description = "ASCII85, Base85 and Z85 binary-to-text encodings."
+
+[enums]
+Variant = "Select the ASCII85, Base85 or Z85 alphabet and framing rules."
+
+[constants]
+ascii85_alphabet = "Character set for ASCII85."
+base85_alphabet = "Character set for Base85."
+z85_alphabet = "Character set for Z85."
+
+[functions]
+encode = "Encode four-byte groups with explicit final-group handling."
+decode = "Decode text with variant-specific whitespace and framing rules."
+validate = "Reject invalid digits, overflowing groups and invalid Z85 lengths."

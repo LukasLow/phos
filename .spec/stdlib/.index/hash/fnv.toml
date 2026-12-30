@@ -1,0 +1,6 @@
+description = "Fowler–Noll–Vo hashes with 32-, 64- or 128-bit output."
+
+[functions]
+fnv1 = "Multiply before mixing each input byte."
+fnv1a = "Mix each input byte before multiplying."
+extend = "Continue from a previous result with the same variant and width."

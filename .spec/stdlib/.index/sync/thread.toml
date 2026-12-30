@@ -1,0 +1,14 @@
+description = "Operating system threads."
+
+[types]
+Thread = "A running thread with an identifier and join handle."
+
+[functions]
+spawn = "Launch work with a selected name and stack size."
+join = "Wait for completion and retrieve the result or failure."
+detach = "Release the join handle without stopping execution."
+yield_now = "Allow another runnable thread to proceed."
+local = "Access state confined to the current thread."
+join_all = "Wait for every thread and collect their outcomes."
+is_finished = "Inspect thread completion without joining."
+inspect = "Enumerate thread identities, names, execution states and pending failures where supported."

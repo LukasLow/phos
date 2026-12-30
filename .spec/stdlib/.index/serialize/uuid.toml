@@ -1,0 +1,12 @@
+description = "Unique identifier generation."
+
+[types]
+UUID = "A 128-bit identifier with version and variant fields."
+UUIDs = "UUID construction and parsing utilities."
+
+[functions]
+variant = "Inspect the identifier layout and version fields."
+parse = "Parse a canonical or compact identifier."
+format = "Render a hyphenated or compact identifier."
+from_bytes = "Read a fixed-width identifier using a specified byte order."
+generate = "Create an identifier using a selected version."

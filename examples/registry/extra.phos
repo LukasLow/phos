@@ -1,0 +1,5 @@
+from .tools import route
+
+@route(GET, "/status")
+def status():
+    print("ready")

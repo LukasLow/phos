@@ -1,0 +1,5 @@
+description = "Temporary files and directories."
+
+[functions]
+create = "Open a uniquely named temporary file with restricted permissions."
+directory = "Create a temporary directory with scoped cleanup."

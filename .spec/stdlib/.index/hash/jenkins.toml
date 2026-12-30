@@ -1,0 +1,4 @@
+description = "Jenkins hashes for byte sequences."
+
+[functions]
+one_at_a_time = "Mix input bytes sequentially and finalize the Jenkins one-at-a-time hash."

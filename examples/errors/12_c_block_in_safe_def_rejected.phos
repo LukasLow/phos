@@ -1,0 +1,7 @@
+# `c(...)`-Block in normaler (sicherer) `def` ist verboten!
+
+def sneaks_c() -> Int:
+    return c() -> Int { return 42; }
+
+def main():
+    print(sneaks_c())

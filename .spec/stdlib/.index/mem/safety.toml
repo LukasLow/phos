@@ -1,0 +1,8 @@
+description = "Runtime safety and bounds checking."
+
+[functions]
+replace = "Move a new value into valid storage and return the previous value."
+swap = "Exchange two compatible values while preserving initialization."
+reinterpret = "Check layout and validity requirements before viewing compatible storage as another type."
+volatile_access = "Perform a volatile read or write without promising thread synchronization."
+borrow_raw = "Form bounded string or slice views only while the backing storage remains valid."

@@ -1,0 +1,16 @@
+description = "First class functions."
+
+[types]
+Function = "Callable value supporting invocation with an explicit receiver, argument list and bound receiver or arguments."
+
+[functions]
+partial = "Bind selected arguments and return a callable for the rest."
+bind = "Create a callable by fixing one or more arguments."
+compose = "Combine callable values so one result feeds another."
+constant = "Return a callable that ignores its input."
+flip = "Swap the first two arguments of a function."
+identity_function = "Return the supplied value unchanged."
+negate = "Invert a predicate."
+protect = "Run cleanup even if a call fails."
+capture = "Bind a snapshot of named values to a closure."
+memoize = "Cache a computed value with an explicit key and lifetime policy."

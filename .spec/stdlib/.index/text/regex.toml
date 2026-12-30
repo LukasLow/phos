@@ -1,0 +1,16 @@
+description = "Regular expression matching and capture."
+
+[types]
+Pattern = "A compiled expression with matching flags."
+Match = "A matched span and named or numbered capture groups."
+RegExp = "Compile and inspect regular expressions, test strings, retrieve matches and escape literal pattern text."
+Regex = "Regular expression with capture and match configuration."
+
+[functions]
+compile = "Parse and validate an expression with syntax error positions."
+find = "Return the first match starting at a given offset."
+find_all = "Iterate matches with progress across empty spans."
+captures = "Return optional submatches with offsets."
+replace = "Expand captures or invoke a replacement callback."
+split = "Split text at matched separators."
+escape = "Quote literal text for use in a pattern."

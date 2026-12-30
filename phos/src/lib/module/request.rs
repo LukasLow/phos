@@ -1,0 +1,68 @@
+use super::{Result, version};
+use crate::manifest::valid_name;
+#[derive(Clone, Debug)]
+pub(super) struct Request {
+    pub(super) id: String,
+    pub(super) version: String,
+}
+impl Request {
+    pub(super) fn from_cli(spec: &str) -> Result<Self> {
+        let Some(id) = spec.strip_suffix("@latest") else {
+            return Self::parse(spec);
+        };
+        if id.contains('@') {
+            return Err(format!("Ungültige Paketquelle: {spec}").into());
+        }
+        Self::parse(id)
+    }
+
+    pub(super) fn parse(spec: &str) -> Result<Self> {
+        let (id, v) = match spec.split_once('@') {
+            Some((id, v)) if version::group(v).is_some() => (id, v),
+            None => (spec, ""),
+            _ => return Err(format!("Ungültige SemVer-Version: {spec}").into()),
+        };
+        let (source, name) = id
+            .split_once('#')
+            .ok_or("Erwartet Quelle#Paket[@Version]")?;
+        let host = source.split('/').next().unwrap();
+        if !valid_name(name)
+            || !host.contains('.')
+            || !host.split('.').all(|p| {
+                !p.is_empty()
+                    && !p.starts_with('-')
+                    && !p.ends_with('-')
+                    && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+            || !source.split('/').all(|s| {
+                !matches!(s, "" | "." | "..")
+                    && !s.eq_ignore_ascii_case(".git")
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        {
+            return Err(format!("Ungültige Paketquelle: {spec}").into());
+        }
+        Ok(Self {
+            id: id.into(),
+            version: v.into(),
+        })
+    }
+    pub(super) fn key(&self) -> String {
+        format!("{}@{}", self.id, version::group(&self.version).unwrap())
+    }
+    pub(super) fn name(&self) -> &str {
+        self.id.split_once('#').unwrap().1
+    }
+}
+impl std::fmt::Display for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}{}{}",
+            self.id,
+            if self.version.is_empty() { "" } else { "@" },
+            self.version
+        )
+    }
+}

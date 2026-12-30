@@ -1,0 +1,4 @@
+def main():
+    LIMIT := 10
+    LIMIT = 20
+    print(LIMIT)

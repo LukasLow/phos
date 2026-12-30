@@ -1,0 +1,12 @@
+type Color one:
+    Red
+    Green
+    Black
+
+def label(color Color) -> Str:
+    return match color:
+        Color.Red: "rot"
+        Color.Green: "gruen"
+
+def main():
+    print(label(Color.Red))

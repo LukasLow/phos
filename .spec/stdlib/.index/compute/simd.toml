@@ -1,0 +1,23 @@
+description = "Portable vector operations independent of processor instructions."
+
+[types]
+Vector = "A fixed number of integer or floating-point lanes."
+Mask = "One selection bit per lane."
+
+[functions]
+splat = "Broadcast a value to every lane."
+load = "Read a full vector or a bounded tail with explicit inactive values."
+store = "Write only the requested lanes within the destination."
+lane = "Read or replace a lane by checked index."
+arithmetic = "Apply lane-wise arithmetic, including saturating integer operations and fused multiply-add."
+bits = "Apply logical operations, shifts, rotations, bit counts and carryless products."
+round = "Round, truncate or take the floor or ceiling of each lane."
+roots = "Compute square roots and distinguish exact from approximate reciprocal operations."
+convert = "Change lane width or numeric type with explicit overflow and rounding rules."
+reinterpret = "Reshape bits without changing total width."
+compare = "Compare lanes and return a mask."
+select = "Choose lanes from two vectors using a mask."
+search = "Count or locate matching lanes and test any, all or none."
+shuffle = "Permute, interleave, split or join lanes with checked indices."
+reduce = "Combine lanes by sum, minimum, maximum or a selected operation."
+dot = "Accumulate products across corresponding lanes or lane pairs."

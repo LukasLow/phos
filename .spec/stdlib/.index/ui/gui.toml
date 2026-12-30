@@ -1,0 +1,27 @@
+description = "Graphical user interfaces."
+
+[types]
+Widget = "Interactive graphical interface element."
+Window = "Top-level graphical window."
+Canvas = "A retained drawing surface with selectable objects, layers, coordinate transforms and undo history."
+
+[functions]
+create_window = "Create a top-level window."
+run_event_loop = "Dispatch interface events until the application exits."
+create_widget = "Create a widget with configuration options."
+configure_widget = "Update widget configuration."
+destroy_widget = "Release a widget and its child widgets."
+bind_ui_event = "Bind a callback to an interface event."
+show_dialog = "Display a modal dialog and return its result."
+show_notification = "Display a desktop notification."
+show_system_tray_icon = "Create and manage a system tray icon."
+render_canvas = "Draw shapes and images on a canvas."
+create_text_widget = "Create an editable or read-only text widget."
+choose_file = "Open native file, directory or save dialogs with filters and optional multiple selection."
+layout = "Arrange children in rows, columns, grids or explicit positions with scaling and resize behavior."
+focus = "Manage focus order, selection, keyboard shortcuts and accessibility labels."
+observe = "Bind widget state to a typed value and report edits, validation failures and disposal."
+controls = "Compose menus, text editors, trees, selection lists, numeric controls and scrollable panels."
+draw = "Draw paths, shapes, text and images with transforms, clipping and fill rules."
+animate = "Schedule cancellable redraws, pointer interactions and keyboard actions on the application loop."
+styles = "Apply themes, fonts, colors and state-dependent property values."

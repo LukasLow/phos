@@ -1,0 +1,8 @@
+description = "Heterogeneous product types."
+
+[types]
+Tuple = "Heterogeneous fixed-arity product values with positional access, conversion, append/insert/delete, comparison, and tuple construction from an argument sequence."
+
+[functions]
+product = "Enumerate the Cartesian product of tuple components."
+sum = "Combine tuple components using the language-defined numeric addition operation."

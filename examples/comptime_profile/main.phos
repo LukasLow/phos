@@ -1,0 +1,42 @@
+# Beispiel fuer Thema 2b: `comptime if` + eingebautes Modul `build`
+# - Top-Level `comptime if` waehlt das aktive Routing-Modul je Profil (`dev` vs `prod`/sonstige)
+# - Inaktiver `build:OS == "windows"`-Zweig mit fehlendem Modul stoert macOS/Linux-Builds nicht
+# - `comptime if` in Funktionen entfernt inaktive Zweige vor Codegen (Zero-Cost)
+# - `build:profile`, `build:OS` und `build:ARCH` sind auch als normale Werte nutzbar
+
+import build
+
+comptime if build:profile == "dev":
+    from .routing_dev import route
+else:
+    from .routing_prod import route
+
+comptime if build:OS == "windows":
+    from .socket_windows_only import unused_windows_hook
+
+def platform_label() -> Str:
+    comptime if build:OS == "macos" and build:ARCH == "arm64":
+        return "apple-silicon-macos"
+    else:
+        comptime if build:OS == "macos":
+            return "intel-macos"
+        else:
+            comptime if build:OS == "linux":
+                return "linux-native"
+            else:
+                return build:OS + "-" + build:ARCH
+
+def main():
+    comptime if build:profile == "dev":
+        mode_banner := "mode: development (debug routes enabled)"
+    else:
+        comptime if build:profile == "staging":
+            mode_banner := "mode: staging (pre-release)"
+        else:
+            mode_banner := "mode: production (optimized)"
+
+    print(mode_banner)
+    print("route:", route("/health"))
+    print("profile:", build:profile)
+    print("target:", build:OS, build:ARCH)
+    print("platform:", platform_label())

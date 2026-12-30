@@ -1,0 +1,5 @@
+description = "YAML parsing and serialization."
+
+[functions]
+parse = "Read one or more documents with configurable scalar resolution."
+encode = "Emit nested mappings, sequences and scalars."

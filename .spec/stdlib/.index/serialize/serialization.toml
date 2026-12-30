@@ -1,0 +1,13 @@
+description = "Encoding of structured values."
+
+[traits]
+Encoder = "Write fields and nested values into a selected representation."
+Decoder = "Read typed fields and apply defaults for omitted values."
+
+[functions]
+serialize = "Encode a value graph with an explicit reference policy."
+deserialize = "Reconstruct a value while validating tags and size limits."
+register_type = "Register custom constructors and text or binary codecs for named types."
+append = "Encode directly into an existing destination buffer."
+inspect_stream = "List serialized operations and remove redundant records without instantiating values."
+transfer = "Pass ownership of selected buffers when serializing a graph and reject incompatible stream versions."

@@ -1,0 +1,26 @@
+description = "Hashing for tables, fast fingerprints and checksums."
+
+[ideas.types]
+Hasher = "Incremental state for a selected algorithm."
+Seed = "An initial value for reproducible or randomized hashing."
+Strategy = "Matching hash and equality rules for values, references or bounded structural comparisons."
+
+[ideas.traits]
+Hash = "Feed a value into a hasher consistently with its equality rules."
+
+[ideas.functions]
+hash_bytes = "Hash a byte sequence in one pass."
+hash_identity = "Hash reference identity independently of contents."
+hash_value = "Hash a structured value using a selected strategy."
+random_seed = "Create a fresh seed for a hash table."
+fingerprint = "Compute a reproducible fingerprint for text, a file or a sequence of component fingerprints."
+
+[ideas.methods.Hasher]
+update = "Accumulate another chunk of input."
+finish = "Read the current result without consuming the state."
+reset = "Return to the initial state."
+clone = "Continue independently from the same input prefix."
+size = "Report the output width in bytes."
+block_size = "Report the preferred input block size."
+save = "Serialize resumable state when supported."
+restore = "Resume from compatible state after checking its format."

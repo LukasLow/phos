@@ -1,0 +1,13 @@
+description = "Parallel functions executed over a grid of workgroups."
+
+[types]
+Kernel = "An executable entry point with typed resource bindings and specialization constants."
+Grid = "Workgroup counts and local dimensions for a dispatch."
+
+[functions]
+prepare = "Validate an entry point and specialize it for the selected device."
+bind = "Check buffers, images, parameters and access modes against the kernel signature."
+dispatch = "Run a checked grid and return a completion event."
+coordinates = "Read global, workgroup and local invocation coordinates."
+barrier = "Synchronize participating invocations with a defined memory scope."
+atomic = "Perform supported indivisible operations with explicit visibility and ordering."

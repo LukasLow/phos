@@ -1,0 +1,15 @@
+description = "Multidimensional numeric data and operations over typed buffers."
+
+[types]
+Tensor = "An owned array with a shape, element type and storage layout."
+TensorView = "A read-only or writable view with checked dimensions, offset and strides."
+
+[functions]
+view = "Borrow a compatible region of storage without copying."
+slice = "Select ranges along one or more axes."
+reshape = "Change shape while preserving element count and layout compatibility."
+permute = "Reorder axes by changing the view's strides."
+broadcast = "Expand compatible singleton dimensions without duplicating storage."
+map = "Apply an element-wise operation to compatible inputs."
+reduce = "Combine values along selected axes with an explicit identity."
+copy = "Materialize a view into separate storage with a requested layout."

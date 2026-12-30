@@ -1,0 +1,6 @@
+description = "Terminal user interfaces."
+
+[functions]
+window = "Create a drawable region with clipping and refresh control."
+panel = "Stack and reorder overlapping windows."
+edit = "Handle text entry with cursor movement and deletion."

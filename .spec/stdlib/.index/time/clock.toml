@@ -1,0 +1,15 @@
+description = "Clocks, durations and instants."
+
+[types]
+MonoTime = "Monotonic timestamp for elapsed-time measurement."
+
+[functions]
+monotonic = "Read an instant suitable for measuring elapsed time."
+wall = "Read system time relative to an epoch."
+resolution = "Report the smallest observable clock interval."
+elapsed = "Measure time between compatible instants."
+cpu_time = "Measure CPU time for a process or thread."
+sleep_until = "Suspend until an absolute deadline on a selected clock."
+set_wall = "Adjust a supported system clock when permission allows."
+timer = "Arm, inspect or cancel an interval timer and report missed expirations."
+cpu_resolution = "Report CPU clock precision or an unavailable clock."

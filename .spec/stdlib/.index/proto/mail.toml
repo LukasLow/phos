@@ -1,0 +1,18 @@
+description = "SMTP, IMAP and POP3."
+
+[types]
+Address = "A parsed mailbox address with display name and local/domain parts."
+Message = "An email envelope and MIME encoded content."
+
+[functions]
+mailbox = "Iterate messages in an on-disk mailbox and preserve message boundaries."
+parse_message = "Decode folded headers and nested MIME body parts."
+write_message = "Serialize a message with an explicit character set and transfer encoding."
+walk_parts = "Traverse multipart messages and attachments."
+encode_header = "Encode non-ASCII header fields without splitting multibyte characters."
+parse_date_time = "Parse a mail timestamp including its numeric zone offset."
+parse_address = "Parse a mailbox address or address list."
+format_address = "Format a mailbox address for message headers."
+make_message_id = "Create a globally unique message identifier."
+parse_date = "Parse an email date header with its timezone offset."
+mime_message = "Construct multipart mail with typed attachments, character sets, transfer encodings and header policies."

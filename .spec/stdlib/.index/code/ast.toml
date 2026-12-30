@@ -1,0 +1,14 @@
+description = "Abstract syntax tree."
+
+[functions]
+parse = "Build a syntax tree with source locations."
+walk = "Visit child nodes in structural order."
+rewrite = "Replace selected subtrees while preserving unaffected nodes."
+visit_node = "Traverse or transform syntax nodes."
+extract_records = "Read named record declarations and their fields from source."
+cursor_context = "Describe the syntax around an editor position, including incomplete expressions."
+clone = "Copy a syntax subtree independently."
+declarations = "List nested classes, functions, parents and source locations without executing the module."
+
+[types]
+Builder = "Construct typed declarations, patterns, calls, loops, matches and closures while retaining source locations."

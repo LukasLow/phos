@@ -1,0 +1,5 @@
+description = "CityHash for byte sequences."
+
+[functions]
+city32 = "Compute a 32-bit CityHash value."
+city64 = "Compute a 64-bit CityHash value with zero, one or two seeds."

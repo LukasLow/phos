@@ -1,0 +1,10 @@
+description = "Preconditions and postconditions."
+
+[functions]
+precondition = "Check a condition before entering an operation."
+postcondition = "Verify an outcome before returning to the caller."
+assert = "Check a condition and raise on failure."
+invariant = "Require a condition to hold across state changes in every build mode."
+old = "Refer to the value before the operation in a postcondition."
+forall = "Require a predicate for every element."
+exists = "Require a predicate for at least one element."

@@ -1,0 +1,58 @@
+use super::target::Target;
+use phos::cache::resolve_cache_dir;
+use phos::comptime::{BuildContext, NativeLto};
+use phos::driver::{CompileError, Driver};
+use std::process::ExitCode;
+
+pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|quelle#paket[@version]> [-p profil] [--lto off|thin] [-- argumente...]
+Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
+Importierte Module behalten die Endung .phos.
+
+Baut und startet das Programm an def main(). Nach -- folgen die Argumente
+für das Programm. Prüfe vor dem Start, welche Daten es lesen oder ändern kann.
+
+    phos run ./main.phos
+    phos run meinproj/main -p prod -- eins zwei
+
+Für einzelne Skripte genügt ein Dateipfad. Ohne phos.toml bildet der
+Dateiordner die Wurzel für relative Importe. Ein Projektname oder externe
+Abhängigkeiten im Quelltext erfordern ein Manifest. Phos erzeugt dafür
+kein Hilfsmanifest. Gleichnamige Skripte in verschiedenen Ordnern haben
+eigene Cacheeinträge.
+
+Für lokale Prod-Programme gilt ThinLTO wie bei phos build. Externe Quellen
+akzeptieren keine --lto-Option. Sie können nativen Code ausführen. Verwende
+nur vertrauenswürdige Pakete. Zur Quellangabe siehe phos skill packages."##;
+
+pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError> {
+    let target = Target::parse("run", args)?;
+    let artifact = if !target.file
+        && target.path.to_string_lossy().contains('#')
+        && !(phos::source::is_source(target.path) && target.path.is_file())
+    {
+        if target.lto.is_some() {
+            return Err(CompileError::Frontend(
+                "--lto unterstützt nur lokale Prod-Programmziele.\n".into(),
+            ));
+        }
+        let cache = resolve_cache_dir().map_err(|e| CompileError::Io(e.to_string()))?;
+        let (_, graph) = phos::packages::external(&cache, &target.path.to_string_lossy())
+            .map_err(|e| CompileError::Frontend(format!("Fehler: {e}\n")))?;
+        let ctx = BuildContext::for_host(target.profile.or(graph.profile()).unwrap_or("dev"));
+        let entry = graph.entry().to_owned();
+        Driver::with_cache_dir(cache)?.leased_executable(&entry, Some(graph), &ctx, None)?
+    } else {
+        let ctx = target.context("run")?;
+        Driver::new()?
+            .with_file_target(target.file)
+            .with_default_prod_lto(NativeLto::Thin)
+            .leased_executable(target.path, None, &ctx, None)?
+    };
+    let status = std::process::Command::new(artifact.path())
+        .args(forward)
+        .status()
+        .map_err(|e| CompileError::Io(e.to_string()))?;
+    Ok(ExitCode::from(
+        status.code().and_then(|n| n.try_into().ok()).unwrap_or(1),
+    ))
+}

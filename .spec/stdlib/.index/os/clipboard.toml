@@ -1,0 +1,5 @@
+description = "System clipboard access."
+
+[functions]
+read_text = "Read the current clipboard as text."
+write_text = "Replace clipboard content with text."

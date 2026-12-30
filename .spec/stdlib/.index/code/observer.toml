@@ -1,0 +1,9 @@
+description = "Publish and subscribe notification."
+
+[types]
+Observable = "A subscribable stream with mapping, filtering, partitioning and disposable subscriptions."
+
+[functions]
+dispatch = "Send events synchronously, asynchronously or with acknowledgment."
+handlers = "Attach, replace or detach monitored handlers and stream their events."
+track_changes = "Observe property, collection, validation and edit events, including cancellation and rollback."

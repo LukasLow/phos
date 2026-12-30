@@ -1,0 +1,13 @@
+description = "Storage shared or transferred between a host and a compute device."
+
+[types]
+Buffer = "Owned storage with byte length, alignment and usage permissions."
+View = "A bounded region that borrows storage from a buffer."
+
+[functions]
+allocate = "Reserve storage after checking size, alignment and device limits."
+slice = "Create a checked subrange without copying."
+copy = "Transfer a range between compatible buffers and report completion."
+map = "Borrow host-visible bytes after pending writes complete."
+unmap = "End host access and publish writes before device use."
+release = "Release storage once all views and queued uses have ended."

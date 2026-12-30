@@ -1,0 +1,9 @@
+description = "Optional dynamic bindings to libcurl for network transfers."
+
+[functions]
+version = "Inspect supported protocols and transfer features."
+transfer = "Configure a transfer with URL, headers, body, timeouts, redirects and progress callbacks."
+multipart = "Build a MIME body from fields, streams or files."
+perform = "Run a transfer and inspect status, response and timing information."
+multi = "Drive concurrent transfers with polling, cancellation and completion events."
+close = "Release handles, callbacks, request lists and attached buffers in ownership order."

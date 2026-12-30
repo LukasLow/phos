@@ -1,0 +1,9 @@
+description = "Lazy range and view types."
+
+[types]
+Range = "Half-open and inclusive bounded ranges, one-sided ranges, range iterators, and lazy range views."
+
+[functions]
+contains = "Test whether a value lies within a range."
+intersect = "Compute the overlap of two ranges when an overlap exists."
+index_offset = "Map a bounded index to an offset and check range membership."

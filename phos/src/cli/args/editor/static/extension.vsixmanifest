@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+<Metadata>
+<Identity Language="en-US" Id="phos-lang" Version="@VERSION@" Publisher="phos"/>
+<DisplayName>Phos Language Support</DisplayName>
+<Description xml:space="preserve">Syntax highlighting, indentation and file icons for Phos.</Description>
+<Categories>Programming Languages</Categories>
+<Properties>
+<Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.82.0"/>
+<Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui,workspace"/>
+<Property Id="Microsoft.VisualStudio.Code.ExecutesCode" Value="false"/>
+</Properties>
+<Icon>extension/icons/phos-128.png</Icon>
+</Metadata>
+<Installation>
+<InstallationTarget Id="Microsoft.VisualStudio.Code"/>
+</Installation>
+<Dependencies/>
+<Assets>
+<Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icons/phos-128.png" Addressable="true"/>
+</Assets>
+</PackageManifest>

@@ -1,0 +1,19 @@
+description = "Long-running background work managed within an application."
+
+[ideas.types]
+Service = "A background task with an explicit lifetime and readiness state."
+Registry = "Partitioned service names with optional metadata, key ownership and scoped registration."
+ServiceProvider = "Resolve dependencies by key or type with explicit ownership and lifetime."
+
+[ideas.functions]
+start = "Start a service once and return a handle to its running instance."
+ready = "Signal that initialization has completed and work can begin."
+status = "Report whether the service is starting, ready, stopping, stopped or failed."
+stop = "Request cooperative shutdown and allow pending work to finish within a deadline."
+join = "Wait for termination and return the outcome or failure."
+lookup = "Select live service instances by name or metadata."
+register = "Register or update a name under a lock and remove it when the owner stops."
+dispatch = "Send a request to matching registered instances and report missing destinations."
+on_failure = "Choose whether a failed background task stops the host or is handled by its supervisor."
+scope = "Create a dependency scope and release its owned instances when it ends."
+resolve = "Validate constructor dependencies and resolve optional or required instances."

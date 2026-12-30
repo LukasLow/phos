@@ -1,0 +1,10 @@
+description = "ZIP archive reading and writing."
+
+[functions]
+open = "Read the central directory and locate entries by name."
+read = "Decode an entry and verify its checksum."
+write = "Add compressed or stored data with optional comments and timestamps."
+finish = "Write the central directory and finalize the archive."
+application = "Package a runnable archive with a chosen entry point and optional interpreter header."
+module = "Discover source, packages and resources inside an archive and invalidate cached entries when it changes."
+parts = "Inspect package part URIs, metadata, relationships and compression or encryption settings."

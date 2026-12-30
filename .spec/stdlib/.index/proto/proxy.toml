@@ -1,0 +1,13 @@
+description = "Forward and reverse proxies."
+
+[types]
+Proxy = "An upstream proxy endpoint and authentication policy."
+ForwardProxy = "A proxy that routes client requests to origin servers."
+ReverseProxy = "A gateway that forwards requests to configured backends."
+
+[functions]
+from_environment = "Select proxy settings from standard environment variables."
+connect_tunnel = "Establish a CONNECT tunnel through an HTTP proxy."
+forward = "Forward an HTTP request while preserving proxy semantics."
+reverse = "Create a reverse proxy for a target origin."
+bypass = "Check whether a host matches configured proxy exclusions."

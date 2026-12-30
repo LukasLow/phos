@@ -1,0 +1,6 @@
+description = "Text and sequence diffing."
+
+[functions]
+compare = "Compute matching blocks and insertion, removal and replacement spans."
+unified = "Render a patch with configurable context lines."
+similarity = "Score sequence similarity and select close matches."

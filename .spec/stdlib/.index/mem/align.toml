@@ -1,0 +1,5 @@
+description = "Memory alignment control and inspection."
+
+[functions]
+align_up = "Advance a size or address to the next valid boundary."
+is_aligned = "Check whether an address meets a type's alignment."

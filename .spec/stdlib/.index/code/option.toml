@@ -1,0 +1,14 @@
+description = "Optional and result values instead of null."
+
+[types]
+Option = "A value that is either present or absent."
+Either = "A value carrying one of two alternatives, commonly success or failure."
+
+[functions]
+is_present = "Distinguish an available value from an empty option."
+map = "Transform a present or successful value."
+and_then = "Chain a computation that may produce an absent or failed value."
+unwrap_or = "Return the contained value or a supplied fallback."
+from_option = "Construct a field patch from an optional value."
+into_option = "Convert a field patch to an optional value."
+lift = "Apply arithmetic, comparisons or conversions to optional operands with explicit missing-value behavior."

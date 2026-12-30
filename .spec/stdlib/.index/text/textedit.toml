@@ -1,0 +1,6 @@
+description = "Text buffer editing primitives."
+
+[functions]
+insert = "Insert text at a valid character boundary."
+remove = "Delete a checked span."
+apply = "Apply nonoverlapping edits against a common snapshot."

@@ -1,0 +1,24 @@
+description = "Collections, shared operations and structured data."
+
+[ideas.types]
+Queue = "FIFO queues with enqueue, dequeue, front/back access, bulk insertion, and capacity management."
+Stack = "LIFO collections with push, pop, top/peek, traversal, and sequence conversion."
+PriorityQueue = "Heap-backed priority queues with push, peek, pop, priority repair, removal, and reserve operations."
+Ring = "Circular doubly linked lists with traversal, movement, linking, and unlinking."
+Buffer = "Resizable byte and typed buffers with indexed reads/writes, append, slicing, copying, conversion, and truncation."
+ImmutableCollection = "Persistent arrays, lists, queues, stacks, sets, and dictionaries with builder-based construction."
+
+[ideas.functions]
+compare = "Order two collections lexicographically."
+group_by = "Group sequence or array values by a key function."
+partition = "Split a collection into values that satisfy a predicate and values that do not."
+retain = "Remove elements that fail a predicate while retaining the collection storage where supported."
+reserve = "Prepare collection capacity for later insertions."
+push = "Insert an element into the heap or sequence."
+pop = "Remove the next heap or list element."
+from_array = "Construct a collection from an array."
+reverse = "Reverse iteration or sequence order."
+
+[ideas.methods.PriorityQueue]
+peek = "Inspect the next item without removing it."
+repair = "Restore heap order after a priority change."

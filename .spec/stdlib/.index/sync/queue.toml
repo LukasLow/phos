@@ -1,0 +1,6 @@
+description = "FIFO, priority and blocking queues."
+
+[functions]
+put = "Enqueue work subject to a capacity limit."
+take = "Remove a work item, optionally waiting for availability."
+complete = "Acknowledge a finished item and wake joiners."

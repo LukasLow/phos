@@ -1,0 +1,4 @@
+description = "Text carrying attributes for each range."
+
+[types]
+StyledText = "Annotated text, characters and buffers with named styles, themes and markup rendering."

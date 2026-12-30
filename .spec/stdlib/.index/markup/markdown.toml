@@ -1,0 +1,5 @@
+description = "Markdown parsing and rendering."
+
+[functions]
+parse = "Build a tree of blocks, inline content and links."
+render = "Convert a document to formatted output with an explicit HTML policy."

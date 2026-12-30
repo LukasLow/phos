@@ -1,0 +1,23 @@
+description = "String formatting and interpolation."
+
+[types]
+Spec = "Field width, fill, alignment, sign, radix and precision."
+
+[traits]
+Formatter = "Write a value to a formatting destination under a field specification."
+
+[functions]
+tabulate = "Align tab-separated columns according to their display widths."
+format = "Substitute positional or named arguments in a checked format string."
+write = "Render directly to an output sink."
+format_float = "Render fixed, exponential or shortest round-trip decimal notation."
+parse_number = "Read signed integers or floats with explicit base and range handling."
+quote = "Escape a value as a quoted literal."
+scan = "Extract typed fields and report the consumed input length."
+add_float = "Append a formatted floating-point value."
+add_float_roundtrip = "Append a float representation that round-trips."
+formatted_size = "Measure output before allocating a destination."
+write_bounded = "Limit the written output and return the full required size."
+format_range = "Render a sequence using an element formatter and chosen delimiters."
+format_args = "Render a runtime argument list with checked fields and report format errors."
+convert_value = "Convert values to and from localized text with optional input masks and validation."

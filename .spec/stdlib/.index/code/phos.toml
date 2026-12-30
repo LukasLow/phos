@@ -1,0 +1,9 @@
+description = "Phos language features and their availability across compiler versions."
+
+[functions]
+available = "Check whether a compiler version supports a feature."
+enabled = "Check whether the current compilation enables a feature."
+since = "Return the first release that supports a feature."
+mandatory_since = "Return the first release that requires a feature, if any."
+compiler_flag = "Return the compiler flag that enables an optional feature, if one exists."
+feature_version = "Report the supported revision of a compiler or library feature."

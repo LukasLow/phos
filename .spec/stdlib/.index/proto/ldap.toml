@@ -1,0 +1,8 @@
+description = "Directory access protocol."
+
+[functions]
+search = "Query directory entries with scoped filters, pagination, attributes and result controls."
+modify = "Add, compare, update, rename or delete entries and report per-request status."
+session = "Bind a directory session with explicit authentication, transport, limits and referral policy."
+principals = "Find users, groups and computers and inspect account state, membership and permissions."
+directory = "Inspect directory schema, sites, replication, trust relationships and access rules on supported servers."

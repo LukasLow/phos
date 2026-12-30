@@ -1,0 +1,4 @@
+description = "Graph storage and relationships between nodes."
+
+[types]
+Graph = "Store nodes and edges with directed or undirected connections."

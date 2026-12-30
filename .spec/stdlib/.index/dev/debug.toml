@@ -1,0 +1,17 @@
+description = "Debug helpers and backtraces."
+
+[functions]
+stack_trace = "Capture stack frames with source locations and optional local variables."
+breakpoint = "Pause execution at a selected location."
+backtrace = "Capture and display the active call stack."
+inspect_value = "Display a value with useful structural detail."
+memory_snapshot = "Capture allocated memory for analysis."
+diagnostic_report = "Collect runtime version, environment and optional context for a bug report."
+memory_checks = "Track memory pools, addressable and initialized ranges, leak counts and scoped diagnostic suppression."
+snapshot_stack = "Capture, freeze and render a thread stack with source positions and profiling labels."
+source_origin = "Resolve runtime provenance metadata to its source location."
+fault_report = "Capture a diagnostic on a supported runtime fault without promising recovery."
+dump_later = "Schedule or cancel a stack dump and capture native frames on supported signals."
+session = "Open and close an inspection session and exchange diagnostic commands and events."
+observe_host = "Inspect console, storage, request, resource and WebSocket lifecycle events on supported hosts."
+compare = "Compare complete or partial structured values with explicit type and identity rules."

@@ -1,0 +1,57 @@
+{
+  "name": "phos-lang",
+  "displayName": "Phos Language Support",
+  "description": "Syntax highlighting, indentation and file icons for Phos.",
+  "version": "0.1.1",
+  "publisher": "phos",
+  "icon": "icons/phos-128.png",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "phos",
+    "toml"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "phos",
+        "aliases": [
+          "Phos",
+          "phos"
+        ],
+        "extensions": [
+          ".phos"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/phos-pulsar.svg",
+          "dark": "./icons/phos-pulsar.svg"
+        }
+      },
+      {
+        "id": "toml",
+        "filenames": [
+          "phos.toml",
+          "phos.mod.toml",
+          "phos.lock"
+        ],
+        "icon": {
+          "light": "./icons/phos-pulsar.svg",
+          "dark": "./icons/phos-pulsar.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "phos",
+        "scopeName": "source.phos",
+        "path": "./syntaxes/phos.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+description = "Unicode properties, normalization and segmentation."
+
+[types]
+Scalar = "A Unicode scalar value excluding surrogate code points."
+
+[functions]
+category = "Inspect general category, script and character properties."
+is_letter = "Test membership in a letter category."
+is_digit = "Recognize decimal digits across scripts."
+is_space = "Recognize Unicode whitespace."
+lowercase = "Apply lowercase mapping, including expansions."
+uppercase = "Apply uppercase mapping, including expansions."
+case_fold = "Map equivalent case variants for comparison."
+normalize = "Apply canonical or compatibility normalization."
+graphemes = "Iterate extended grapheme clusters."
+display_width = "Estimate terminal columns occupied by text."
+name = "Look up a character by name or report its assigned name."
+is_valid = "Check whether a character value is valid Unicode."
+is_ascii = "Test whether a character is ASCII."
+transliterate = "Approximate Unicode text using a selected transliteration table."

@@ -1,0 +1,7 @@
+description = "Enumerated types."
+
+[functions]
+enum_items = "Enumerate the values of an enum type."
+symbol_name = "Return the declared symbol name for an enum value."
+symbol_rank = "Return the ordinal rank of an enum value."
+enum_case = "Generate a case branch for each member of an enum."

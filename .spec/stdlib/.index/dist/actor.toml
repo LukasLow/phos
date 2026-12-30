@@ -1,0 +1,7 @@
+description = "Message driven concurrency units."
+
+[functions]
+start = "Create an actor that owns its state and mailbox."
+call = "Send a message and await a reply."
+cast = "Send a message without waiting for a response."
+mailbox = "Receive, select and reply to queued messages with cancellation, deadlines and queue depth reporting."

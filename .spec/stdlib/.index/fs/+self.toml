@@ -1,0 +1,17 @@
+description = "Directory and file system operations."
+
+[ideas.functions]
+is_link = "Test whether a path names a symbolic link without following it."
+create_directory = "Create a directory and optionally any missing parents."
+read_directory = "Iterate directory entries with type information."
+remove_directory = "Remove an empty directory or a selected subtree."
+current_directory = "Get or change the working directory."
+link = "Create a hard link or symbolic link."
+read_link = "Read a symbolic link target without following it."
+copy_tree = "Copy a tree with metadata, exclusion rules and an explicit symbolic link policy."
+disk_usage = "Report total, free and used storage for a path."
+isolated_storage = "Open a scoped data store with quota and lifetime controls."
+root = "Restrict filesystem operations to a selected directory and define behavior for links and parent traversal."
+
+[ideas.types]
+VirtualFileSystem = "Compose directory, memory, archive and read-only providers under explicit mount points."

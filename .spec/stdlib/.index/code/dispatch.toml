@@ -1,0 +1,6 @@
+description = "Multiple dispatch."
+
+[functions]
+method_label = "Resolve a method name to a dispatch label."
+copy_object = "Create a shallow copy retaining dynamic method behavior."
+dynamic_binding = "Resolve calls, conversions and operators from argument names, flags and runtime types."

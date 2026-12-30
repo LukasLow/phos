@@ -1,0 +1,36 @@
+description = "Host resolution and DNS messages."
+
+[types]
+Resolver = "Name servers, search domains, host overrides and lookup policy."
+Query = "A domain name, record type and class."
+Record = "A resource record with owner, lifetime and typed data."
+Header = "Transaction identifier, flags, response code and section counts."
+
+[functions]
+validate_hostname = "Check label lengths and domain name syntax."
+encode_name = "Encode labels for a DNS message."
+decode_name = "Read a compressed domain name and track the next offset."
+encode_query = "Pack a header and question into a DNS packet."
+parse_response = "Decode response headers, questions and resource records."
+load_hosts = "Read static host mappings."
+load_config = "Read system resolver configuration."
+
+[errors]
+ResponseError = "Report malformed, refused, unsupported or failed DNS responses."
+Cancelled = "A pending query was cancelled before completion."
+LookupError = "Distinguish missing records, temporary failures and timeouts."
+ConfigurationError = "Report malformed resolver settings."
+
+[methods.Resolver]
+system = "Use the host resolver and its configured name services."
+memory = "Supply local records and simulated failures for offline tests."
+servers = "Read or replace the configured name servers."
+set_local_address = "Choose source addresses for outgoing queries."
+result_order = "Preserve resolver order or prefer an address family."
+lookup_service = "Resolve an address and port to host and service names."
+query_async = "Deliver results through a callback or an awaitable operation."
+cancel = "Cancel in-flight queries."
+lookup = "Resolve IPv4 and IPv6 addresses with an optional family filter."
+reverse = "Find names for an IP address."
+canonical_name = "Resolve fully qualified names and aliases."
+records = "Query A, AAAA, CAA, CNAME, MX, NAPTR, NS, PTR, SOA, SRV, TLSA, TXT or ANY."

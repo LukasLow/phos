@@ -1,0 +1,36 @@
+description = "Reliable byte streams over TCP."
+
+[types]
+Stream = "A connected TCP byte stream."
+Listener = "A local endpoint accepting TCP connections."
+KeepAlive = "Idle time, probe interval and retry limit."
+Incoming = "An iterator over accepted streams and connection errors."
+
+[functions]
+listen_any = "Bind an available port and return its number."
+connect = "Connect to a host or endpoint, optionally binding a source address."
+connect_timeout = "Bound the time allowed to establish a stream."
+listen = "Bind a TCP listener with configurable backlog."
+
+[methods.Stream]
+set_quick_ack = "Request prompt acknowledgements when supported."
+read = "Read available bytes into a caller buffer."
+peek = "Inspect incoming bytes without consuming them."
+write = "Write bytes and report partial progress."
+write_all = "Continue writing until all bytes are sent or an error occurs."
+shutdown = "Close the read side, write side or both."
+set_nodelay = "Control small-write coalescing."
+set_keepalive = "Configure probes for idle connections."
+set_linger = "Control how closing handles unsent data."
+multipath = "Request multipath TCP and report whether it was negotiated."
+reset = "Abort the connection with a reset."
+pause = "Pause delivery of stream data."
+resume = "Resume delivery of stream data."
+statistics = "Report bytes read, bytes written and buffered output."
+
+[methods.Listener]
+try_accept = "Accept a queued connection without waiting."
+accept = "Accept a stream and its peer endpoint."
+incoming = "Iterate connections with a borrowed or owned listener."
+limit = "Set the connection limit and overflow policy."
+connections = "Report the number of active connections."

@@ -1,0 +1,33 @@
+description = "Numeric traits and conversions."
+
+[types]
+Integer = "A signed or unsigned integer numeric type."
+Float = "A binary floating-point numeric type."
+Fixed = "A fixed-point numeric type with a configured scale."
+FloatEnvironment = "Rounding mode, enabled traps and floating-point exception flags where the platform supports them."
+RestrictedInteger = "An integer with checked exclusions such as zero or the maximum representable value."
+
+[traits]
+Numeric = "Define common arithmetic, ordering, numeric identity and conversion behavior."
+
+[functions]
+checked_convert = "Check representability before converting numeric types."
+numeric_conversion = "Convert between numeric representations with explicit checked, saturating, wrapping, or lossy behavior when supported."
+numeric_parsing = "Parse integer and floating-point values, optionally with a radix, and report malformed or out-of-range input."
+rounding_mode = "Inspect or change the current rounding direction."
+exception_flags = "Test, clear, raise or mask floating-point exceptions."
+with_environment = "Apply temporary floating-point settings and restore or merge flags on exit."
+compare_float = "Distinguish ordered comparisons from unordered operands."
+copy_sign = "Combine the magnitude of one number with the sign of another."
+split_fraction = "Return the integral and fractional parts of a floating-point value."
+remainder_quotient = "Return the nearest-quotient remainder and low quotient bits."
+positive_difference = "Return the positive part of the difference between two values."
+log1p = "Compute the natural logarithm of one plus a value accurately near zero."
+expm1 = "Compute the exponential minus one accurately near zero."
+round_to_integer = "Round to an integer using the current mode or explicit tie handling, with range checks."
+floating_remainder = "Select a truncated or nearest quotient for floating-point remainder."
+nan_payload = "Construct a quiet NaN with a supported payload."
+binary_exponent = "Extract the floating-point exponent with explicit handling of zero and nonfinite inputs."
+euclidean_division = "Return a quotient and nonnegative remainder for a nonzero divisor."
+promote = "Select a common numeric representation for mixed arithmetic when conversions are permitted."
+differentiate = "Request automatic differentiation of an eligible function and report unsupported operations."

@@ -1,0 +1,6 @@
+description = "Semantic version parsing and comparison."
+
+[functions]
+parse = "Read version components and prerelease information."
+compare = "Order versions under a selected compatibility scheme."
+matches = "Test a version against a dependency constraint."

@@ -1,0 +1,25 @@
+description = "Shared platform contracts backed by a single adapter for each target environment."
+
+[ideas.functions]
+capabilities = "Report which operations the active platform supports."
+translate_error = "Preserve the platform error code while mapping it to a portable condition."
+dispatch = "Schedule work on the required event loop and cancel pending callbacks at shutdown."
+poll = "Watch I/O, timers and wake signals through the active platform backend."
+file_operations = "Translate open modes, descriptor inheritance, directory traversal, locking, permissions, timestamps and link handling."
+process_control = "Map executable paths, child processes, signals, user and group identity, resource limits and exit status."
+socket_operations = "Translate addresses, protocols, options, ancillary data and readiness to portable socket operations."
+terminal = "Map terminal modes, baud rates, echo, flow control, queue draining and window sizing."
+mapped_storage = "Request mapped storage, protection, locking and flushing only when available."
+clock = "Expose wall, monotonic and CPU clocks with precision, deadlines and timer events."
+serial_port = "Configure serial speed, parity, stop bits and flow control and report input, pin changes and errors."
+system_resources = "Translate platform resource identifiers, limits, ownership and close semantics at the operating-system boundary."
+async_io = "Coordinate nonblocking accept, connect, transfer and file operations with deadlines, cancellation and exactly one terminal result."
+process_events = "Wait for signals, child status or timer notifications without exposing raw kernel tables."
+shared_memory = "Manage shared regions, named synchronization and message queues with explicit permissions and cleanup."
+
+[ideas.errors]
+Unsupported = "A requested operation is unavailable on the active platform."
+
+[ideas.types]
+Handle = "An owned or borrowed platform resource with defined release and thread requirements."
+Capability = "Availability and permission state for a platform operation."

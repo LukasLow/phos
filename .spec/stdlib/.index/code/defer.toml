@@ -1,0 +1,5 @@
+description = "Cleanup that runs on scope exit."
+
+[types]
+DisposableStack = "Manage synchronous cleanup callbacks and resources with use, adopt, defer, move and disposal operations."
+AsyncDisposableStack = "Manage asynchronous cleanup callbacks and resources with use, adopt, defer, move and asynchronous disposal."

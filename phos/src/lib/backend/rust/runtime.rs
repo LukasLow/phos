@@ -1,0 +1,297 @@
+//! ABI used by generated Rust. This crate has no dependency on Phos modules.
+pub mod prelude {
+    use std::{
+        collections::{BTreeMap, HashMap},
+        fmt::{self, Debug},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    #[repr(transparent)]
+    pub struct ReadOnlyValue<T> {
+        pub value: T,
+    }
+
+    pub fn fail(message: &str) -> ! {
+        eprintln!("Phos: {message}");
+        std::process::exit(1)
+    }
+    fn checked<T>(value: Option<T>) -> T {
+        value.unwrap_or_else(|| fail("Ganzzahl-Überlauf (overflow)"))
+    }
+    pub fn divide(x: f64, y: f64) -> f64 {
+        if y == 0.0 {
+            fail("Division durch 0")
+        }
+        x / y
+    }
+    pub trait Arithmetic: Copy {
+        fn add(self, other: Self) -> Self;
+        fn sub(self, other: Self) -> Self;
+        fn mul(self, other: Self) -> Self;
+        fn neg(self) -> Self;
+    }
+    pub trait Integer: Arithmetic {
+        fn quotient(self, other: Self) -> Self;
+        fn remainder(self, other: Self) -> Self;
+        fn shift(self, amount: u32, left: bool) -> Self;
+    }
+    macro_rules! integral {
+        ($($ty:ty),+) => {$(
+            impl Arithmetic for $ty {
+                fn add(self, x:Self)->Self { checked(self.checked_add(x)) }
+                fn sub(self, x:Self)->Self { checked(self.checked_sub(x)) }
+                fn mul(self, x:Self)->Self { checked(self.checked_mul(x)) }
+                fn neg(self)->Self { checked(self.checked_neg()) }
+            }
+            impl Integer for $ty {
+                fn quotient(self, x:Self)->Self {
+                    if x==0 { fail("Division durch 0") }
+                    checked(self.checked_div(x))
+                }
+                fn remainder(self, x:Self)->Self {
+                    if x==0 { fail("Division durch 0") }
+                    checked(self.checked_rem(x))
+                }
+                fn shift(self, n:u32, left:bool)->Self {
+                    if n>=Self::BITS { fail("Ungültiger Shift-Abstand") }
+                    if left {self << n} else {self >> n}
+                }
+            }
+        )+};
+    }
+    integral!(
+        i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize
+    );
+    macro_rules! floating {
+        ($($ty:ty),+) => {$(
+            impl Arithmetic for $ty {
+                fn add(self,x:Self)->Self { self+x }
+                fn sub(self,x:Self)->Self { self-x }
+                fn mul(self,x:Self)->Self { self*x }
+                fn neg(self)->Self { -self }
+            }
+        )+};
+    }
+    floating!(f32, f64);
+
+    pub trait PhosShow {
+        fn phos_show(&self) -> String;
+    }
+    macro_rules! display {
+        ($($ty:ty),+) => {$(
+            impl PhosShow for $ty {
+                fn phos_show(&self)->String { self.to_string() }
+            }
+        )+};
+    }
+    display!(
+        i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, bool, char, str,
+        String, AnyErr
+    );
+    macro_rules! debug_show {
+        ($ty:ty, $($param:ident),+) => {
+            impl<$($param:Debug),+> PhosShow for $ty {
+                fn phos_show(&self)->String { format!("{self:?}") }
+            }
+        };
+    }
+    debug_show!([T], T);
+    debug_show!(Vec<T>, T);
+    debug_show!(Option<T>, T);
+    debug_show!(Result<T,E>,T,E);
+    debug_show!(HashMap<K,V>,K,V);
+    debug_show!(BTreeMap<K,V>,K,V);
+    pub fn print_line(parts: &[String]) {
+        println!("{}", parts.join(" "));
+    }
+    pub fn str_eq(a: impl AsRef<str>, b: impl AsRef<str>) -> bool {
+        a.as_ref() == b.as_ref()
+    }
+    pub fn str_concat(a: impl AsRef<str>, b: impl AsRef<str>) -> String {
+        [a.as_ref(), b.as_ref()].concat()
+    }
+
+    pub trait PhosLen {
+        fn phos_len(&self) -> i64;
+    }
+    impl PhosLen for str {
+        fn phos_len(&self) -> i64 {
+            self.chars().count() as i64
+        }
+    }
+    impl PhosLen for String {
+        fn phos_len(&self) -> i64 {
+            self.as_str().phos_len()
+        }
+    }
+    macro_rules! count {
+        ($ty:ty, $($param:ident),+) => {
+            impl<$($param),+> PhosLen for $ty {
+                fn phos_len(&self)->i64 {self.len() as i64}
+            }
+        };
+    }
+    count!([T], T);
+    count!(Vec<T>, T);
+    count!(HashMap<K,V>,K,V);
+    count!(BTreeMap<K,V>,K,V);
+    pub fn len<T: PhosLen + ?Sized>(xs: &T) -> i64 {
+        xs.phos_len()
+    }
+
+    pub trait PhosContains<T> {
+        fn phos_in(&self, x: &T) -> bool;
+    }
+    impl<T: PartialEq> PhosContains<T> for Vec<T> {
+        fn phos_in(&self, x: &T) -> bool {
+            self.contains(x)
+        }
+    }
+    impl<T: PartialOrd> PhosContains<T> for std::ops::Range<T> {
+        fn phos_in(&self, x: &T) -> bool {
+            self.contains(x)
+        }
+    }
+    impl<T: PartialOrd> PhosContains<T> for std::ops::RangeInclusive<T> {
+        fn phos_in(&self, x: &T) -> bool {
+            self.contains(x)
+        }
+    }
+    macro_rules! forward {
+        ($reference:ty) => {
+            impl<T: PhosShow + ?Sized> PhosShow for $reference {
+                fn phos_show(&self) -> String {
+                    (**self).phos_show()
+                }
+            }
+            impl<T: PhosLen + ?Sized> PhosLen for $reference {
+                fn phos_len(&self) -> i64 {
+                    (**self).phos_len()
+                }
+            }
+            impl<I, T: PhosContains<I> + ?Sized> PhosContains<I> for $reference {
+                fn phos_in(&self, x: &I) -> bool {
+                    (**self).phos_in(x)
+                }
+            }
+        };
+    }
+    forward!(&T);
+    forward!(&mut T);
+    pub trait PhosOr<T> {
+        fn phos_or_else(self, f: impl FnOnce() -> T) -> T;
+    }
+    impl<T> PhosOr<T> for Option<T> {
+        fn phos_or_else(self, f: impl FnOnce() -> T) -> T {
+            self.unwrap_or_else(f)
+        }
+    }
+    impl<T, E> PhosOr<T> for Result<T, E> {
+        fn phos_or_else(self, f: impl FnOnce() -> T) -> T {
+            self.unwrap_or_else(|_| f())
+        }
+    }
+
+    #[derive(Clone, PartialEq, Eq)]
+    pub struct AnyErr(String);
+    impl AnyErr {
+        pub fn new(message: impl Into<String>) -> Self {
+            Self(message.into())
+        }
+        pub fn message(&self) -> &str {
+            &self.0
+        }
+    }
+    impl fmt::Display for AnyErr {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+    impl Debug for AnyErr {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "AnyErr({self})")
+        }
+    }
+    impl std::error::Error for AnyErr {}
+    pub trait PhosErrorValue {
+        fn phos_err_message(&self) -> String;
+    }
+    impl PhosErrorValue for String {
+        fn phos_err_message(&self) -> String {
+            self.clone()
+        }
+    }
+    impl PhosErrorValue for &str {
+        fn phos_err_message(&self) -> String {
+            self.to_string()
+        }
+    }
+    impl PhosErrorValue for std::io::Error {
+        fn phos_err_message(&self) -> String {
+            self.to_string()
+        }
+    }
+    impl<E: PhosErrorValue> From<E> for AnyErr {
+        fn from(e: E) -> Self {
+            Self(e.phos_err_message())
+        }
+    }
+
+    // A group arbitrates its first failure and exposes cancellation only to its workers.
+    #[derive(Default, Clone)]
+    pub struct CancelToken(Arc<AtomicBool>);
+    thread_local! {static ACTIVE:std::cell::RefCell<Option<CancelToken>> = const {std::cell::RefCell::new(None)};}
+    impl CancelToken {
+        pub fn cancelled() -> bool {
+            ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|t| t.0.load(Ordering::Acquire)))
+        }
+    }
+    pub struct TaskGroup<E> {
+        cancel: CancelToken,
+        error: Mutex<Option<E>>,
+    }
+    impl<E> TaskGroup<E> {
+        pub fn new() -> Self {
+            Self {
+                cancel: CancelToken::default(),
+                error: Mutex::new(None),
+            }
+        }
+        pub fn run<T>(&self, worker: impl FnOnce() -> Result<T, E>) -> Option<T> {
+            let outer = ACTIVE.replace(Some(self.cancel.clone()));
+            let outcome = worker();
+            ACTIVE.replace(outer);
+            outcome
+                .map_err(|error| {
+                    if !self.cancel.0.swap(true, Ordering::AcqRel) {
+                        *self.error.lock().unwrap() = Some(error);
+                    }
+                })
+                .ok()
+        }
+        pub fn continue_with<T>(&self, body: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+            body().inspect_err(|_| self.cancel.0.store(true, Ordering::Release))
+        }
+        pub fn finish(self) -> Result<(), E> {
+            self.error.into_inner().unwrap().map_or(Ok(()), Err)
+        }
+    }
+    pub struct TaskValue<T>(pub T);
+    pub trait PlainTask<T> {
+        fn resolve<E>(self) -> Result<T, E>;
+    }
+    impl<T> PlainTask<T> for TaskValue<T> {
+        fn resolve<E>(self) -> Result<T, E> {
+            Ok(self.0)
+        }
+    }
+    impl<T, E> TaskValue<Result<T, E>> {
+        pub fn resolve(self) -> Result<T, E> {
+            self.0
+        }
+    }
+}

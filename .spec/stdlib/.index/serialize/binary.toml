@@ -1,0 +1,28 @@
+description = "Binary reading and writing."
+
+[types]
+Struct = "Binary layout format for packing and unpacking values."
+
+[functions]
+size = "Compute the encoded byte length of a fixed-layout value."
+encode = "Store fixed-layout data in a selected byte order."
+decode = "Reconstruct values from a bounded byte buffer."
+append = "Append a binary representation to existing bytes."
+read = "Read a complete value from a stream."
+write = "Write a complete value to a stream."
+encode_varint = "Write a signed or unsigned variable-length integer."
+decode_varint = "Read a variable-length integer and report bytes consumed."
+encode_leb128 = "Write a signed or unsigned integer using little-endian seven-bit groups."
+decode_leb128 = "Decode a bounded sequence of groups and detect overflow."
+pack = "Encode values using a binary layout."
+unpack = "Decode values using a binary layout."
+asn1 = "Encode and decode tagged ASN.1 values, lengths, bit strings, identifiers and time values while preserving unknown fields."
+cbor = "Stream bounded CBOR values including tagged items and indefinite lengths, with optional deterministic encoding."
+chunks = "Iterate length-prefixed IFF chunks with checked padding and bounds."
+xdr = "Encode and decode bounded portable XDR scalar and sequence values."
+binary_data = "View raw bytes as text or structured JSON with explicit conversion errors."
+gob = "Stream typed Gob values with named type registration, reusable buffers and custom value codecs."
+
+[errors]
+Overflow = "A variable-length value exceeds its destination width."
+Truncated = "The input ends before a complete value is available."

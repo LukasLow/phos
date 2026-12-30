@@ -1,0 +1,10 @@
+description = "Android adapter for shared platform contracts."
+
+[ideas.functions]
+activity = "Handle startup, configuration changes, saved state, memory pressure and destruction."
+input = "Translate key, pointer, motion and sensor events from the active input queue."
+assets = "Read packaged assets and configuration-dependent resources."
+buffers = "Track native surfaces, hardware buffers, formats, display timing and color metadata."
+runtime_bridge = "Manage Java references, method lookup, exceptions and native thread attachment."
+device = "Inspect OS version, system properties, thermal status and performance hints."
+fonts = "Resolve native font families, variations and fallback faces."

@@ -1,0 +1,15 @@
+description = "Random number generation."
+
+[types]
+RandomGenerator = "A stateful pseudo-random or cryptographically secure random byte and value source."
+Distribution = "A sampler that transforms random bits into values following a specified distribution."
+
+[functions]
+seed = "Initialize a reproducible generator."
+split = "Derive independent generators for separate consumers."
+state = "Save or restore a generator position."
+bounded = "Sample an integer uniformly within a range."
+shuffle = "Permute a mutable sequence in place."
+sample = "Draw items with or without replacement."
+distributions = "Sample uniform, normal, exponential, gamma, Bernoulli, binomial, Poisson and other named distributions."
+restore = "Resume a reproducible generator from a compatible saved state."

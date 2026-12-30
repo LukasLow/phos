@@ -1,0 +1,18 @@
+description = "Unordered collections of unique elements."
+
+[types]
+Set = "Hash-based, ordered, tree, and immutable collections of unique values, with multiset variants where counts are retained."
+PackedSet = "Compact set representation."
+BitSet = "A fixed or growable set of integer indices with population counts and set-bit iteration."
+
+[functions]
+union = "Return the values present in either set."
+intersection = "Return values present in both sets."
+difference = "Return values present in the left set and absent from the right set."
+symmetric_difference = "Return values present in exactly one of two sets."
+is_disjoint = "Test whether two sets have no values in common."
+is_subset = "Test whether every value in one set occurs in another."
+insert = "Add a member."
+remove = "Remove a member."
+contains = "Test membership."
+ordered = "Construct an ordered set using a supplied comparator."

@@ -1,0 +1,496 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Phos",
+  "scopeName": "source.phos",
+  "fileTypes": [
+    "phos"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#imports"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#attachments"
+    },
+    {
+      "include": "#si-units"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#builtins"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#function-calls"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#operators"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.phos",
+          "begin": "#",
+          "end": "$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.phos"
+            }
+          }
+        }
+      ]
+    },
+    "template-interpolation": {
+      "name": "meta.interpolation.phos",
+      "begin": "\\{(?!\\{)",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.phos"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.phos"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#expressions"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "^\\s*(def|fn|templ)(!(?:rs|c))?\\s+(?:((?:\\w+:)?\\w+)(\\.))?(\\w+)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.phos"
+            },
+            "2": {
+              "name": "storage.modifier.phos"
+            },
+            "3": {
+              "name": "entity.name.type.phos"
+            },
+            "4": {
+              "name": "punctuation.accessor.phos"
+            },
+            "5": {
+              "name": "entity.name.function.phos"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(type)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit)\\b)?",
+          "captures": {
+            "1": {
+              "name": "storage.type.class.phos"
+            },
+            "2": {
+              "name": "entity.name.type.phos"
+            },
+            "3": {
+              "name": "storage.modifier.phos"
+            }
+          }
+        }
+      ]
+    },
+    "imports": {
+      "patterns": [
+        {
+          "match": "^\\s*(from)\\s+((?:\"[^\":\\r\\n]+\"|[.]*[\\p{L}_][\\p{L}\\p{N}_]*)(?::[\\p{L}_][\\p{L}\\p{N}_]*)*)\\s+(import)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.phos"
+            },
+            "2": {
+              "name": "entity.name.namespace.phos"
+            },
+            "3": {
+              "name": "keyword.control.import.phos"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(import)\\s+((?:\"[^\":\\r\\n]+\"|[.]*[\\p{L}_][\\p{L}\\p{N}_]*)(?::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.import.phos"
+            },
+            "2": {
+              "name": "entity.name.namespace.phos"
+            }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.multi.phos",
+          "begin": "(?<![a-zA-Z0-9_])(f)(\"\"\")",
+          "end": "\"\"\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.phos"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.phos"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.phos"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            },
+            {
+              "include": "#template-interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.multi.phos",
+          "begin": "'''",
+          "end": "'''",
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.multi.phos",
+          "begin": "\"\"\"",
+          "end": "\"\"\"",
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.fstring.phos",
+          "begin": "(?<![a-zA-Z0-9_])(f)(\")",
+          "end": "\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.phos"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.phos"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.phos"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            },
+            {
+              "name": "constant.character.escape.brace.phos",
+              "match": "\\{\\{|\\}\\}"
+            },
+            {
+              "include": "#template-interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.phos",
+          "begin": "(?<![a-zA-Z0-9_])(r|b)?(\")",
+          "end": "\"",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.string.phos"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.phos"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.phos"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#string-escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "string-escapes": {
+      "name": "constant.character.escape.phos",
+      "match": "\\\\([\\\\\"'abfnrtv0]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})"
+    },
+    "attachments": {
+      "patterns": [
+        {
+          "name": "storage.modifier.attachment.phos",
+          "match": "!(?:mut|take|copy|drop|with|read|c|rs|dynamic)\\b"
+        },
+        {
+          "name": "entity.name.function.decorator.phos",
+          "match": "@\\w+(?::\\w+)*"
+        },
+        {
+          "name": "variable.language.phos",
+          "match": "\\b__(?:body|input|output|register|collected|before_free)__\\b"
+        }
+      ]
+    },
+    "si-units": {
+      "patterns": [
+        {
+          "match": "\\b(si)(:|\\.)([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "support.type.namespace.unit.phos"
+            },
+            "2": {
+              "name": "punctuation.accessor.phos"
+            },
+            "3": {
+              "name": "support.type.unit.phos"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.test.phos",
+          "match": "^\\s*\\b(api|test|assert)\\b"
+        },
+        {
+          "name": "keyword.other.api.phos",
+          "match": "^\\s+(version|docs|summary|description|example|see|input|output|errors|permission|deprecated|removed|migration)(?=\\s|:)"
+        },
+        {
+          "name": "keyword.control.flow.phos",
+          "match": "\\b(if|elseif|elif|else|for|in|while|match|return|break|continue|start|wait|as|where|comptime|extern|base)\\b"
+        },
+        {
+          "name": "keyword.control.import.phos",
+          "match": "\\b(import|from)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.phos",
+          "match": "(?<![.:])\\b(and|or|not)\\b"
+        },
+        {
+          "name": "storage.type.function.phos",
+          "match": "\\b(def|fn|templ)\\b"
+        },
+        {
+          "name": "storage.type.class.phos",
+          "match": "\\b(contract|type|all|one|any|unit)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.type.phos",
+          "match": "\\b([IU](?:8|16|32|64|128)|F32|F64|Int|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
+        },
+        {
+          "name": "support.function.builtin.phos",
+          "match": "\\b(print|len|Ok|Err|Some|rs|c)(?=\\s*\\()"
+        },
+        {
+          "name": "variable.language.self.phos",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.phos",
+          "match": "\\b(None|true|false)\\b"
+        },
+        {
+          "name": "variable.other.constant.phos",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.phos",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9_]+)?\\b|\\b[0-9][0-9_]*[eE][+-]?[0-9_]+\\b"
+        },
+        {
+          "name": "constant.numeric.dec.phos",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "function-calls": {
+      "patterns": [
+        {
+          "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)(?=:[\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "entity.name.namespace.phos"
+            }
+          }
+        },
+        {
+          "match": "(\\.)([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.phos"
+            },
+            "2": {
+              "name": "entity.name.function.phos"
+            }
+          }
+        },
+        {
+          "name": "entity.name.function.phos",
+          "match": "\\b[\\p{L}_][\\p{L}\\p{N}_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "entity.name.type.phos",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.optional.phos",
+          "match": "\\?"
+        },
+        {
+          "name": "keyword.operator.bitwise.phos",
+          "match": "<<|>>|[&^]|(?<!\\|)\\|(?!\\|)"
+        },
+        {
+          "name": "keyword.operator.assignment.const.phos",
+          "match": ":="
+        },
+        {
+          "name": "punctuation.separator.annotation.result.phos",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.pipe.phos",
+          "match": "\\|\\|"
+        },
+        {
+          "name": "keyword.operator.range.phos",
+          "match": "\\.\\.=|\\.\\."
+        },
+        {
+          "name": "keyword.operator.comparison.phos",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.assignment.phos",
+          "match": "\\+=|-=|\\*=|//?=|%=|="
+        },
+        {
+          "name": "keyword.operator.arithmetic.phos",
+          "match": "\\+|-|\\*\\*|\\*|//|/|%"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.colon.phos",
+          "match": ":"
+        },
+        {
+          "name": "punctuation.separator.element.phos",
+          "match": ","
+        },
+        {
+          "name": "punctuation.accessor.phos",
+          "match": "\\."
+        }
+      ]
+    },
+    "expressions": {
+      "patterns": [
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#attachments"
+        },
+        {
+          "include": "#si-units"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#builtins"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#function-calls"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    }
+  }
+}

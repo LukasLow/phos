@@ -1,0 +1,10 @@
+description = "In-memory caching with eviction policies."
+
+[types]
+LRUCache = "A bounded least-recently-used key/value cache with lookup, non-mutating peek, update, removal, and membership checks."
+HybridCache = "Coordinate local and distributed storage with serialization, tags, expiration and eviction callbacks."
+
+[functions]
+get = "Look up a live item and distinguish expiry from absence."
+put = "Insert an item with an expiration and eviction policy."
+remove = "Evict an item and notify change listeners."

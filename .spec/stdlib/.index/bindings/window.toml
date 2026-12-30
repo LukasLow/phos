@@ -1,0 +1,13 @@
+description = "Portable window and surface lifecycle shared by native and browser applications."
+
+[types]
+Window = "A window or host-managed display surface with an explicit lifetime."
+Event = "A normalized resize, focus, visibility, scale, input or close event."
+
+[functions]
+open = "Create a window or attach to a host surface using requested dimensions and title."
+bounds = "Read logical size, pixel dimensions and scale."
+resize = "Request a new size or report that the host controls it."
+events = "Deliver normalized events on the required platform thread without blocking the host loop."
+surface = "Borrow the drawing surface while it is valid."
+close = "Release owned resources and detach callbacks without destroying a host-owned surface."

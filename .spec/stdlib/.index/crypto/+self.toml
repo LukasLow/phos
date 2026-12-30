@@ -1,0 +1,8 @@
+description = "Cryptographic primitives and protocols."
+
+[ideas.functions]
+constant_time_equal = "Compare equal-length byte sequences without data-dependent early exits."
+constant_time_zero = "Check a fixed-length buffer for zero without an early exit."
+clear_secret = "Erase sensitive storage explicitly using a supported secure clearing operation."
+available = "Check whether a named operation and provider are available."
+providers = "List provider capabilities, restrictions and supported key formats without changing global policy."

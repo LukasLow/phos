@@ -1,0 +1,16 @@
+description = "Dependency and package management."
+
+[functions]
+resolve = "Select compatible versions for direct and transitive dependencies."
+fetch = "Retrieve missing packages and verify their declared identities."
+update = "Refresh selected dependencies and preserve unrelated pins."
+package_dependency = "Resolve and manage project dependencies."
+environment = "Activate, instantiate or inspect a project environment and its manifest."
+manage = "Add, remove, pin, develop or free packages under explicit resolution constraints."
+registry = "Inspect and maintain package registries and sources."
+maintenance = "Build, test, precompile or clean unused package artifacts."
+archive = "List, verify, install or remove a packaged archive."
+configure_application = "Resolve application configuration for the selected build environment."
+dependency_context = "Read or write dependency manifests and resolve compile-time and runtime artifacts for a target."
+bootstrap = "Inspect and initialize package tooling for a selected environment."
+inspect_bundle = "Read package resources, dependencies and version metadata without executing installation actions."

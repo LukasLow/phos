@@ -1,0 +1,21 @@
+description = "SMTP mail sending."
+
+[types]
+Client = "An SMTP session after connecting and greeting."
+Message = "Envelope sender, recipients and encoded message content."
+SMTP = "SMTP client session."
+LMTP = "LMTP client session."
+
+[functions]
+connect = "Open an SMTP connection and read the server greeting."
+send_mail = "Submit a message to recipients using an SMTP session."
+serve = "Receive envelopes and message data through a configurable SMTP handler."
+
+[methods.Client]
+hello = "Negotiate client identity with EHLO or HELO."
+start_tls = "Upgrade the SMTP connection to TLS."
+auth = "Authenticate using a supported SMTP mechanism."
+mail_from = "Set the envelope sender."
+rcpt_to = "Add an envelope recipient."
+data = "Transmit message content and finish the SMTP transaction."
+quit = "Close the SMTP session cleanly."

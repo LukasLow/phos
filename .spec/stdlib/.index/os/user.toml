@@ -1,0 +1,6 @@
+description = "User and group lookup."
+
+[functions]
+current = "Inspect the operating system account for the calling process."
+lookup = "Find an account by name or numeric identifier."
+groups = "List the account's primary and supplementary groups."

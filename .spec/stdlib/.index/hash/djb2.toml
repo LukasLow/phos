@@ -1,0 +1,5 @@
+description = "Seeded DJB2 hashes for byte sequences."
+
+[functions]
+djb2 = "Compute a 32-bit additive DJB2 hash."
+djbx33a = "Interleave bytes across four DJB2 states and return their 16 little-endian bytes."

@@ -1,0 +1,12 @@
+description = "Message passing channels."
+
+[types]
+Sender = "A handle for publishing messages."
+Receiver = "A handle for consuming messages."
+
+[functions]
+open = "Create a bounded, unbounded or rendezvous channel."
+send = "Publish a value with blocking or immediate delivery semantics."
+receive = "Take a message with an optional timeout."
+select = "Wait for one of several channel operations to become ready."
+close = "End new sends and allow pending messages to drain."

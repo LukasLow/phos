@@ -1,0 +1,13 @@
+/.old/
+/.oldone/
+/phos/target/
+/target/
+/.dotfiles/.phos/
+.dist/
+.DS_Store
+/result
+/result-*
+/.phos/
+/.phos-get-tmp/
+**/.dev/target/
+**/.dev/results/

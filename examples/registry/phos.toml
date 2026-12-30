@@ -1,0 +1,3 @@
+[package]
+name = "registry"
+namespace = "examples/registry"

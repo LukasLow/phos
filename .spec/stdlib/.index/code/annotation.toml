@@ -1,0 +1,11 @@
+description = "Declarative metadata on declarations."
+
+[types]
+Decorator = "Legacy and standard decorator context and result types, including class, method, field, getter, setter and accessor decoration metadata."
+
+[functions]
+decorate_parameter = "Attach declaration metadata to a parameter at its argument position."
+attributes = "Read declaration attributes, documentation and compile-time definitions."
+validation = "Describe field constraints, allowed values and custom synchronous or asynchronous validation."
+display = "Associate labels, formatting and ordering information with fields."
+components = "Describe editable component properties, categories, defaults, lifecycle events and conversion metadata."

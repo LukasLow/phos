@@ -1,0 +1,8 @@
+description = "Binary search and sorted insertion."
+
+[functions]
+lower_bound = "Find the first position whose value is not less than a search key."
+upper_bound = "Find the first position whose value is greater than a search key."
+binary_search = "Search an ordered sequence and report a matching position or insertion point."
+insort = "Insert an item at its sorted position while preserving the order of existing equal items."
+partition_point = "Find the boundary between a true prefix and the remaining false suffix of a predicate."

@@ -1,0 +1,24 @@
+description = "Mutexes, locks and condition variables."
+
+[ideas.types]
+Mutex = "Exclusive access to a protected value."
+ReadWriteLock = "Multiple readers or a single writer."
+Semaphore = "A bounded supply of permits."
+Barrier = "A rendezvous for a fixed number of participants."
+Condition = "A notification paired with a lock and predicate."
+Latch = "Wait for a fixed number of completion signals."
+ReadCopyUpdate = "A synchronization domain that defers reclamation until prior readers have finished."
+RecursiveMutex = "Allow repeated acquisition by the owning thread with matching releases."
+EpochLock = "A renewable lock with an acquisition generation used to detect stale holders."
+
+[ideas.functions]
+lock = "Acquire a guard until explicit release or scope exit."
+try_lock = "Attempt to acquire a guard without waiting."
+wait = "Release the lock while waiting and reacquire it before returning."
+notify = "Wake one waiter or all waiters."
+once = "Initialize shared state exactly once."
+
+[ideas.methods.ReadCopyUpdate]
+retire = "Queue a retired object for cleanup after a grace period."
+synchronize = "Wait for readers active at the start of this call."
+barrier = "Wait for previously scheduled cleanup callbacks."

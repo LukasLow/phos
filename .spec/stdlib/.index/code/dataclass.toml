@@ -1,0 +1,18 @@
+description = "Generated record types."
+
+[types]
+Field = "Metadata and defaults for a generated record field."
+HostLayout = "Record layout matching host ABI conventions."
+
+[functions]
+copy = "Clone a value with selectable depth and replacement fields."
+dataclass = "Generate initialization, representation, equality and ordering behavior for a record."
+field = "Configure one record field default or factory."
+fields = "List declared record fields."
+asdict = "Convert a record recursively to a dictionary."
+astuple = "Convert a record recursively to a tuple."
+replace = "Create a record copy with selected fields changed."
+make_dataclass = "Create a record type from field declarations."
+is_dataclass = "Check whether a value or type is a generated record."
+defrecord = "Define a record type."
+extract = "Extract record fields."

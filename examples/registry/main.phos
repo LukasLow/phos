@@ -1,0 +1,20 @@
+import .extra
+from .tools import route
+from .tools import routes
+
+type Route all:
+    method Int
+    path Str
+    handler Str
+
+def main():
+    GET := 1
+    entries := @routes()
+    print(len(entries), entries[0].method, entries[0].path, entries[0].handler)
+    print(entries[1].path, entries[1].handler)
+    health()
+    extra:status()
+
+@route(GET, "/health")
+def health():
+    print("ok")

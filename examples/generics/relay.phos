@@ -1,0 +1,4 @@
+from .format import respond as encode
+
+def forward[Value](data Value) -> Str:
+    return encode(data)

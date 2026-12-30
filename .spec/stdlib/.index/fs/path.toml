@@ -1,0 +1,17 @@
+description = "Parse, join and normalize paths without losing native path data."
+
+[functions]
+join = "Combine path components according to platform conventions."
+normalize = "Remove redundant separators and lexical dot segments."
+absolute = "Resolve a path against a working directory."
+relative = "Compute a path relative to another directory."
+canonical = "Follow symbolic links and identify the physical location."
+split = "Separate root, directory, file name, stem and extension."
+from_native = "Accept native paths without replacing non-UTF-8 bytes on Unix or unpaired UTF-16 surrogates on Windows."
+to_native = "Return the original bytes or code units unchanged for an unmodified path."
+path_style = "Select POSIX or Windows path rules independently of the current host."
+expand_home = "Expand a leading home reference with an explicit user context."
+valid_name = "Check a path component against platform-specific reserved names and characters."
+common = "Find the longest common path by whole components or the common textual prefix."
+expand_variables = "Expand environment references with an explicit missing-value policy."
+classify = "Inspect roots, drives, mounts, junctions, reserved names and symbolic links without requiring the final target to exist."

@@ -1,0 +1,24 @@
+description = "Atomic values and memory ordering."
+
+[types]
+Atomic = "An indivisible scalar, flag or pointer value."
+
+[enums]
+Ordering = "Visibility and ordering guarantees for memory operations."
+
+[functions]
+load = "Read the current value with selected ordering."
+store = "Publish a replacement value."
+exchange = "Replace a value and return its predecessor."
+compare_exchange = "Update only when the observed value matches the expected one."
+fetch_update = "Apply an arithmetic or bitwise update and return the previous value."
+fence = "Establish an ordering boundary between memory operations."
+wait = "Sleep until a value changes or a deadline expires."
+notify = "Wake threads waiting on a value."
+is_lock_free = "Query hardware support for the selected width."
+wait_async = "Suspend a task until a shared value changes."
+pause = "Hint that the processor is executing a short spin loop."
+test_and_set = "Set a flag and return its previous state."
+clear_flag = "Reset a flag with the requested ordering."
+signal_fence = "Order operations between a thread and its signal handler."
+compare_exchange_weak = "Attempt a conditional update that may fail spuriously inside a retry loop."

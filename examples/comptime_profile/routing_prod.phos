@@ -1,0 +1,2 @@
+def route(path Str) -> Str:
+    return "PROD-ROUTER -> " + path + " (cached)"

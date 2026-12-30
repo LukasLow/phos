@@ -1,0 +1,11 @@
+description = "Parser combinators and syntax analysis."
+
+[functions]
+parse_expression = "Parse a single expression and report trailing tokens."
+parse_source = "Parse source text into syntax nodes."
+parse_grammar = "Compile grammar text and report rule locations and invalid references."
+match_grammar = "Return match bounds and captures or emit parse events for a rule."
+transform = "Split or replace matched spans in text or files using captures."
+
+[types]
+ParsingExpressionGrammar = "Named grammar rules with ordered choice, sequences, Unicode classes, anchors, captures and backreferences."

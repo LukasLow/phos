@@ -1,0 +1,10 @@
+import .model
+
+def validate_score(user model:User) -> Result[Int, Str]:
+    if user.score < 0:
+        return Err("Negativer Score")
+    return user.score
+
+def load_bonus(user model:User) -> Result[Int, Str]:
+    base := validate_score(user)?
+    return base + 20

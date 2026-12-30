@@ -1,0 +1,23 @@
+description = "Character encodings and conversion between them."
+
+[types]
+Decoder = "Stateful conversion across partial code units."
+
+[functions]
+encode_utf32 = "Write scalar values as four-byte code units in the selected byte order."
+decode_utf32 = "Reject invalid scalar values and incomplete code units."
+encode_utf8 = "Write scalar values as UTF-8 bytes."
+decode_utf8 = "Decode UTF-8 with failure offsets or replacement characters."
+validate_utf8 = "Find the first malformed or incomplete byte sequence."
+encode_utf16 = "Produce UTF-16 code units including surrogate pairs."
+decode_utf16 = "Combine surrogate pairs and report unmatched units."
+convert = "Transcode between named character sets with a specified error policy."
+encode_wide = "Convert text to platform-wide code units."
+decode_wide = "Recover text from platform-wide units with a loss policy."
+terminated = "Convert text to and from zero-terminated buffers while checking internal zeros."
+punycode = "Convert internationalized labels between ASCII and Unicode forms."
+c16rtomb = "Convert a UTF-16 code unit to a multibyte sequence."
+mbrtoc16 = "Convert a multibyte sequence to UTF-16."
+multibyte = "Count and convert multibyte and wide characters with explicit conversion state and error handling."
+utf8_signature = "Detect or emit a UTF-8 byte order mark at the start of a stream."
+system_code_page = "Convert a Windows code page to and from Unicode under an explicit error policy."

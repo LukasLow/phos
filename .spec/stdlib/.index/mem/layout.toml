@@ -1,0 +1,13 @@
+description = "Control over memory layout."
+
+[types]
+Layout = "A description of a value's size and alignment in memory."
+RelativePointer = "A checked offset to a value or slice relative to its containing storage."
+
+[functions]
+size = "Return the number of bytes occupied by a value or layout."
+align = "Return or enforce a memory alignment."
+field_offset = "Report the byte offset of a field in a known layout."
+unique_representation = "Check whether equal values must have identical object representations."
+trailing_fields = "Compute offsets and storage for a selected subset of optional trailing fields."
+host_layout = "Select a record layout compatible with the target platform ABI."

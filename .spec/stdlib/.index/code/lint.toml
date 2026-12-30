@@ -1,0 +1,7 @@
+description = "Static analysis and linting."
+
+[functions]
+resolve_symbols = "Resolve names and references in a source program."
+static_analysis = "Inspect source structure and report diagnostics."
+analysis_pass = "Share facts across modules and report ranges, related locations and suggested edits."
+indentation = "Find ambiguous mixtures of tabs and spaces with file and line information."

@@ -1,0 +1,9 @@
+description = "Font parsing and rendering."
+
+[types]
+Font = "Font face with style and sizing information."
+
+[functions]
+list_font_families = "List available font families."
+measure_text = "Measure text using a font."
+font_metrics = "Return ascent, descent and other font metrics."

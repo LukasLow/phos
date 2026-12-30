@@ -1,0 +1,1392 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::*;
+use crate::codegen::{ParamPass, param_pass_mode};
+use crate::span::{PhosError, Span};
+
+/// Classification of an identifier according to Phos Chapter 01 naming rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameKind {
+    /// Typ oder Variante: beginnt mit A-Z, >= 2 Zeichen, mindestens ein a-z (`User`, `HttpServer`, `IoErr`).
+    Type,
+    /// Feste Bindung (`GROSS`): nur A-Z, 0-9, `_`, >= 2 Zeichen nach optionalem `_` (`LIMIT`, `MAX_USERS`).
+    Const,
+    /// Normaler Name (`klein`): beginnt mit a-z (nach optionalem `_`), nur a-z, 0-9, `_`, >= 2 Zeichen (`count`, `_res`).
+    Lower,
+    /// Wildcard `_`.
+    Wildcard,
+    /// Ein-Buchstaben-Name (`x`, `i`, `a`, `T`, `X`, `_x`).
+    TooShort,
+    /// Ungültige Mischung (z. B. `myVar`, `__`, `_1`).
+    Invalid,
+}
+
+pub fn classify_name(name: &str) -> NameKind {
+    if name.starts_with("__hl_") {
+        return NameKind::Lower;
+    }
+    if name == "_" {
+        return NameKind::Wildcard;
+    }
+    let core = name.strip_prefix('_').unwrap_or(name);
+    let mut chars = core.chars();
+    let Some(first) = chars.next() else {
+        return NameKind::Invalid;
+    };
+    if core.len() < 2 {
+        if first.is_ascii_alphabetic() {
+            return NameKind::TooShort;
+        }
+        return NameKind::Invalid;
+    }
+    if first.is_ascii_uppercase() {
+        let has_lower = core.chars().any(|c| c.is_ascii_lowercase());
+        if has_lower {
+            if core.chars().all(|c| c.is_ascii_alphanumeric()) {
+                NameKind::Type
+            } else {
+                NameKind::Invalid
+            }
+        } else if core
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        {
+            NameKind::Const
+        } else {
+            NameKind::Invalid
+        }
+    } else if first.is_ascii_lowercase() {
+        if core
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            NameKind::Lower
+        } else {
+            NameKind::Invalid
+        }
+    } else {
+        NameKind::Invalid
+    }
+}
+
+pub fn is_const_name(name: &str) -> bool {
+    classify_name(name) == NameKind::Const
+}
+
+pub fn is_type_name(name: &str) -> bool {
+    classify_name(name) == NameKind::Type
+}
+
+pub fn is_lower_name(name: &str) -> bool {
+    classify_name(name) == NameKind::Lower
+}
+
+/// Non-fatal compiler warning (e.g. unused local variable).
+#[derive(Debug, Clone)]
+pub struct PhosWarning {
+    pub file: String,
+    pub span: Span,
+    pub message: String,
+    pub hint: Option<String>,
+}
+
+impl PhosWarning {
+    pub fn render(&self, source: &str) -> String {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "Warnung [{}:{}:{}]: {}\n",
+            self.file, self.span.line, self.span.col_start, self.message
+        ));
+        if let Some(line_text) = source.lines().nth(self.span.line.saturating_sub(1)) {
+            let gutter = format!("{}", self.span.line);
+            out.push_str(&format!("  {} | {}\n", gutter, line_text));
+            let pad = " ".repeat(gutter.len() + 3 + self.span.col_start.saturating_sub(1));
+            let len = self.span.col_end.saturating_sub(self.span.col_start).max(1);
+            out.push_str(&format!("{}{}\n", pad, "^".repeat(len)));
+        }
+        if let Some(hint) = &self.hint {
+            out.push_str(&format!("  Hinweis: {}\n", hint));
+        }
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CheckOutput {
+    pub warnings: Vec<PhosWarning>,
+}
+
+#[derive(Debug, Clone)]
+struct VarInfo {
+    span: Span,
+    is_const: bool,
+    is_read_borrowed: bool,
+    is_mut_borrow: bool,
+    is_param: bool,
+    used: bool,
+    suppress_unused: bool,
+}
+
+pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosError> {
+    check_with_imports(program, file, std::iter::empty(), std::iter::empty())
+}
+
+/// Resolve direct type aliases from the exporting module, including re-exports.
+/// The two iterators follow module and from-imports in source order.
+pub(crate) fn check_with_imports<'a>(
+    program: &Program,
+    file: &str,
+    modules: impl Iterator<Item = Option<&'a crate::codegen::ModuleApi>>,
+    imports: impl Iterator<Item = Option<&'a crate::codegen::ModuleApi>>,
+) -> Result<CheckOutput, PhosError> {
+    let _timing = crate::timings::span("type-analysis");
+    let mut checker = Checker::new(file);
+    for (imp, api) in program.imports.iter().zip(modules) {
+        if imp.path.segments.len() > 1
+            && imp.path.is_bare()
+            && let Some(api) = api
+        {
+            checker
+                .type_names
+                .extend(api.units.declared_names().cloned());
+        }
+    }
+    checker.run(program, imports)?;
+    checker
+        .warnings
+        .sort_by_key(|w| (w.span.line, w.span.col_start));
+    Ok(CheckOutput {
+        warnings: checker.warnings,
+    })
+}
+
+/// Use the same lexical scopes as compilation. Never guess which side
+/// of a name collision a dot belongs to if binding analysis fails.
+pub(crate) fn module_dots(
+    program: &Program,
+    file: &str,
+    type_dots: Vec<ModuleDot>,
+) -> Vec<ModuleDot> {
+    let mut checker = Checker::new(file);
+    checker.fixes = Some(type_dots);
+    // Source-only lint cannot enumerate implicit unit types provided by
+    // subpackages. Preserve potential scale accesses, even when a regular
+    // module alias must first be renamed to resolve a conflict.
+    if program
+        .imports
+        .iter()
+        .any(|i| i.path.segments.len() > 1 && i.path.is_bare())
+    {
+        checker.type_names.extend(
+            program
+                .imports
+                .iter()
+                .filter(|i| {
+                    crate::comptime::is_builtin_build_import(i)
+                        || i.local_name().starts_with(char::is_uppercase)
+                })
+                .map(|i| i.local_name().to_owned()),
+        );
+    }
+    if checker.run(program, std::iter::empty()).is_err() {
+        return Vec::new();
+    }
+    checker.fixes.unwrap_or_default()
+}
+
+struct Checker<'a> {
+    fixes: Option<Vec<ModuleDot>>,
+    file: &'a str,
+    imported_modules: HashSet<String>,
+    build_modules: HashSet<String>,
+    type_names: HashSet<String>,
+    module_consts: HashSet<String>,
+    scopes: Vec<HashMap<String, VarInfo>>,
+    warnings: Vec<PhosWarning>,
+}
+
+impl<'a> Checker<'a> {
+    fn new(file: &'a str) -> Self {
+        Self {
+            fixes: None,
+            file,
+            imported_modules: HashSet::new(),
+            build_modules: HashSet::new(),
+            type_names: HashSet::new(),
+            module_consts: HashSet::new(),
+            scopes: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn run<'api>(
+        &mut self,
+        program: &Program,
+        mut imports: impl Iterator<Item = Option<&'api crate::codegen::ModuleApi>>,
+    ) -> Result<(), PhosError> {
+        self.build_modules.clone_from(&program.build_modules);
+        self.imported_modules
+            .extend(program.build_modules.iter().cloned());
+        for imp in &program.imports {
+            self.imported_modules.insert(imp.local_name().to_owned());
+        }
+
+        // The spelling of a local alias gives no information about what it
+        // denotes. Collect the declarations before resolving any dotted path.
+        self.type_names
+            .extend(program.items.iter().filter_map(|item| {
+                let name = match item {
+                    Item::TypeAll(t) => &t.name,
+                    Item::TypeOne(t) => &t.name,
+                    Item::TypeAny(t) => &t.name,
+                    Item::TypeNewtype(t) => &t.name,
+                    Item::Unit(t) => &t.name,
+                    Item::Alias(name, _) => name,
+                    Item::Const(_) | Item::Fn(_) => return None,
+                };
+                Some(name.clone())
+            }));
+        for import in &program.from_imports {
+            let api = imports.next().flatten();
+            for symbol in &import.symbols {
+                // Source-only lint cannot inspect re-export chains. Preserve
+                // ambiguous dots rather than changing a possible type member.
+                let name = &symbol.name;
+                if api.map_or_else(
+                    || self.fixes.is_some() || is_type_name(name),
+                    |api| {
+                        api.structs.contains(name)
+                            || api.empty_structs.contains(name)
+                            || api.enums.contains(name)
+                            || api.any_types.contains(name)
+                            || api.newtypes.contains(name)
+                            || api.aliases.contains_key(name)
+                            || api.units.declared_names().any(|unit| unit == name)
+                            || api.type_info.defined_types.contains_key(name)
+                    },
+                ) {
+                    self.type_names.insert(symbol.local_name().to_owned());
+                }
+                // Re-exports may change the spelling of a constant (ALPHABET as alphabet).
+                if api.map_or_else(
+                    || is_const_name(name),
+                    |api| api.const_types.contains_key(name),
+                ) {
+                    self.module_consts.insert(symbol.local_name().to_owned());
+                }
+            }
+        }
+        for import in &program.imports {
+            let name = import.local_name();
+            if self.type_names.contains(name) && !crate::comptime::is_builtin_build_import(import) {
+                return Err(PhosError::new(
+                    self.file,
+                    import.span,
+                    format!("Der Name `{name}` bezeichnet sowohl ein Modul als auch einen Typ."),
+                )
+                .with_hint("Gib dem Modul mit `as` einen eigenen Namen."));
+            }
+        }
+        // First collect and validate module-level constants (only GROSS + compile-time expressions).
+        let mut module_scope: HashMap<String, VarInfo> = HashMap::new();
+        for item in &program.items {
+            if let Item::Const(c) = item {
+                self.validate_module_const_name(&c.name, c.name_span)?;
+                if module_scope.contains_key(&c.name) {
+                    return Err(PhosError::new(
+                        self.file,
+                        c.name_span,
+                        format!("Konstante `{}` gibt es auf Modulebene schon.", c.name),
+                    )
+                    .with_hint("Jede Konstante auf Modulebene darf nur einmal angelegt werden."));
+                }
+                self.check_const_expr(&c.value, &c.name)?;
+                self.module_consts.insert(c.name.clone());
+                module_scope.insert(
+                    c.name.clone(),
+                    VarInfo {
+                        span: c.name_span,
+                        is_const: true,
+                        is_read_borrowed: false,
+                        is_mut_borrow: false,
+                        is_param: false,
+                        used: true,
+                        suppress_unused: true,
+                    },
+                );
+            }
+        }
+        self.module_consts.extend(program.constants.keys().cloned());
+        self.scopes.push(module_scope);
+
+        for method in program.contracts.values().flatten() {
+            self.check_signature_modules(method)?;
+        }
+        for item in &program.items {
+            match item {
+                Item::Const(c) => {
+                    if let Some(ty) = &c.ty {
+                        self.check_type_modules(ty)?;
+                    }
+                }
+                Item::Alias(_, ty) => self.check_type_modules(ty)?,
+                Item::TypeNewtype(t) => {
+                    self.check_type_modules(&t.base)?;
+                    if let Some(condition) = &t.where_clause {
+                        self.check_expr(condition)?;
+                    }
+                }
+                Item::Unit(_) => {}
+                Item::TypeAny(t) => {
+                    for preset in &t.presets {
+                        self.check_expr(&preset.expr)?;
+                    }
+                }
+                Item::TypeAll(s) => self.check_struct(s)?,
+                Item::TypeOne(e) => self.check_enum(e)?,
+                Item::Fn(f) => self.check_fn(f)?,
+            }
+        }
+
+        if self.fixes.is_some() {
+            for test in &program.tests {
+                self.push_scope();
+                for stmt in &test.body {
+                    self.check_stmt(stmt)?;
+                }
+                self.pop_scope();
+            }
+        }
+        self.scopes.pop();
+        Ok(())
+    }
+
+    fn validate_module_const_name(&self, name: &str, span: Span) -> Result<(), PhosError> {
+        match classify_name(name) {
+            NameKind::Const => Ok(()),
+            NameKind::Lower => Err(PhosError::new(
+                self.file,
+                span,
+                format!(
+                    "Veränderbare Variable `{name}` auf Modulebene ist nicht erlaubt — auf Modulebene sind nur feste `GROSS`-Konstanten erlaubt."
+                ),
+            )
+            .with_hint(format!(
+                "Schreibe den Namen komplett GROSS (z. B. `{} := ...`) oder lege die Variable innerhalb einer Funktion an.",
+                name.to_ascii_uppercase()
+            ))),
+            NameKind::TooShort => Err(self.err_too_short(name, span, "Konstantenname")),
+            NameKind::Type => Err(PhosError::new(
+                self.file,
+                span,
+                format!(
+                    "Ungültiger Konstantenname `{name}` — Namen mit Groß- und Kleinbuchstaben sind für Typen reserviert."
+                ),
+            )
+            .with_hint(format!(
+                "Konstanten auf Modulebene müssen komplett GROSS sein (z. B. `{}`).",
+                name.to_ascii_uppercase()
+            ))),
+            NameKind::Wildcard | NameKind::Invalid => Err(PhosError::new(
+                self.file,
+                span,
+                format!("Ungültiger Konstantenname `{name}` auf Modulebene."),
+            )
+            .with_hint("Nutze nur Großbuchstaben, Ziffern und `_`, mindestens 2 Zeichen (z. B. `PORT`, `MAX_USERS`).")),
+        }
+    }
+
+    fn validate_type_name(&self, name: &str, span: Span, role: &str) -> Result<(), PhosError> {
+        match classify_name(name) {
+            NameKind::Type => Ok(()),
+            NameKind::TooShort => Err(PhosError::new(
+                self.file,
+                span,
+                format!("Ein-Buchstaben-{role} `{name}` ist in Phos nicht erlaubt (mindestens 2 Zeichen)."),
+            )
+            .with_hint("Wähle einen sprechenden Typnamen mit Großbuchstabe am Anfang und mindestens einem Kleinbuchstaben (z. B. `Item`, `User`, `IoErr`).")),
+            _ => Err(PhosError::new(
+                self.file,
+                span,
+                format!("Ungültiger {role} `{name}`."),
+            )
+            .with_hint("Typen und Varianten beginnen mit einem Großbuchstaben, enthalten mindestens einen Kleinbuchstaben und haben mindestens 2 Zeichen (z. B. `HttpServer`, `User`, `Item`).")),
+        }
+    }
+
+    fn validate_lower_name(
+        &self,
+        name: &str,
+        span: Span,
+        role: &str,
+        allow_wildcard: bool,
+    ) -> Result<(), PhosError> {
+        match classify_name(name) {
+            NameKind::Lower => Ok(()),
+            NameKind::Wildcard if allow_wildcard => Ok(()),
+            NameKind::TooShort => Err(self.err_too_short(name, span, role)),
+            NameKind::Type => Err(PhosError::new(
+                self.file,
+                span,
+                format!(
+                    "Ungültiger {role} `{name}` — Großbuchstabe am Anfang mit Kleinbuchstaben ist für Typen und Varianten reserviert."
+                ),
+            )
+            .with_hint("Schreibe normale Namen kleingeschrieben in `snake_case` (mindestens 2 Zeichen).")),
+            NameKind::Const => Err(PhosError::new(
+                self.file,
+                span,
+                format!(
+                    "Ungültiger {role} `{name}` — `GROSS`-Namen sind ausschließlich für feste Bindungen reserviert."
+                ),
+            )
+            .with_hint("Schreibe Funktions-, Parameter-, Feld- und Schleifennamen kleingeschrieben (z. B. `count`, `user_id`).")),
+            NameKind::Wildcard | NameKind::Invalid => Err(PhosError::new(
+                self.file,
+                span,
+                format!("Ungültiger {role} `{name}`."),
+            )
+            .with_hint("Normale Namen beginnen mit `a-z` oder `_`, enthalten nur Kleinbuchstaben, Ziffern und `_`, und sind mindestens 2 Zeichen lang.")),
+        }
+    }
+
+    fn err_too_short(&self, name: &str, span: Span, role: &str) -> PhosError {
+        PhosError::new(
+            self.file,
+            span,
+            format!(
+                "Ein-Buchstaben-{role} `{name}` ist in Phos nicht erlaubt (mindestens 2 Zeichen)."
+            ),
+        )
+        .with_hint(
+            "Wähle einen sprechenden Namen (z. B. `count`, `index`, `value`, `user`, `item`).",
+        )
+    }
+
+    // Check source paths before type inference can add transitive names.
+    fn check_type_modules(&self, ty: &TypeExpr) -> Result<(), PhosError> {
+        match ty {
+            TypeExpr::Named { path, args, span } => {
+                if let [module, member, ..] = path.as_slice()
+                    && !crate::copyability::is_std_vec_deque(path)
+                {
+                    self.require_module(module, member, *span)?;
+                }
+                for arg in args {
+                    self.check_type_modules(arg)?;
+                }
+            }
+            TypeExpr::Optional { inner, .. } => self.check_type_modules(inner)?,
+            TypeExpr::FnType { params, ret, .. } => {
+                for arg in params {
+                    self.check_type_modules(arg)?;
+                }
+                if let Some(ret) = ret {
+                    self.check_type_modules(ret)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn require_module(&self, module: &str, member: &str, span: Span) -> Result<(), PhosError> {
+        // Valid build constants are already literals after comptime evaluation.
+        // An alias here must never resolve to an unrelated module or type.
+        if self.build_modules.contains(module) {
+            return Err(PhosError::new(
+                self.file, span,
+                format!("Das eingebaute Modul `build` enthält kein Mitglied `{member}` für diesen Zugriff."),
+            ).with_hint(format!("Nutze `{module}:PROFILE`, `{module}:OS` oder `{module}:ARCH` als Build-Konstanten.")));
+        }
+        if self.imported_modules.contains(module) {
+            return Ok(());
+        }
+        let hint = if module == "build" {
+            "Prüfe `import build` und verwende den gebundenen Namen.".to_owned()
+        } else if self.lookup(module).is_some()
+            || self.module_consts.contains(module)
+            || self.type_names.contains(module)
+        {
+            format!("Verwende `{module}.{member}` für ein Wert- oder Typmitglied.")
+        } else {
+            "Prüfe den Import und seinen Alias. Einzeln importierte Namen brauchen kein Präfix."
+                .into()
+        };
+        Err(PhosError::new(
+            self.file,
+            span,
+            format!("Kein Modul `{module}` unter diesem Namen importiert."),
+        )
+        .with_hint(hint))
+    }
+
+    fn check_unit_path(&self, unit: Option<&str>, span: Span) -> Result<(), PhosError> {
+        if let Some((module, member)) = unit.and_then(|u| u.split_once("::")) {
+            self.require_module(module, member, span)?;
+        }
+        Ok(())
+    }
+
+    fn module_dot(&mut self, object: &Expr, field: &str, span: Span) -> Result<bool, PhosError> {
+        let Expr::Ident(name, _) = object else {
+            return Ok(false);
+        };
+        if !self.imported_modules.contains(name)
+            || self.type_names.contains(name)
+            || self.lookup(name).is_some()
+            || self.module_consts.contains(name)
+        {
+            return Ok(false);
+        }
+        self.report_module_dot(name, field, span)?;
+        Ok(true)
+    }
+
+    fn report_module_dot(&mut self, name: &str, field: &str, span: Span) -> Result<(), PhosError> {
+        let dot = ModuleDot {
+            span,
+            module: name.to_owned(),
+            member: field.to_owned(),
+        };
+        if let Some(fixes) = &mut self.fixes {
+            fixes.push(dot);
+            Ok(())
+        } else {
+            Err(dot.error(self.file))
+        }
+    }
+
+    fn check_const_expr(&mut self, expr: &Expr, const_name: &str) -> Result<(), PhosError> {
+        match expr {
+            Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
+            Expr::Quantity { unit, span, .. } => self.check_unit_path(unit.as_deref(), *span),
+            Expr::Embed(..) | Expr::UnitNumber(..) => Ok(()),
+            Expr::Format(_, _) if self.fixes.is_some() => Ok(()),
+            Expr::Format(values, _) | Expr::List(values, _) => values
+                .iter()
+                .try_for_each(|e| self.check_const_expr(e, const_name)),
+            Expr::Map(pairs, _) => pairs.iter().try_for_each(|(k, v)| {
+                self.check_const_expr(k, const_name)?;
+                self.check_const_expr(v, const_name)
+            }),
+            Expr::Cast(expr, _)
+            | Expr::UnitWrap(_, expr, _)
+            | Expr::UnitRaw(expr, _)
+            | Expr::Convert(expr, ..)
+            | Expr::Unary { expr, .. } => self.check_const_expr(expr, const_name),
+            Expr::Binary { left, right, .. } => {
+                self.check_const_expr(left, const_name)?;
+                self.check_const_expr(right, const_name)
+            }
+            Expr::Ident(name, span) => {
+                if is_const_name(name) && self.module_consts.contains(name) {
+                    Ok(())
+                } else {
+                    Err(PhosError::new(
+                        self.file,
+                        *span,
+                        format!(
+                            "Konstante `{const_name}` darf auf Modulebene nur bekannte `GROSS`-Konstanten verwenden (gefunden: `{name}`)."
+                        ),
+                    )
+                    .with_hint("Erlaubt sind Literale, einfache Arithmetik (`1024 * 64`) und zuvor definierte `GROSS`-Konstanten."))
+                }
+            }
+            Expr::ModuleAccess {
+                module,
+                member,
+                span,
+            } => {
+                self.require_module(module, member, *span)?;
+                if is_const_name(member) {
+                    Ok(())
+                } else {
+                    Err(PhosError::new(
+                        self.file,
+                        *span,
+                        format!(
+                            "Konstante `{const_name}` darf auf Modulebene nur feste `GROSS`-Konstanten importieren (gefunden: `{member}`)."
+                        ),
+                    ))
+                }
+            }
+            Expr::Field {
+                object,
+                field,
+                span,
+                ..
+            } => {
+                if self.module_dot(object, field, *span)? && is_const_name(field) {
+                    Ok(())
+                } else {
+                    Err(self.err_non_const_expr(const_name, *span))
+                }
+            }
+            _ => Err(self.err_non_const_expr(const_name, expr.span())),
+        }
+    }
+
+    fn err_non_const_expr(&self, const_name: &str, span: Span) -> PhosError {
+        PhosError::new(
+            self.file,
+            span,
+            format!(
+                "Konstante `{const_name}` auf Modulebene benötigt einen Compile-Time-Wert (Laufzeit-Aufrufe sind auf Modulebene nicht erlaubt)."
+            ),
+        )
+        .with_hint("Erlaubt sind Literale (`8080`, `\"127.0.0.1\"`, `true`), einfache Arithmetik (`1024 * 64`) und andere `GROSS`-Konstanten.")
+    }
+
+    fn check_struct(&mut self, s: &TypeAllDecl) -> Result<(), PhosError> {
+        self.validate_type_name(&s.name, s.name_span, "Struct-Name")?;
+        for g in &s.generics {
+            self.validate_type_name(g, s.name_span, "Typparameter")?;
+        }
+        for f in &s.fields {
+            self.check_type_modules(&f.ty)?;
+            self.validate_lower_name(&f.name, f.span, "Feldname", false)?;
+            if let Some(value) = &f.default {
+                self.check_expr(value)?;
+            }
+        }
+        if !s.where_clauses.is_empty() {
+            self.push_scope();
+            for f in &s.fields {
+                self.bind_implicit(&f.name, f.span);
+            }
+            for condition in &s.where_clauses {
+                self.check_expr(condition)?;
+            }
+            self.pop_scope();
+        }
+        Ok(())
+    }
+
+    fn check_enum(&mut self, e: &TypeOneDecl) -> Result<(), PhosError> {
+        self.validate_type_name(&e.name, e.name_span, "Enum-Name")?;
+        for g in &e.generics {
+            self.validate_type_name(g, e.name_span, "Typparameter")?;
+        }
+        for from in &e.from_errors {
+            self.check_type_modules(&from.ty)?;
+        }
+        for v in &e.variants {
+            self.validate_type_name(&v.name, v.span, "Varianten-Name")?;
+            for f in &v.fields {
+                self.check_type_modules(&f.ty)?;
+                if let Some(value) = &f.default {
+                    self.check_expr(value)?;
+                }
+                self.validate_lower_name(&f.name, f.span, "Feldname", false)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_signature_modules(&self, f: &FnDecl) -> Result<(), PhosError> {
+        if let Some([module, name]) = f.receiver.as_deref() {
+            self.require_module(module, name, f.span)?;
+        }
+        if let Some(ret) = &f.ret {
+            self.check_type_modules(&ret.ty)?;
+        }
+        for p in &f.params {
+            if let Some(ty) = &p.ty {
+                self.check_type_modules(ty)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_fn(&mut self, f: &FnDecl) -> Result<(), PhosError> {
+        self.check_signature_modules(f)?;
+        if let Some(recv) = f.receiver.as_ref().and_then(|path| path.last()) {
+            self.validate_type_name(recv, f.span, "Typname")?;
+        }
+        if f.name != "__before_free__" {
+            self.validate_lower_name(&f.name, f.name_span, "Funktionsname", false)?;
+        }
+        for g in &f.generics {
+            self.validate_type_name(g.split(':').next().unwrap(), f.name_span, "Typparameter")?;
+        }
+
+        self.push_scope();
+        for p in &f.params {
+            if p.is_self {
+                let is_read_borrowed =
+                    !matches!(p.attach, Some(AttachKind::Mut | AttachKind::Take));
+                self.scopes.last_mut().unwrap().insert(
+                    "self".to_string(),
+                    VarInfo {
+                        span: p.span,
+                        is_const: false,
+                        is_read_borrowed,
+                        is_mut_borrow: p.attach == Some(AttachKind::Mut),
+                        is_param: true,
+                        used: true,
+                        suppress_unused: true,
+                    },
+                );
+            } else {
+                self.validate_lower_name(&p.name, p.span, "Parametername", true)?;
+                if p.name != "_" {
+                    self.check_no_shadowing(&p.name, p.span)?;
+                    let is_read_borrowed = param_pass_mode(p) == ParamPass::BorrowRead;
+                    self.scopes.last_mut().unwrap().insert(
+                        p.name.clone(),
+                        VarInfo {
+                            span: p.span,
+                            is_const: false,
+                            is_read_borrowed,
+                            is_mut_borrow: p.attach == Some(AttachKind::Mut),
+                            is_param: true,
+                            used: false,
+                            suppress_unused: p.name.starts_with('_'),
+                        },
+                    );
+                }
+            }
+        }
+
+        for stmt in &f.body {
+            self.check_stmt(stmt)?;
+        }
+
+        self.pop_scope();
+        Ok(())
+    }
+
+    fn bind_implicit(&mut self, name: &str, span: Span) {
+        self.scopes.last_mut().unwrap().insert(
+            name.to_owned(),
+            VarInfo {
+                span,
+                is_const: false,
+                is_read_borrowed: false,
+                is_mut_borrow: false,
+                is_param: false,
+                used: false,
+                suppress_unused: true,
+            },
+        );
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        if let Some(scope) = self.scopes.pop() {
+            for (name, info) in scope {
+                if !info.used && !info.suppress_unused && !info.is_param {
+                    self.warnings.push(PhosWarning {
+                        file: self.file.to_string(),
+                        span: info.span,
+                        message: format!("Ungenutzte Variable `{name}`."),
+                        hint: Some(format!(
+                            "Entferne `{name}` oder stelle ein `_` voran (`_{name}`), wenn sie absichtlich ungenutzt bleibt."
+                        )),
+                    });
+                }
+            }
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&VarInfo> {
+        self.scopes.iter().rev().find_map(|s| s.get(name))
+    }
+
+    fn mark_used(&mut self, name: &str) {
+        for s in self.scopes.iter_mut().rev() {
+            if let Some(info) = s.get_mut(name) {
+                info.used = true;
+                return;
+            }
+        }
+    }
+
+    fn check_no_shadowing(&self, name: &str, span: Span) -> Result<(), PhosError> {
+        if self.lookup(name).is_some() {
+            return Err(
+                PhosError::new(self.file, span, format!("Name `{name}` gibt es schon.")).with_hint(
+                    format!("Ändern mit `{name} = ...` oder einen neuen Namen wählen."),
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    fn check_stmt(&mut self, stmt: &Stmt) -> Result<(), PhosError> {
+        match stmt {
+            Stmt::With { name, span, body } => {
+                self.mark_used(name);
+                crate::object_blocks::check_with(
+                    name,
+                    self.lookup(name)
+                        .is_some_and(|v| v.is_const || v.is_read_borrowed),
+                    self.file,
+                    *span,
+                )?;
+                crate::object_blocks::visit_entries(body, &mut |e| self.check_expr(e))
+            }
+            Stmt::Extern { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => Ok(()),
+            Stmt::Bind {
+                name,
+                name_span,
+                ty,
+                value,
+                ..
+            } => {
+                if let Some(ty) = ty {
+                    self.check_type_modules(ty)?;
+                }
+                // Evaluate RHS before introducing the new binding.
+                self.check_expr(value)?;
+
+                if name == "_" {
+                    return Ok(());
+                }
+
+                let is_const = match classify_name(name) {
+                    NameKind::Const => true,
+                    NameKind::Lower => false,
+                    NameKind::TooShort => {
+                        return Err(self.err_too_short(name, *name_span, "Variablenname"));
+                    }
+                    NameKind::Type => {
+                        return Err(PhosError::new(
+                            self.file,
+                            *name_span,
+                            format!(
+                                "Ungültiger Variablenname `{name}` — Großbuchstabe am Anfang mit Kleinbuchstaben ist für Typen und Varianten reserviert."
+                            ),
+                        )
+                        .with_hint("Nutze `GROSS` für feste Werte (z. B. `MAX_USERS`) oder `klein` für änderbare Variablen (z. B. `max_users`)."));
+                    }
+                    NameKind::Wildcard | NameKind::Invalid => {
+                        return Err(PhosError::new(
+                            self.file,
+                            *name_span,
+                            format!("Ungültiger Variablenname `{name}`."),
+                        )
+                        .with_hint("Nutze `GROSS` für feste Werte (`LIMIT`) oder `klein` für änderbare Variablen (`count`), mindestens 2 Zeichen."));
+                    }
+                };
+
+                self.check_no_shadowing(name, *name_span)?;
+                self.scopes.last_mut().unwrap().insert(
+                    name.clone(),
+                    VarInfo {
+                        span: *name_span,
+                        is_const,
+                        is_read_borrowed: false,
+                        is_mut_borrow: false,
+                        is_param: false,
+                        used: false,
+                        suppress_unused: name.starts_with('_'),
+                    },
+                );
+                Ok(())
+            }
+            Stmt::Assign {
+                target,
+                ty,
+                value,
+                span,
+            } => {
+                self.check_expr(value)?;
+                if ty.is_some() {
+                    return Err(PhosError::new(
+                        self.file,
+                        *span,
+                        "Typangabe bei `=` ist nicht erlaubt — `=` ändert nur bestehende Variablen.",
+                    )
+                    .with_hint("Zum Anlegen einer neuen Variable nutze `:=` (z. B. `small u8 := 0`)."));
+                }
+                self.check_mutation_target(target, *span)
+            }
+            Stmt::CompoundAssign {
+                target,
+                value,
+                span,
+                ..
+            } => {
+                self.check_expr(value)?;
+                self.check_mutation_target(target, *span)
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    self.check_expr(v)?;
+                }
+                Ok(())
+            }
+            Stmt::ComptimeIf {
+                branches,
+                else_body,
+                ..
+            }
+            | Stmt::If {
+                branches,
+                else_body,
+                ..
+            } => {
+                for (cond, body) in branches {
+                    self.check_expr(cond)?;
+                    self.push_scope();
+                    for s in body {
+                        self.check_stmt(s)?;
+                    }
+                    self.pop_scope();
+                }
+                if let Some(eb) = else_body {
+                    self.push_scope();
+                    for s in eb {
+                        self.check_stmt(s)?;
+                    }
+                    self.pop_scope();
+                }
+                Ok(())
+            }
+            Stmt::While { cond, body, .. } => {
+                self.check_expr(cond)?;
+                self.push_scope();
+                for s in body {
+                    self.check_stmt(s)?;
+                }
+                self.pop_scope();
+                Ok(())
+            }
+            Stmt::For {
+                var,
+                var_span,
+                second,
+                iter,
+                body,
+                ..
+            } => {
+                self.check_expr(iter)?;
+                self.push_scope();
+                for var in std::iter::once(var).chain(second) {
+                    self.validate_lower_name(var, *var_span, "Schleifenvariable", true)?;
+                    if var != "_" {
+                        self.check_no_shadowing(var, *var_span)?;
+                        self.scopes.last_mut().unwrap().insert(
+                            var.clone(),
+                            VarInfo {
+                                span: *var_span,
+                                is_const: false,
+                                is_read_borrowed: false,
+                                is_mut_borrow: false,
+                                is_param: false,
+                                used: false,
+                                suppress_unused: var.starts_with('_'),
+                            },
+                        );
+                    }
+                }
+                for s in body {
+                    self.check_stmt(s)?;
+                }
+                self.pop_scope();
+                Ok(())
+            }
+            Stmt::Match {
+                scrutinee, arms, ..
+            } => {
+                let is_mut = matches!(
+                    scrutinee,
+                    Some(Expr::Attach {
+                        kind: AttachKind::Mut,
+                        ..
+                    })
+                );
+                if let Some(e) = scrutinee {
+                    self.check_expr(e)?;
+                }
+                for arm in arms {
+                    self.check_match_arm(arm, is_mut)?;
+                }
+                Ok(())
+            }
+            Stmt::Start { tasks, .. } | Stmt::Wait { tasks, .. } => {
+                for task in tasks {
+                    self.check_stmt(task)?;
+                }
+                Ok(())
+            }
+            Stmt::Drop { expr, .. } => self.check_expr(expr),
+            Stmt::Expr { expr, .. } => self.check_expr(expr),
+        }
+    }
+
+    fn check_match_arm(&mut self, arm: &MatchArm, is_mut_borrow: bool) -> Result<(), PhosError> {
+        self.push_scope();
+        self.bind_pattern(&arm.pattern, is_mut_borrow)?;
+        match &arm.body {
+            MatchBody::Expr(e) => self.check_expr(e)?,
+            MatchBody::Block(stmts) => {
+                for s in stmts {
+                    self.check_stmt(s)?;
+                }
+            }
+        }
+        self.pop_scope();
+        Ok(())
+    }
+
+    fn bind_pattern(&mut self, pat: &Pattern, is_mut_borrow: bool) -> Result<(), PhosError> {
+        match pat {
+            Pattern::Condition(e) => self.check_expr(e),
+            Pattern::Wildcard(_) | Pattern::Int(_, _) | Pattern::Str(_, _) => Ok(()),
+            Pattern::Ident(name, span) => {
+                self.validate_lower_name(name, *span, "Muster-Variable", false)?;
+                self.check_no_shadowing(name, *span)?;
+                self.scopes.last_mut().unwrap().insert(
+                    name.clone(),
+                    VarInfo {
+                        span: *span,
+                        is_const: false,
+                        is_read_borrowed: false,
+                        is_mut_borrow,
+                        is_param: false,
+                        used: false,
+                        suppress_unused: name.starts_with('_'),
+                    },
+                );
+                Ok(())
+            }
+            Pattern::Variant {
+                path,
+                dotted_prefix,
+                bindings,
+                span,
+            } => {
+                if let [root, member, ..] = path.as_slice() {
+                    let builtin = matches!(
+                        (root.as_str(), member.as_str(), bindings.len()),
+                        ("Result", "Ok" | "Err", 1) | ("Option", "Some", 1) | ("Option", "None", 0)
+                    );
+                    let regular_module =
+                        self.imported_modules.contains(root) && !self.build_modules.contains(root);
+                    let type_member = path.len() == 2
+                        && (self.type_names.contains(root) || (builtin && !regular_module));
+                    match dotted_prefix {
+                        Some(_) if type_member => {}
+                        // A source-only fix cannot choose between a built-in
+                        // pattern and a member of the identically named module.
+                        Some(_) if builtin && self.fixes.is_some() => {}
+                        Some(prefix) if self.imported_modules.contains(root) => {
+                            self.report_module_dot(root, member, *prefix)?;
+                        }
+                        _ => self.require_module(root, member, *span)?,
+                    }
+                }
+                for b in bindings {
+                    self.bind_pattern(b, is_mut_borrow)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn check_mutation_target(&mut self, target: &Expr, stmt_span: Span) -> Result<(), PhosError> {
+        let mut is_field_or_index = false;
+        let mut cur = target;
+        loop {
+            match cur {
+                Expr::Field {
+                    object,
+                    field,
+                    span,
+                    ..
+                } => {
+                    if self.fixes.is_none() {
+                        self.module_dot(object, field, *span)?;
+                    }
+                    is_field_or_index = true;
+                    cur = object;
+                }
+                Expr::Index { object, index, .. } => {
+                    is_field_or_index = true;
+                    self.check_expr(index)?;
+                    cur = object;
+                }
+                Expr::ModuleAccess {
+                    module,
+                    member,
+                    span,
+                } => {
+                    return Err(PhosError::new(
+                        self.file,
+                        *span,
+                        format!("Feste Konstante `{module}:{member}` kann nicht geändert werden."),
+                    )
+                    .with_hint(
+                        "Konstanten auf Modulebene (`GROSS` mit `:=`) sind unveränderbar.",
+                    ));
+                }
+                Expr::Ident(name, nspan) => {
+                    let info = self.lookup(name).cloned();
+                    match info {
+                        None => {
+                            if is_const_name(name) {
+                                return Err(PhosError::new(
+                                    self.file,
+                                    *nspan,
+                                    format!("Unbekannte Konstante `{name}` — zum Anlegen `:=` nutzen."),
+                                )
+                                .with_hint(format!(
+                                    "Feste Bindungen werden mit `{name} := ...` angelegt und können danach nicht geändert werden."
+                                )));
+                            }
+                            return Err(PhosError::new(
+                                self.file,
+                                *nspan,
+                                format!("Unbekannte Variable `{name}` — zum Anlegen `:=` nutzen."),
+                            )
+                            .with_hint(format!(
+                                "Wenn du `{name}` neu anlegen willst, schreibe `{name} := ...` (oder prüfe auf Tippfehler)."
+                            )));
+                        }
+                        Some(v) if v.is_const => {
+                            return Err(PhosError::new(
+                                self.file,
+                                stmt_span,
+                                format!("Feste Bindung `{name}` (`GROSS`) kann nicht geändert werden."),
+                            )
+                            .with_hint(format!(
+                                "Feste `GROSS`-Bindungen (`{name} := ...`) sind vollständig unveränderbar — nutze einen kleingeschriebenen Namen, wenn er änderbar sein soll."
+                            )));
+                        }
+                        Some(v) if v.is_read_borrowed => {
+                            return Err(PhosError::new(
+                                self.file,
+                                stmt_span,
+                                format!(
+                                    "Geliehener Parameter `{name}` ist nur lesend ausgeliehen und kann nicht geändert werden. Verwende bei Methoden für den Empfänger `self!mut`."
+                                ),
+                            )
+                            .with_hint("Deklariere den Parameter mit `!mut` oder `!take`, wenn er geändert werden soll."));
+                        }
+                        Some(v) => {
+                            if is_field_or_index || v.is_mut_borrow {
+                                self.mark_used(name);
+                            }
+                            return Ok(());
+                        }
+                    }
+                }
+                _ => {
+                    return Err(PhosError::new(
+                        self.file,
+                        stmt_span,
+                        "Ungültiges Zuweisungsziel.",
+                    ));
+                }
+            }
+        }
+    }
+
+    fn check_mut_attach(&mut self, expr: &Expr, span: Span) -> Result<(), PhosError> {
+        let mut cur = expr;
+        loop {
+            match cur {
+                Expr::Field { object, .. } | Expr::Index { object, .. } => cur = object,
+                Expr::ModuleAccess { module, member, .. } => {
+                    return Err(PhosError::new(
+                        self.file,
+                        span,
+                        format!(
+                            "Feste Konstante `{module}:{member}` kann nicht mit `!mut` ausgeliehen werden."
+                        ),
+                    )
+                    .with_hint("Nur kleingeschriebene Variablen sind änderbar und dürfen mit `!mut` übergeben werden."));
+                }
+                Expr::Ident(name, _) => {
+                    if let Some(info) = self.lookup(name) {
+                        if info.is_const {
+                            return Err(PhosError::new(
+                                self.file,
+                                span,
+                                format!(
+                                    "Feste Bindung `{name}` (`GROSS`) kann nicht mit `!mut` ausgeliehen werden."
+                                ),
+                            )
+                            .with_hint("Nur kleingeschriebene Variablen sind änderbar und dürfen mit `!mut` übergeben werden."));
+                        }
+                        if info.is_read_borrowed {
+                            return Err(PhosError::new(
+                                self.file,
+                                span,
+                                format!(
+                                    "Geliehener Parameter `{name}` kann nicht mit `!mut` ausgeliehen werden."
+                                ),
+                            )
+                            .with_hint("Deklariere den Parameter mit `!mut` oder `!take`."));
+                        }
+                    } else if is_const_name(name) {
+                        return Err(PhosError::new(
+                            self.file,
+                            span,
+                            format!(
+                                "Feste Bindung `{name}` (`GROSS`) kann nicht mit `!mut` ausgeliehen werden."
+                            ),
+                        )
+                        .with_hint("Nur kleingeschriebene Variablen sind änderbar und dürfen mit `!mut` übergeben werden."));
+                    }
+                    return Ok(());
+                }
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
+        match expr {
+            Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
+            Expr::Ident(name, _) => {
+                self.mark_used(name);
+                Ok(())
+            }
+            Expr::Quantity { unit, span, .. } => self.check_unit_path(unit.as_deref(), *span),
+            Expr::UnitNumber(..) | Expr::Embed(..) => Ok(()),
+            Expr::Cast(e, _)
+            | Expr::UnitWrap(_, e, _)
+            | Expr::UnitRaw(e, _)
+            | Expr::Convert(e, ..) => self.check_expr(e),
+            // Never rewrite inside a string, even when the location is known.
+            Expr::Format(_, _) if self.fixes.is_some() => Ok(()),
+            Expr::Format(xs, _) => {
+                for e in xs {
+                    self.check_expr(e)?;
+                }
+                Ok(())
+            }
+            Expr::Map(pairs, _) => {
+                for (k, v) in pairs {
+                    self.check_expr(k)?;
+                    self.check_expr(v)?;
+                }
+                Ok(())
+            }
+            Expr::Object { head, body, .. } => {
+                self.check_expr(head)?;
+                crate::object_blocks::visit_entries(body, &mut |e| self.check_expr(e))
+            }
+            Expr::OrMatch {
+                expr,
+                err_name,
+                arms,
+                span,
+            } => {
+                self.check_expr(expr)?;
+                self.push_scope();
+                self.bind_implicit(err_name, *span);
+                for arm in arms {
+                    self.check_match_arm(arm, false)?;
+                }
+                self.pop_scope();
+                Ok(())
+            }
+            Expr::List(items, _) => {
+                for item in items {
+                    self.check_expr(item)?;
+                }
+                Ok(())
+            }
+            Expr::ModuleAccess {
+                module,
+                member,
+                span,
+            } => self.require_module(module, member, *span),
+            Expr::Field {
+                object,
+                field,
+                span,
+                ..
+            } => {
+                self.module_dot(object, field, *span)?;
+                self.check_expr(object)
+            }
+            Expr::Call { callee, args, .. } => {
+                self.check_expr(callee)?;
+                for arg in args {
+                    self.check_expr(&arg.value)?;
+                }
+                Ok(())
+            }
+            Expr::Index { object, index, .. } => {
+                self.check_expr(object)?;
+                self.check_expr(index)
+            }
+            Expr::Range { start, end, .. } => {
+                self.check_expr(start)?;
+                self.check_expr(end)
+            }
+            Expr::Unary { expr, .. } => self.check_expr(expr),
+            Expr::Binary { left, right, .. } => {
+                self.check_expr(left)?;
+                self.check_expr(right)
+            }
+            Expr::OrElse { expr, fallback, .. } => {
+                self.check_expr(expr)?;
+                self.check_expr(fallback)
+            }
+            Expr::Try { expr, .. } => self.check_expr(expr),
+            Expr::Attach { expr, kind, span } => {
+                self.check_expr(expr)?;
+                if *kind == AttachKind::Mut {
+                    self.check_mut_attach(expr, *span)?;
+                }
+                Ok(())
+            }
+            Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                let is_mut = matches!(
+                    scrutinee.as_deref(),
+                    Some(Expr::Attach {
+                        kind: AttachKind::Mut,
+                        ..
+                    })
+                );
+                if let Some(e) = scrutinee {
+                    self.check_expr(e)?;
+                }
+                for arm in arms {
+                    self.check_match_arm(arm, is_mut)?;
+                }
+                Ok(())
+            }
+            Expr::If {
+                branches,
+                else_body,
+                ..
+            } => {
+                for (cond, body) in branches {
+                    self.check_expr(cond)?;
+                    self.push_scope();
+                    for s in body {
+                        self.check_stmt(s)?;
+                    }
+                    self.pop_scope();
+                }
+                self.push_scope();
+                for s in else_body {
+                    self.check_stmt(s)?;
+                }
+                self.pop_scope();
+                Ok(())
+            }
+            Expr::ForeignBlock { inputs, ret, .. } => {
+                if let Some(ty) = ret {
+                    self.check_type_modules(ty)?;
+                }
+                for inp in inputs {
+                    self.check_expr(inp)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}

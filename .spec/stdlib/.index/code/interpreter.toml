@@ -1,0 +1,14 @@
+description = "Expression evaluation."
+
+[functions]
+repl_eval = "Evaluate an interactive expression."
+repl_history = "Read and update interactive command history."
+run_module = "Execute a module as a script."
+run_path = "Execute a script at a path."
+repl_session = "Run a command loop with configurable prompts, input editing, completion, history search and bounded output."
+repl_input = "Check whether input is complete, transform its syntax tree and evaluate it with session bindings."
+repl_result = "Send results and diagnostics to a display or stream, supporting suppressed output and session reset."
+sandbox = "Run an interactive evaluation with explicit input, output and capability restrictions."
+complete_input = "Distinguish incomplete interactive input from syntax errors and provide context-sensitive completions."
+execution_context = "Create an evaluation scope, compile reusable scripts and inspect cached code acceptance."
+link = "Resolve module requests, explicit synthetic exports and asynchronous evaluation dependencies."

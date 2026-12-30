@@ -1,0 +1,457 @@
+use phos::driver::{CompileError, Driver};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Output,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Project {
+    dir: PathBuf,
+    driver: Driver,
+}
+impl Project {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "data-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("phos.toml"),
+            "[package]\nname = \"data\"\nnamespace = \"tests/data\"\n",
+        )
+        .unwrap();
+        Self {
+            driver: Driver::with_cache_dir(dir.join("cache")).unwrap(),
+            dir,
+        }
+    }
+    fn run(&self, src: &str, prod: bool) -> Output {
+        fs::write(self.dir.join("main.phos"), src).unwrap();
+        self.driver
+            .run(&self.dir.join("main.phos"), prod)
+            .unwrap_or_else(|e| panic!("{src}\n{}", e.render()))
+            .0
+    }
+    fn both(&self, src: &str, expected: &str) {
+        for prod in [false, true] {
+            let out = self.run(src, prod);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    fn rejects(&self, src: &str, hint: &str) {
+        fs::write(self.dir.join("main.phos"), src).unwrap();
+        let err = self
+            .driver
+            .check(&self.dir.join("main.phos"))
+            .unwrap_err()
+            .render();
+        assert!(err.contains(hint), "{src}\n{err}");
+    }
+}
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn arithmetic_and_context() {
+    Project::new().both(r#"MAX := 65535
+
+def widen(value I32) -> I32:
+    return value
+
+def main():
+    LIMIT := 100
+    first_arg U8 := LIMIT
+    second_arg I64 := LIMIT
+    counter F32 := LIMIT
+    item_d U16 := MAX
+    item_e I128 := -170141183460469231731687303715884105728
+    item_f U128 := 340282366920938463463374607431768211455
+    print(first_arg, second_arg, counter, widen(item_d), item_e, item_f)
+    print(5 / 2, 5 // 2, -5 % 2, 7 & 3, 5 | 2, 3 ^ 1, 1 << 4, 16 >> 2)
+    selected := Some(9) || 1
+    print(selected, counter + counter)
+    ratio Float := 5.0
+    ratio /= 2
+    print(ratio)
+"#,"100 100 100 65535 -170141183460469231731687303715884105728 340282366920938463463374607431768211455\n2.5 2 -1 3 7 2 16 4\n9 200\n2.5\n");
+}
+
+#[test]
+fn loops_and_conditions() {
+    Project::new().both(
+        r#"def main():
+    score Int := 0
+    for index_i in 0..3:
+        score += index_i
+    for index_j in 0..=3:
+        score += index_j
+    while true:
+        score += 1
+        if score < 11:
+            continue
+        break
+    label := match:
+        score > 10: "pro"
+        score > 5: "mid"
+        _: "new"
+    match:
+        score == 11: print(label)
+        score > 0: print("unexpected")
+    match:
+        score < 0: print("negative")
+        _:
+            print(score)
+"#,
+        "pro\n11\n",
+    );
+}
+
+#[test]
+fn borrowed_slices_support_generic_calls_and_mutation() {
+    Project::new().both(
+        r#"def size[Item](items Slice[Item]) -> Int:
+    return len(items)
+
+def!rs clear(items Slice[Int]!mut):
+    rs(items) { let items: &mut [i64] = items; items.fill(0); }
+
+def!rs first(items Slice[Int]) -> Int:
+    return rs(items) -> Int { let items: &[i64] = items; items[0] }
+
+def clear_inner(items Slice[Int]!mut):
+    clear(items[1..3][0..1]!mut)
+
+def write(items Slice[Int]!mut, index_i Int):
+    if index_i in 0..len(items):
+        items[index_i] = 7
+
+def main():
+    buffer := [1, 2, 3, 4]
+    print(size(buffer), size(buffer[1..4]), size(["a", "b"]))
+    clear(buffer[1..4]!mut)
+    clear_inner(buffer!mut)
+    view Slice[Int] := buffer[0..2]
+    print(view[0], view[1], first(view[1..2]))
+    write(buffer[1..3]!mut, 0)
+    tail Slice[Int] := buffer[1..3]!mut
+    tail[1] = 8
+    print(first(buffer[1..2]), buffer[1..3][1])
+"#,
+        "4 3 2\n1 0 0\n7 8\n",
+    );
+}
+
+#[test]
+fn static_errors() {
+    let p = Project::new();
+    for expr in [
+        "1 / 0",
+        "1 / 0.0",
+        "1 // 0",
+        "1 % 0",
+        "1 / ZERO",
+        "9 % (3 - 3)",
+    ] {
+        p.rejects(
+            &format!("def main():\n    ZERO := 0\n    print({expr})\n"),
+            "Division durch 0",
+        );
+    }
+    for (body, hint) in [
+        ("LIMIT := 300\n    value U8 := LIMIT", "U8"),
+        ("for coord_x in 0.0..1.0:\n        print(coord_x)", "Float"),
+        (
+            "if true:\n        print(1)\n    elif false:\n        print(2)",
+            "match:",
+        ),
+        ("coord_x := match:\n        true: 1", "_:"),
+        ("print(\"Name: \" user.name)", "Erwartet"),
+        ("break", "Schleifen"),
+        ("items := [1]\n    print(items[0..=1])", "Slice"),
+        (
+            "items := [1]\n    items.clear()\n    print(items[0])",
+            "list:get",
+        ),
+        (
+            "coord_x F32 := 1.0\n    for index_i in 0..coord_x:\n        print(index_i)",
+            "Float",
+        ),
+        (
+            "items := [1]\n    index_i := 0\n    if index_i in 0..len(items):\n        if true:\n            index_i += 1\n        print(items[index_i])",
+            "list:get",
+        ),
+        (
+            "items := [1]\n    index_i := 0\n    if index_i in 0..len(items):\n        while true:\n            print(items[index_i])\n            index_i += 1",
+            "list:get",
+        ),
+        ("items := [1]\n    print(items[1])", "list:get"),
+        (
+            "items := [1]\n    index_i := 0\n    print(items[index_i])",
+            "list:get",
+        ),
+        (
+            "items := [1]\n    index_i := 0\n    if index_i in 0..len(items):\n        index_i += 1\n        print(items[index_i])",
+            "list:get",
+        ),
+        (
+            "items := [1]\n    index_i := 0\n    if index_i in 0..len(items):\n        items = []\n        print(items[index_i])",
+            "list:get",
+        ),
+        (
+            "items := [1]\n    for coord_x in items!take:\n        print(coord_x)\n    print(items)",
+            "!take",
+        ),
+    ] {
+        p.rejects(&format!("def main():\n    {body}\n"), hint);
+    }
+    p.rejects(
+        "def small(coord_x I32):\n    print(coord_x)\ndef main():\n    large I64 := 1\n    small(large)\n",
+        "verlustfreie",
+    );
+}
+
+#[test]
+fn checked_in_both_profiles() {
+    let p = Project::new();
+    for (decl, expr, msg) in [
+        ("coord_x I8 := 127", "coord_x + 1", "Überlauf"),
+        ("coord_x U8 := 0", "coord_x - 1", "Überlauf"),
+        ("coord_x I16 := 300", "coord_x * coord_x", "Überlauf"),
+        ("coord_x I8 := -128", "-coord_x", "Überlauf"),
+        ("coord_x I8 := -128", "coord_x // -1", "Überlauf"),
+        ("coord_x I8 := -128", "coord_x % -1", "Überlauf"),
+        ("coord_x Int := 0", "1 // coord_x", "Division durch 0"),
+        ("coord_x Int := 0", "1 % coord_x", "Division durch 0"),
+        ("coord_x Float := 0.0", "1 / coord_x", "Division durch 0"),
+        ("coord_x U8 := 1", "coord_x << 8", "Shift"),
+        ("coord_x I32 := 1", "coord_x >> -1", "Shift"),
+    ] {
+        for prod in [false, true] {
+            let out = p.run(
+                &format!("def main():\n    {decl}\n    print({expr})\n"),
+                prod,
+            );
+            assert_eq!(out.status.code(), Some(1), "{expr}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains(msg), "{expr}");
+        }
+    }
+}
+
+#[test]
+fn invalid_constant_arithmetic_fails_before_running_in_both_profiles() {
+    let p = Project::new();
+    for (body, diagnostic) in [
+        ("print(10.0 / 0.0)", "Division durch 0"),
+        ("print(10.0 / -0.0)", "Division durch 0"),
+        ("print(10.0 / (2.5 - 2.5))", "Division durch 0"),
+        ("print(10 // (4 - 4))", "Division durch 0"),
+        ("value I8 := 127 + 1", "Überlauf"),
+        ("value U8 := 0 - 1", "Überlauf"),
+        ("value Int := 3037000500 * 3037000500", "Überlauf"),
+        ("value I8 := -(-128)", "Überlauf"),
+        ("value I8 := -128 // -1", "Überlauf"),
+        ("value I8 := -128 % -1", "Überlauf"),
+        (
+            "value U128 := 340282366920938463463374607431768211455 + 1",
+            "Überlauf",
+        ),
+    ] {
+        let src = format!("def main():\n    {body}\n");
+        p.rejects(&src, diagnostic);
+        let path = p.dir.join("main.phos");
+        for prod in [false, true] {
+            let CompileError::Frontend(err) = p.driver.run(&path, prod).unwrap_err() else {
+                panic!("expected a Phos diagnostic for {src}");
+            };
+            assert!(err.contains(diagnostic), "{src}\n{err}");
+        }
+    }
+}
+
+#[test]
+fn valid_constant_arithmetic_respects_the_numeric_context() {
+    Project::new().both(
+        r#"
+def main():
+    wide I16 := 127 + 1
+    minimum I8 := -128
+    unsigned U128 := 340282366920938463463374607431768211454 + 1
+    print(wide, minimum, unsigned, 10.0 / (3.0 - 1.0))
+    print(10.0 / ((16777216.0 + 1.0) - 16777216.0))
+"#,
+        "128 -128 340282366920938463463374607431768211455 5\n10\n",
+    );
+}
+
+#[test]
+fn slices_borrow_from_contract_receiver() {
+    Project::new().both(
+        r#"contract Views:
+    def view(self) -> Slice[Int]!read
+    def edit(self!mut) -> Slice[Int]!mut
+
+type Buffer all:
+    data List[Int]
+
+def Buffer.view(self) -> Slice[Int]!read:
+    return self.data[1..3]
+
+def Buffer.edit(self!mut) -> Slice[Int]!mut:
+    return self.data[1..3]
+
+def update[Item Views](buffer Item!mut):
+    target := buffer.edit()
+    index Int := 0
+    if index in 0..len(target):
+        target[index] = 9
+    print(buffer.view())
+
+def main():
+    buffer := Buffer([1, 2, 3])
+    print(buffer.view())
+    update(buffer!mut)
+    print(buffer.data)
+"#,
+        "[2, 3]\n[9, 3]\n[1, 9, 3]\n",
+    );
+}
+
+#[test]
+fn slice_returns_cannot_escape_or_overlap_writes() {
+    let project = Project::new();
+    for prod in [false, true] {
+        for (body, expected) in [
+            (
+                "def Buffer.wrong(self, other List[Int]) -> Slice[Int]!read:\n    return other[0..1]\n\ndef main():\n    print(0)",
+                "aus `self`",
+            ),
+            (
+                "def main():\n    buffer := Buffer([1, 2, 3])\n    view := buffer.view()\n    buffer.data = [4, 5, 6]\n    print(view)",
+                "E0506",
+            ),
+        ] {
+            let path = project.dir.join("main.phos");
+            fs::write(&path, format!("type Buffer all:\n    data List[Int]\n\ndef Buffer.view(self) -> Slice[Int]!read:\n    return self.data[0..1]\n\n{body}\n")).unwrap();
+            let err = project.driver.run(&path, prod).unwrap_err().render();
+            assert!(err.contains(expected), "{err}");
+        }
+    }
+}
+
+#[test]
+fn borrowed_slices_reject_conflicting_mutation() {
+    let project = Project::new();
+    let main_file = project.dir.join("main.phos");
+    for mutation in ["clear(buffer!mut)", "buffer.append(4)"] {
+        fs::write(
+            &main_file,
+            format!(
+                r#"def clear(items Slice[Int]!mut):
+    print(len(items))
+
+def main():
+    buffer := [1, 2, 3]
+    view := buffer[0..2]
+    {mutation}
+    print(len(view))
+"#
+            ),
+        )
+        .unwrap();
+        for prod in [false, true] {
+            let error = project.driver.run(&main_file, prod).unwrap_err().render();
+            assert!(error.contains("borrow"), "{error}");
+        }
+    }
+    project.rejects(
+        r#"def mutate(items Slice[Int], index_i Int):
+    if index_i in 0..len(items):
+        items[index_i] = 0
+
+def main():
+    print(0)
+"#,
+        "ausgeliehen",
+    );
+    project.rejects(
+        r#"def escape(items List[Int]) -> Slice[Int]:
+    return items[0..1]
+
+def main():
+    print(0)
+"#,
+        "Parameter oder lokale Bindung",
+    );
+}
+
+#[test]
+fn borrowed_slices_and_mutation_guards() {
+    let p = Project::new();
+    p.both(
+        r#"
+def show(items List[Int], idx U16):
+    if idx in 0..len(items):
+        print(items[idx])
+
+def main():
+    items List[Int] := [1, 2, 3]
+    view := items[1..3]
+    show(view, 1)
+    print(view[0])
+    items.append(4)
+    print(len(items))
+"#,
+        "3\n2\n4\n",
+    );
+    p.rejects(
+        r#"def main():
+    items := [1, 2]
+    index_i := 1
+    if index_i in 0..len(items):
+        items.append(4)
+        print(items[index_i])
+"#,
+        "list:get",
+    );
+}
+
+#[test]
+fn collections_and_text() {
+    Project::new().both(r#"def main():
+    text := """Grüße
+世界"""
+    print(text)
+    names List[Str] := []
+    names.append("Mira")
+    names.append("Lukas")
+    scores Map[Str, Int] := {"Mira": 95, "Lukas": 70}
+    for key, val in scores:
+        print(f"{key}: {val}")
+    items := [5, 12, 20]
+    print(items[1], items[1..3], items[0..=2])
+    slice := items[0..2]
+    print(len(slice))
+    index Int := 1
+    if index in 0..len(items):
+        print(items[index])
+    total Int := 0
+    for item in items:
+        total += item
+        print(item)
+    print(len(items), total)
+    for name in names!take:
+        print(name)
+"#,"Grüße\n世界\nLukas: 70\nMira: 95\n12 [12, 20] [5, 12, 20]\n2\n12\n5\n12\n20\n3 37\nMira\nLukas\n");
+}

@@ -1,0 +1,5 @@
+description = "Tagged union values."
+
+[functions]
+tag = "Inspect the active case of a tagged value."
+match = "Dispatch to the handler for the active case."

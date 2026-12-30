@@ -1,0 +1,19 @@
+description = "Dynamic lists with contiguous storage."
+
+[types]
+List = "A growable sequence with indexed access, borrowed views and owned elements."
+
+[methods.List]
+resize = "Change length with an initialization policy for new elements."
+reserve = "Ensure capacity and report allocation or size failures."
+capacity = "Read the current, reserved and maximum element counts."
+append = "Construct or append one element or a range."
+pop = "Remove the last element and return it if present."
+shrink = "Release unused capacity."
+clear = "Remove all elements while retaining storage."
+swap = "Exchange backing storage between compatible lists."
+get = "Read an element by index with bounds checking."
+insert = "Insert an element at a checked position and shift the suffix."
+remove = "Return the removed element while preserving the order of the rest."
+replace_range = "Replace a checked range and return the removed elements."
+into_slice = "Transfer elements into an owned slice."

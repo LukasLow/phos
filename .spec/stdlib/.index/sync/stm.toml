@@ -1,0 +1,5 @@
+description = "Software transactional memory."
+
+[functions]
+transaction = "Apply a consistent group of changes or retry on conflict."
+retry = "Wait for a value read by the transaction to change."

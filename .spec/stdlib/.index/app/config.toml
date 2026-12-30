@@ -1,0 +1,14 @@
+description = "Application settings scoped to a named application."
+
+[functions]
+get = "Read a setting with a fallback."
+fetch = "Distinguish a missing setting from a configured value."
+require = "Report a missing required setting."
+all = "Read all settings for one application."
+set = "Change a runtime setting."
+set_many = "Apply a group of runtime settings."
+remove = "Delete a runtime setting."
+compile_value = "Read a setting at compile time with a fallback or require it to exist."
+validate = "Validate named settings against declared constraints on startup and after changes."
+watch = "Notify subscribers when a configuration source changes and renew cancellation tokens."
+snapshot = "Capture consistent settings for one scope."

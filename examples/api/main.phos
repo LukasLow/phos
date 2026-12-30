@@ -1,0 +1,36 @@
+api def double:
+    version "0.0.1"
+    docs:
+        summary "Verdoppelt eine ganze Zahl."
+        description """
+            Gibt die Summe aus value und value zurück.
+            Für eine direkte Ausgabe gibt es show.
+        """
+        example:
+            print(double(3))
+        see:
+            .main:show
+    input:
+        value Int
+    output Int
+    errors None
+    permission None
+
+    test "positive Zahl":
+        assert double(3) == 6
+
+    test "negative Zahl":
+        assert double(-4) == -8
+
+def double(value Int) -> Int:
+    return value * 2
+
+def show(value Int):
+    print(double(value))
+
+test "Ausgabe":
+    show(5)
+    assert stdout() == "10\n"
+
+def main():
+    show(3)

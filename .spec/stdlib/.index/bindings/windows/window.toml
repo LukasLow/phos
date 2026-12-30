@@ -1,0 +1,1 @@
+description = "Own a Win32 window handle and translate window messages, DPI changes and destruction."

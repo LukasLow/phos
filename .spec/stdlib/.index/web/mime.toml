@@ -1,0 +1,27 @@
+description = "Media type handling."
+
+[types]
+Type = "A media type, subtype and parameters."
+Part = "A MIME part with headers, body and optional nested parts."
+MimeDatabase = "A registry mapping filename extensions to media types."
+MimeTypes = "A mutable registry of media types, extensions and encodings."
+
+[functions]
+render = "Render a value as text or Base64 according to its media type."
+extension = "Look up a preferred file extension for a media type."
+parse_part = "Read a bounded multipart field or uploaded file."
+sniff = "Infer media type from a content prefix with an explicit fallback."
+write_multipart = "Write form fields and file parts with a valid closing boundary."
+parse_type = "Parse a media type and its parameters."
+format_type = "Format a media type with correctly quoted parameters."
+guess_type = "Infer a media type from a filename or path."
+parse_multipart = "Parse MIME boundaries, headers and part bodies."
+encode_transfer = "Encode a body using a MIME content-transfer encoding."
+decode_transfer = "Decode a MIME content-transfer encoded body."
+media_type_for_extension = "Look up the media type for a filename extension."
+extension_for_media_type = "Look up an extension for a media type."
+register_media_type = "Add a media type and extension mapping."
+guess_media_type = "Guess a media type and content encoding from a filename or URL."
+guess_extensions = "List filename extensions associated with a media type."
+load_media_types = "Load media type mappings from a file or system database."
+handler = "Resolve a configured viewer for a media type without executing it."

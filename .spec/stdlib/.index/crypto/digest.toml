@@ -1,0 +1,15 @@
+description = "Cryptographic hash functions."
+
+[types]
+Digest = "Named cryptographic digest algorithms with incremental update and finalization APIs."
+KeyedHash = "Cryptographic hash state initialized with a secret key."
+
+[functions]
+update = "Incorporate another chunk of message bytes."
+finalize = "Emit the digest and complete the current computation."
+register = "Associate a digest identifier with a provider and its output size."
+reset = "Restore the initialized state for another message."
+clone = "Copy a partial digest state for independent updates."
+extend_output = "Read further bytes from a supported extendable-output digest."
+configure = "Select supported digest length, key, personalization and tree hashing parameters."
+sha = "Select a supported SHA family and output size for one-shot or incremental hashing."

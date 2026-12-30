@@ -1,0 +1,5 @@
+description = "7z archive support."
+
+[functions]
+open = "Inspect archive headers, compression chains and solid blocks."
+extract = "Decode the blocks needed for selected files."

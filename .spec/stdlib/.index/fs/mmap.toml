@@ -1,0 +1,11 @@
+description = "Memory mapped files."
+
+[functions]
+slice = "Borrow a checked byte range of a live mapping."
+advise = "Supply expected access patterns to the operating system."
+share = "Retain read access across owners until the last view closes."
+map = "Expose an aligned file region as shared or private memory."
+flush = "Synchronize modified pages with backing storage."
+unmap = "Release the mapped region."
+pin = "Hold a shared mapping alive during access and release it explicitly."
+access = "Copy, clear or access fixed-width values at checked offsets with explicit byte order and synchronization."

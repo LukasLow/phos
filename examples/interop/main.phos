@@ -1,0 +1,53 @@
+# Interop-Demo:
+# - `def!c` mit echter `./checksum.c` (statisch eingebettet) + Phos-Result-Handshake
+# - `def!c` mit `extern "math.h"` + `extern "m"!dynamic` (explizit dynamisch gelinkt)
+# - `def!rs` mit echter `./text_helper.rs` + `rs(...) -> typ { ... }`
+# - `type Counter all:` + `def Counter.inc(self!mut, ...)`
+
+type Counter all:
+    value Int
+
+def Counter.inc(self!mut, step Int):
+    self.value += step
+
+def!c checksum(text Str) -> Result[Int, Str]:
+    extern "./checksum.c"
+
+    if text == "":
+        return Err("Leerer Text")
+
+    raw := c(text) -> Int {
+        return calc_checksum(text);
+    }
+    if raw < 0:
+        return Err("Ungueltiger Text")
+    return raw
+
+def!c hypo(side_a F64, side_b F64) -> Result[F64, Str]:
+    extern "math.h"
+    extern "m"!dynamic
+
+    if side_a < 0.0 or side_b < 0.0:
+        return Err("Seiten muessen positiv sein")
+
+    value := c(side_a, side_b) -> F64 {
+        return hypot(side_a, side_b);
+    }
+    return value
+
+def!rs reverse_text(text Str) -> Str:
+    extern "./text_helper.rs"
+    return rs(text) -> Str { text_helper::reverse(text) }
+
+def main():
+    rev := reverse_text("Phos")
+    cs := checksum("ABC") || -1
+    hyp := hypo(3.0, 4.0) || 0.0
+
+    cnt := Counter(value=10)
+    cnt.inc(5)
+
+    print("reverse:", rev)
+    print("checksum(ABC):", cs)
+    print("hypo(3,4):", hyp)
+    print("counter:", cnt.value)

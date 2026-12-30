@@ -1,0 +1,17 @@
+description = "Custom memory allocators."
+
+[types]
+ObjectPool = "Reusable object storage with ready/outstanding counts and get/put operations."
+PoolArena = "A block-based pool arena that provisions reusable objects."
+Allocator = "A policy that obtains and releases storage, optionally with arena, pool, alignment, or failure behavior."
+DebugAllocator = "Track allocation lifetimes, report leaks and release retained diagnostic metadata."
+ReservedRegion = "Reserve address space and grow or shrink a committed range under explicit access permissions."
+
+[functions]
+pool = "Reuse aligned blocks of a selected size."
+allocate = "Obtain storage with the requested size and alignment."
+deallocate = "Release storage through the matching allocation policy."
+resize_allocation = "Resize storage with checked element counts, preserving the original on failure."
+on_failure = "Configure how allocation failures and invalid array sizes are reported."
+allocation_limit = "Inspect allocation counters and enforce a configurable allocation budget where supported."
+trim_heap = "Request release of unused heap pages when supported."

@@ -1,0 +1,11 @@
+description = "TAR archive reading and writing."
+
+[functions]
+read_header = "Decode an entry header, including extended names and sparse extents."
+write_header = "Encode metadata and align the following payload to a block."
+append = "Add a file, directory or symbolic link to a stream."
+create = "Archive selected paths from a directory or a supplied entry list."
+list = "Inspect entries without extracting their contents."
+extract = "Write selected entries under a destination with explicit link and path policies."
+rewrite = "Filter entries while copying to a new archive."
+tree_hash = "Compute a reproducible digest of the represented file tree."

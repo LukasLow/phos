@@ -1,0 +1,8 @@
+description = "HTML escaping, parsing and rendering."
+
+[functions]
+escape = "Encode reserved characters for text and attribute contexts."
+unescape = "Resolve named and numeric character references."
+tokenize = "Iterate tags, text, comments and declarations."
+escape_context = "Encode untrusted text for a selected HTML, script-string or URL context with explicit character rules."
+named_entity = "Resolve a named character reference to its Unicode sequence."

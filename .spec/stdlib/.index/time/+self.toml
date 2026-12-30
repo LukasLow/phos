@@ -1,0 +1,5 @@
+description = "Clocks, dates, durations and time zones."
+
+[ideas.functions]
+timer = "Notify a waiting task at a deadline or recurring interval."
+sleep = "Suspend execution until a duration elapses or a deadline is reached."

@@ -1,0 +1,16 @@
+description = "File transfer protocol."
+
+[types]
+Client = "An FTP control connection with authentication and transfer state."
+Response = "An FTP reply code, message and parsed multiline text."
+
+[functions]
+connect = "Open an FTP control connection to a server."
+
+[methods.Client]
+login = "Authenticate with a username and password."
+list = "List directory entries using a data connection."
+retrieve = "Download a remote file to a stream."
+store = "Upload a stream as a remote file."
+change_directory = "Change the remote working directory."
+quit = "Send the quit command and close the connection."

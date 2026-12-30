@@ -1,0 +1,4 @@
+description = "Interpolation and easing functions."
+
+[functions]
+easing_curves = "Evaluate and invert named interpolation curves, including configurable easing and flux functions."

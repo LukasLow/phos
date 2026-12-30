@@ -1,0 +1,17 @@
+description = "SQL building and execution."
+
+[types]
+SqlConnection = "Connection to a SQL database."
+SqlTransaction = "Atomic SQL transaction."
+
+[functions]
+execute_sql = "Execute a SQL statement with parameters."
+query_sql = "Run a SQL query and return rows."
+prepare_sql = "Prepare a reusable SQL statement."
+begin_transaction = "Begin a database transaction."
+commit_transaction = "Commit a database transaction."
+rollback_transaction = "Roll back a database transaction."
+backup_database = "Copy a database to a backup destination."
+register_sql_driver = "Register a SQL database driver."
+parse = "Parse SQL into a tree with source diagnostics."
+render = "Inspect, modify and render a SQL syntax tree."

@@ -1,0 +1,9 @@
+description = "Optional dynamic bindings to compatible OpenSSL libssl and libcrypto libraries."
+
+[functions]
+version = "Inspect library versions, available providers and supported operations."
+context = "Configure a client or server context with explicit trust, identity and verification requirements."
+session = "Drive handshakes, negotiated protocol inspection, reads, writes and orderly shutdown over a transport or memory buffer."
+certificates = "Load, inspect and verify certificate chains and key material."
+operations = "Access provider-backed digest, cipher, random generation and signature services."
+errors = "Read native error details and release owned contexts, buffers and handles."

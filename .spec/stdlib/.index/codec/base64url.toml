@@ -1,0 +1,9 @@
+description = "URL-safe base64 variant."
+
+[functions]
+encode = "Encode bytes with the URL-safe Base64 alphabet."
+decode = "Decode URL-safe Base64 and report invalid input."
+validate = "Check padded or unpadded URL-safe text."
+
+[constants]
+alphabet = "URL-safe Base64 character set."

@@ -1,0 +1,7 @@
+# Freies extern ausserhalb von def!rs / def!c ist verboten!
+
+extern "sqlite3":
+    def open(path Str) -> Int
+
+def main():
+    print("sollte nicht kompilieren")

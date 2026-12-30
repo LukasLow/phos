@@ -1,0 +1,8 @@
+description = "Binary search, interpolation, heuristic search."
+
+[functions]
+find = "Locate an element by equality or predicate."
+linear_search = "Scan a sequence for a matching value or predicate."
+binary_search = "Find a matching item or insertion boundary in sorted data."
+find_index = "Return the position of the first matching item."
+contains = "Test whether a sequence contains a value or subrange."

@@ -1,0 +1,12 @@
+description = "Asymmetric keys and signatures."
+
+[types]
+PublicKey = "An algorithm-specific public key with a validated external representation."
+PrivateKey = "A restricted signing, decryption or agreement key with explicit export permissions."
+
+[functions]
+generate = "Request a key pair for a named provider algorithm and policy."
+import_key = "Read a supported key container with explicit format, usage and protection settings."
+export_key = "Write permitted key material in the requested interoperable format."
+public_part = "Obtain the public component of a key handle."
+envelope = "Seal or open a recipient message using a supported public-key encryption protocol."

@@ -1,0 +1,18 @@
+description = "Byte order conversion and host endianness."
+
+[types]
+DataView = "Read and write signed, unsigned, floating-point and arbitrary-precision integer values at byte offsets with selectable byte order."
+
+[enums]
+ByteOrder = "Big-endian, little-endian or native order."
+
+[functions]
+to_network = "Convert 16-bit and 32-bit integers to network byte order."
+from_network = "Convert network-order integers to host byte order."
+byte_swap = "Reverse the bytes of a fixed-width value."
+host_order = "Identify the native byte order."
+read_integer = "Decode signed or unsigned words in big, little or native byte order."
+write_integer = "Store integers in a selected byte order in caller-provided storage."
+read_float = "Decode 16-, 32- or 64-bit floating-point values."
+write_float = "Store floating-point values while preserving their bit patterns."
+append_integer = "Append bytes of an integer to a growing buffer."

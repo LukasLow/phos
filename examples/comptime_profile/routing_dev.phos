@@ -1,0 +1,2 @@
+def route(path Str) -> Str:
+    return "DEV-ROUTER -> " + path + " (live-reload)"

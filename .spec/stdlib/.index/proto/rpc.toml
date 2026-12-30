@@ -1,0 +1,14 @@
+description = "Remote procedure calls."
+
+[types]
+Client = "A remote procedure caller bound to an endpoint and codec."
+Server = "A dispatcher mapping procedure names to handlers."
+Call = "A procedure name, request value and correlation identifier."
+
+[functions]
+encode_json = "Encode a JSON request or response with its correlation identifier."
+encode_xml = "Encode typed XML requests, responses and faults."
+register = "Register a handler for a named remote procedure."
+serve = "Dispatch incoming RPC requests until the transport closes."
+call = "Invoke a remote procedure and decode its result."
+xml_rpc = "Encode XML remote calls, serve registered methods and decode responses or faults."

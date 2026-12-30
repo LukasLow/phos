@@ -1,0 +1,15 @@
+description = "Embedded key value storage."
+
+[types]
+KeyValueStore = "Persistent mapping from byte keys to byte values."
+
+[functions]
+get = "Read a value by key without inserting it."
+put = "Store or replace a value under a key."
+delete = "Remove an existing key and its value."
+open_key_value_store = "Open a key-value database."
+sync_key_value_store = "Flush pending updates to storage."
+reorganize_key_value_store = "Compact and reorganize stored records."
+first_key = "Return the first key in database order."
+next_key = "Return the next key after a given key."
+persistent_map = "Open a file-backed mapping with explicit synchronization, compaction and close operations."

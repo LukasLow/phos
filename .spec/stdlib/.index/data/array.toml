@@ -1,0 +1,46 @@
+description = "Arrays and contiguous views."
+
+[types]
+Array = "Fixed-size and multidimensional arrays with indexed access, slicing, mapping, filtering, copying, and conversion to lists or sequences."
+Slice = "A bounded view over contiguous storage."
+TypedArray = "A fixed-width signed, unsigned, clamped byte or floating-point view over a buffer with checked offset, length and alignment."
+MultiDimView = "A non-owning multidimensional view with fixed or dynamic extents, explicit strides, alignment and access policy."
+SharedArray = "An array backed by a shared mapping, with per-process views and explicit release."
+ByteArray = "A packed byte or bit sequence with checked slicing, comparison, prefix tests, byte padding and UTF-8 conversion."
+NonEmpty = "An array with a checked minimum length of one."
+ColumnStore = "Store record fields in parallel arrays and access a consistent row by index."
+
+[functions]
+transpose = "Exchange rows and columns in a rectangular collection."
+layout_view = "View the same numeric storage at a different rank in row-major or column-major order."
+map_indexed = "Transform floating-point array elements with their indices, in place or into a new array."
+bit_length = "Report the exact number of meaningful bits before padding to a byte boundary."
+
+[methods.Array]
+slice = "Borrow an indexed range."
+
+[methods.ByteArray]
+flip = "Invert a packed Boolean array."
+
+[methods.TypedArray]
+view = "Share a range of backing storage and expose its byte offset, span and element width."
+copy = "Create independent storage from a range or iterable."
+copy_into = "Copy elements to an offset with overlap-safe semantics."
+fill = "Assign a value to a selected range."
+find = "Search in either direction by predicate or value and return the element or its index."
+entries = "Iterate indices, values or index-value pairs."
+transform = "Map, filter, fold or test some or all elements in traversal order."
+reorder = "Sort or reverse in place or return a reordered copy."
+with_value = "Copy the array with one indexed replacement."
+join = "Render elements with a separator and optional locale."
+
+[methods.MultiDimView]
+offset = "Map checked coordinates to a storage offset."
+layout = "Report rank, extents, strides, required span and whether indices overlap or leave gaps."
+
+[methods.SharedArray]
+participants = "Report participating process IDs and their local index ranges."
+share = "Attach another process using a serialized mapping descriptor."
+reshape = "Change dimensions while preserving shared storage."
+apply = "Initialize or transform local partitions and combine partial results."
+detach = "Release this process’s view without invalidating other participants."

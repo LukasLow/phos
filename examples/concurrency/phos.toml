@@ -1,0 +1,3 @@
+[package]
+name = "concurrency"
+namespace = "examples/concurrency"

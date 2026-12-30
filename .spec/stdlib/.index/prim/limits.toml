@@ -1,0 +1,17 @@
+description = "Numeric limits and representation properties by type."
+
+[constants]
+min = "Least integer or smallest positive normal floating-point value."
+max = "Largest finite value."
+lowest = "Most negative finite value or zero for unsigned integers."
+denorm_min = "Smallest positive subnormal value when supported."
+epsilon = "Spacing between one and the next representable value."
+round_error = "Maximum rounding error in units of the last place."
+infinity = "Positive infinity when supported."
+quiet_nan = "A quiet not-a-number value."
+signaling_nan = "A signaling not-a-number value when supported."
+
+[functions]
+signed = "Report whether a numeric type admits negative values."
+precision = "Report the radix, significant digits and exponent bounds."
+width = "Report storage and value bits, including fixed-width, pointer-sized and fastest available integer types."

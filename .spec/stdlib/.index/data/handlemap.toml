@@ -1,0 +1,10 @@
+description = "Generation indexed handle table."
+
+[types]
+HandleMap = "Static and dynamically sized maps addressed by generation-aware 16-, 32-, or 64-bit handles, with validity checks, iteration, removal, and capacity queries."
+Key = "Generation checked slot-map key."
+
+[functions]
+insert = "Return a generation-checked key for a new value."
+get = "Reject stale keys when accessing a reused slot."
+remove = "Invalidate the handle and release the occupied slot."

@@ -1,0 +1,36 @@
+description = "Binary-to-text encodings."
+
+[ideas.types]
+Encoder = "Incremental writer that retains an incomplete input group."
+Decoder = "Incremental reader that validates each encoded group."
+DecodeInfo = "Decoded size, padding length and first invalid position."
+
+[ideas.traits]
+Encoding = "Encode and decode bytes with a chosen alphabet and padding policy."
+
+[ideas.functions]
+convert_sensitive = "Offer timing-conscious Base64 and hexadecimal conversion for sensitive bytes."
+encode_into = "Write encoded text into a caller-provided buffer."
+decode_into = "Write decoded bytes into a caller-provided buffer."
+append_encoded = "Append text to an existing buffer."
+append_decoded = "Append decoded bytes to an existing buffer."
+encoded_length = "Compute the encoded size before allocating."
+decoded_length = "Compute the exact decoded size or an upper bound."
+analyze = "Inspect length, padding and invalid characters without decoding output."
+
+[ideas.errors]
+OutputTooSmall = "The destination cannot hold the converted data."
+InvalidInput = "Report the first invalid symbol and its position."
+Incomplete = "The final group lacks required input."
+InvalidPadding = "Padding or unused trailing bits are inconsistent."
+
+[ideas.methods.Encoder]
+write = "Encode complete groups as input arrives."
+finish = "Flush the last group without closing the underlying writer."
+
+[ideas.methods.Decoder]
+read = "Decode into a caller buffer while preserving partial groups."
+
+[ideas.constants]
+binhex_alphabet = "Character set for BinHex data."
+crypt_alphabet = "Character set for crypt-style binary-to-text conversion."

@@ -1,0 +1,96 @@
+# Pakete im Projekt
+
+Ein Paket besitzt einen Namen und eigene Abhängigkeiten. Mit `phos mod list`
+siehst du die direkten Einträge aus `phos.toml`. Für die verfügbaren Funktionen
+und ihre Verträge verwende `phos api search` und `phos api docs`.
+
+## Ein lokales Paket einbinden
+
+Mit `phos mod get ../phos_libs/bit` bindest du ein lokales Paket direkt
+aus einem Nachbarordner ein. Den Namen liest Phos aus dessen `phos.toml`.
+Bei Bedarf kannst du anschließend im Manifest einen eigenen Alias wählen.
+Die folgenden Schritte zeigen dieselbe Zuordnung von Hand.
+
+Lege für dieses Beispiel mit `phos init demo` und `phos init library` zwei
+Projekte im selben Ordner an. Ergänze am Ende von `demo/phos.toml` den
+folgenden Abschnitt.
+
+```toml
+[deps]
+numbers = { path = "../library" }
+```
+
+Der Pfad beginnt am Manifest. `numbers` ist der lokale Alias des Pakets.
+Schreibe in `library/module.phos` die Funktion für andere Projekte.
+
+```phos
+def double(value Int) -> Int:
+    return value * 2
+```
+
+Ersetze den Inhalt von `demo/main.phos` durch diesen Aufruf.
+
+```phos
+import "numbers" as calc
+
+def main():
+    print(calc:double(21))
+```
+
+Wechsle nach `demo`. `phos mod list` zeigt den Alias und
+`phos run ./main.phos` gibt `42` aus. Ein Verzeichnispaket lädt zuerst
+`module.phos`, ersatzweise `main.phos`. Lokale Pakete benötigen eine eigene
+`phos.toml`. Jedes Paket löst weitere Aliase in seinem eigenen Manifest auf.
+
+Für ein Untermodul wie `library/geometry.phos` lautet der Import
+`import "numbers":geometry`. Nur der Alias steht in doppelten
+Anführungszeichen. Ein Einzelimport wie `from "numbers" import double`
+bindet direkt den Namen `double`.
+
+## Ein Paket aus Git beziehen
+
+Die Form der Quelle ist `host/pfad#paket@version` ohne URL-Schema.
+Ein Beispiel für einen Aufruf mit Platzhaltern ist
+`phos mod get example.org/team/tools#database@0.5.0`.
+Die CLI akzeptiert auch `@latest` oder eine fehlende Version und sucht dann
+den neuesten stabilen SemVer-Tag. Die Version im Manifest ist konkret.
+Mit `phos mod update database` aktualisierst du einen vorhandenen Git-Eintrag
+über seinen lokalen Alias auf den neuesten stabilen Tag. Das kann eine neue
+Hauptversion sein. Prüfe die Änderungen vor der Übernahme.
+
+Für das Beispiel gibt der Git-Tag `database@v0.5.0` den Stand vor.
+Im Repository-Stamm ordnet `phos.mod.toml` die veröffentlichten Paketnamen
+relativen Pfaden zu.
+
+```toml
+database = "./libs/database"
+migrate = "./tools/migrate.phos"
+client = "."
+```
+
+Git verwendet HTTPS. Symlinks und Submodule werden abgelehnt. Die
+angeforderte Quelle bleibt auch nach einer Weiterleitung die Paketidentität.
+Phos speichert die Quellen unter `$PHOS_HOME/cache/packages`. Standardmäßig
+ist `PHOS_HOME` das Verzeichnis `~/.phos`.
+
+Ab Version 1 teilen sich Anforderungen derselben Hauptversion die höchste
+angeforderte Version. Bei `0.y.z` mit positivem `y` gilt das je `y`, bei
+`0.0.z` je exakter Version. Vorabversionen wie `1.0.0-beta.12` müssen exakt
+angegeben werden und bleiben separat.
+
+## Reproduzierbar bauen
+
+Versioniere `phos.toml` und `phos.lock` gemeinsam. Das Lockfile fixiert
+Git-Commits auch für indirekte Abhängigkeiten. Bei leerem Cache lädt der
+Compiler die festgelegten Commits nach. Ein verschobener Tag ändert einen
+gespeicherten Commit nicht.
+
+Für Builds ohne Git-Zugriff bereitet `phos mod vendor` die Quellen vor.
+Sobald `vendor/phos/` existiert, nutzen lokale Builds ausschließlich diese
+Kopien für Git-Pakete. Führe den Befehl nach Versionswechseln erneut aus.
+Lokale Pfadabhängigkeiten bleiben an ihren ursprünglichen Orten. Prüfe vor
+dem Einchecken der Kopien die enthaltenen Dateien und ihre Lizenzen.
+
+`phos mod get` liest Git-Objekte und Manifeste. `phos mod install` baut
+ein Programm und kann ein vorhandenes ersetzen. `phos run` startet ein
+Programm direkt. Nutze dafür nur vertrauenswürdige Quellen.

@@ -1,0 +1,10 @@
+description = "Coroutines and generators."
+
+[functions]
+resume = "Continue a suspended computation and pass a value."
+suspend = "Yield a value and preserve the continuation."
+close = "Release a suspended computation and run cleanup."
+delay = "Defer coroutine construction."
+perform = "Request an effect from the surrounding handler."
+resume_effect = "Resume or fail a suspended continuation with a shallow or deep handler."
+switch_context = "Suspend the current fiber and restore a saved execution context on supported targets."

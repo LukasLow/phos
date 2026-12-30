@@ -1,0 +1,17 @@
+description = "Optional access to the target C runtime through its supported ABI."
+
+[types]
+Stream = "A C file stream with explicit ownership, buffering and error state."
+
+[functions]
+runtime = "Inspect the loaded runtime and check required symbols before use."
+allocate = "Allocate, resize and release memory using one matching C allocator."
+memory = "Copy, move, fill or compare bounded memory regions."
+strings = "Measure, compare and convert terminated byte and wide strings."
+streams = "Open, read, write, seek, flush and close C streams with checked results."
+format = "Format or scan values using checked buffer sizes and matching native argument types."
+numeric = "Convert numeric text and call the available real and complex math functions."
+locale = "Inspect locale-dependent formatting and character conversion."
+errors = "Capture the calling thread's error number and resolve its message."
+time = "Convert between native calendar, duration and clock representations."
+sort_search = "Sort or search a contiguous array using a compatible native comparator."

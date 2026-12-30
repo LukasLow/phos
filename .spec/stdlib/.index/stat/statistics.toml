@@ -1,0 +1,9 @@
+description = "Descriptive statistics and distributions."
+
+[types]
+NormalDist = "A normal probability distribution parameterized by mean and standard deviation."
+
+[functions]
+descriptive_statistics = "Compute means, medians, modes, quantiles, variance, standard deviation, covariance, correlation and linear regression."
+distribution_operations = "Evaluate normal distribution density and cumulative functions, invert cumulative probabilities and draw samples."
+centered_moments = "Compute variance or standard deviation with an optional known mean and sample correction."

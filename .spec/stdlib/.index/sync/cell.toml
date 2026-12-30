@@ -1,0 +1,11 @@
+description = "Interior mutability."
+
+[functions]
+replace = "Exchange a guarded value and return its previous contents."
+update = "Modify shared state under exclusive access."
+get = "Copy the current value when supported."
+borrow = "Check shared and exclusive access at runtime."
+into_inner = "Consume the cell and recover its contents."
+
+[types]
+LocalCell = "A mutable reference scoped to one computation with strict or deferred updates."

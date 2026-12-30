@@ -1,0 +1,6 @@
+def main():
+    counter := 0
+    wait:
+        counter += 1
+        counter += 1
+    print(counter)

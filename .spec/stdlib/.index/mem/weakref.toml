@@ -1,0 +1,12 @@
+description = "Weak reference tracking."
+
+[types]
+WeakReference = "A non-owning reference that does not keep its target alive."
+WeakMap = "A map whose keys or values do not keep referenced objects alive."
+StableIdentity = "Compare and hash object identity without keeping the referent alive."
+Ephemeron = "Retain a value conditionally while the associated keys remain independently reachable."
+
+[functions]
+make_weak = "Create a weak reference to an eligible value."
+upgrade = "Try to obtain a strong reference while the target is still alive."
+finalize = "Register or run cleanup associated with an object becoming unreachable."

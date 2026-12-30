@@ -1,0 +1,8 @@
+def respond[Item](value Item) -> Str:
+    return value.to_json()
+
+contract Printable:
+    def display(self) -> Str
+
+def show[Item Printable](value Item) -> Str:
+    return value.display()

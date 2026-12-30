@@ -1,0 +1,13 @@
+description = "Complex numbers."
+
+[types]
+Complex = "A real and imaginary component pair with arithmetic and elementary complex operations."
+
+[functions]
+project = "Project a value onto the extended complex plane."
+elementary = "Evaluate exponential, logarithmic, power and root functions."
+trigonometry = "Evaluate trigonometric and hyperbolic functions and their inverses."
+conjugate = "Negate the imaginary part."
+polar = "Convert between rectangular and polar coordinates."
+phase = "Return the principal argument in radians."
+complex_arithmetic = "Construct, add, subtract, multiply, divide, invert, compare magnitude, and convert between rectangular and polar forms."

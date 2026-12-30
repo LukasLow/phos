@@ -1,0 +1,44 @@
+description = "Network endpoints and transport-independent connections."
+
+[ideas.types]
+Endpoint = "An IP address and port with optional IPv6 scope and flow label."
+Dialer = "Connection policy for local binding, deadlines and address selection."
+ListenConfig = "Binding options shared by listeners and packet sockets."
+
+[ideas.traits]
+Connection = "Exchange bytes, inspect endpoints and close a connection."
+Listener = "Accept connections and report the bound endpoint."
+PacketConnection = "Exchange addressed packets without a byte stream."
+ToEndpoints = "Resolve a host and service to candidate endpoints."
+
+[ideas.functions]
+connect_async = "Await a connection without blocking the caller."
+listen_async = "Await listener setup and report binding errors."
+parse_endpoint = "Parse an address and port, including bracketed IPv6."
+join_host_port = "Combine a hostname or address with a port."
+split_host_port = "Separate the host and port without splitting IPv6 segments."
+connect = "Open a connection with optional cancellation and timeout."
+listen = "Bind a listener using a selected transport."
+pipe = "Create an in-memory pair of connected endpoints."
+hostname = "Read the local host name."
+set_hostname = "Set the local host name when permitted."
+lookup_service = "Translate between service names and ports for a transport."
+lookup_protocol = "Resolve a protocol name to its numeric identifier."
+
+[ideas.errors]
+InvalidAddress = "An address or port is malformed."
+UnknownNetwork = "The requested transport is unavailable."
+OperationError = "Report the failed operation, endpoints and underlying cause."
+
+[ideas.methods.Dialer]
+select_family = "Choose automatic or explicit IPv4 and IPv6 selection."
+attempt_timeout = "Bound each connection attempt separately."
+attempted_addresses = "List endpoints tried during connection setup."
+
+[ideas.methods.Endpoint]
+parse_bytes = "Parse an endpoint from ASCII bytes."
+from_dns = "Combine a resolved address with a service port."
+with_address = "Replace the address while retaining the port."
+with_port = "Change the port without changing the address."
+with_flow = "Set the IPv6 flow label and scope."
+format = "Format a numeric address and port with IPv6 brackets."

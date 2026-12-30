@@ -1,0 +1,10 @@
+description = "Optional dynamic bindings to libgit2 for repository operations."
+
+[functions]
+repository = "Initialize the library and open, create, clone or close a repository."
+references = "Resolve HEAD, inspect branches and switch revisions."
+history = "Inspect commits, authors, ancestry, revision counts and file differences."
+remote = "Configure transport trust, connect, fetch and push with progress and error callbacks."
+integrate = "Perform a merge, rebase or reset with explicit conflict reporting."
+transaction = "Stage reference changes, commit or abort them and expose snapshots for restoration."
+trace = "Collect native diagnostics for selected operations."

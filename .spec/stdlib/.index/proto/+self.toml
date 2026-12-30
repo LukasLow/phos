@@ -1,0 +1,5 @@
+description = "Network protocols and services."
+
+[ideas.functions]
+line_protocol = "Read continued lines, status codes, canonical headers and dot-terminated bodies with explicit bounds."
+pipeline = "Sequence concurrent requests and pair each ordered response with its request."

@@ -1,0 +1,25 @@
+description = "Foreign function interface."
+
+[types]
+ForeignType = "A type or handle used to represent a foreign ABI value."
+StableHandle = "Keep a managed value reachable across foreign calls until explicitly released."
+StaticReference = "Resolve a statically registered value by a stable key and inspect its source information."
+CAbi = "Target sizes, signedness, alignment, limits and calling conventions of C scalar, pointer and variadic types."
+CRecord = "Declared field layout, packing and ownership of a foreign structure or union."
+
+[functions]
+load_library = "Open a shared library and retain its lifetime."
+symbol = "Resolve a named symbol from a loaded library."
+from_raw = "Construct a foreign handle from a raw pointer or ABI value."
+to_raw = "Expose a foreign handle as a raw pointer or ABI value."
+marshal = "Convert nullable values, booleans and terminated arrays into a native representation."
+with_storage = "Scope aligned temporary memory, arrays or a pool to a foreign call."
+check_result = "Map null, negative or otherwise invalid native results to errors."
+callback = "Register a named callback and translate exceptions at the language boundary."
+access_at = "Read or write native scalar and pointer values at checked offsets under the selected layout."
+pointer_offset = "Compute a typed displacement or difference using checked sizes."
+copy_native = "Copy or initialize contiguous storage under explicit lifetime and overlap rules."
+module_handle = "Track a dynamically loaded module and its dependent handles through initialization and release."
+verify_abi = "Compare native size, alignment and field offsets before exchanging values."
+marshal_string = "Convert bounded text and terminated byte or wide strings with explicit lifetime and encoding."
+marshal_callback = "Keep a callback and its context alive until the host releases the registration."

@@ -1,0 +1,7 @@
+description = "Embedded resources and hosted runtimes."
+
+[functions]
+resource = "Include a selected file as an immutable byte sequence."
+filesystem = "Open embedded resources by name, enumerate directories, inspect metadata and read bounded ranges."
+assets = "List assets included in a standalone executable and read raw bytes or independent copies."
+write_resources = "Serialize named embedded strings, byte streams and metadata."

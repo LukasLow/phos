@@ -1,0 +1,10 @@
+description = "Code represented as data."
+
+[functions]
+quote = "Capture an expression as structured data."
+splice = "Insert a quoted expression into an enclosing tree."
+match_expression = "Decompose quoted expressions by shape and recognize derived patterns."
+rebuild = "Reconstruct an expression from a shape and replacement children."
+evaluate = "Evaluate an expression in an explicit environment and return updated bindings."
+convert = "Translate a quoted expression to an inspectable callable or expression tree."
+expressions = "Inspect, visit, rewrite and compile typed expression trees with scoped parameters and control flow."

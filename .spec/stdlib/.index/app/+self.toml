@@ -1,0 +1,6 @@
+description = "Application shells and platform integration."
+
+[ideas.functions]
+open_browser = "Ask the host to open a URL in the default browser."
+entry_point = "Identify the active application entry module and distinguish direct execution from import."
+browser_target = "Select a browser controller and request a new tab or window."

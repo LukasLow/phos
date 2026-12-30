@@ -1,0 +1,13 @@
+description = "Downloadable build artifacts."
+
+[functions]
+locate = "Look up an installed artifact by name, platform and version."
+compile = "Compile source inputs into an artifact."
+install_artifact = "Install a generated artifact at a destination."
+release = "Assemble distributable project artifacts."
+write_file = "Create or update a generated file."
+build_cache = "Reuse outputs when input fingerprints match."
+metadata = "Inspect artifact identity, content hash, local availability and target-specific variants."
+ensure = "Resolve a declared artifact on first use and verify its content before returning its path."
+check_format = "Run source formatting as a build step in check or output mode."
+identity = "Derive a reusable artifact identity from source, target, toolchain and effective build options."

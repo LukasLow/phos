@@ -1,0 +1,7 @@
+description = "Compact Ginger hashes."
+
+[functions]
+ginger8 = "Compute an 8-bit Ginger hash."
+ginger16 = "Compute a 16-bit Ginger hash."
+mix8 = "Mix a single 8-bit integer."
+mix16 = "Mix a single 16-bit integer."

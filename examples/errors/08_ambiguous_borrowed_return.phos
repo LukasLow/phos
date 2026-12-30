@@ -1,0 +1,9 @@
+# Stresstest: Geliehene Rueckgabe (!read) an freier Funktion ohne `self` ist verboten (02-ownership.md)
+
+def pick_longer(first Str, second Str) -> Str!read:
+    return first
+
+def main():
+    short_text := "kurz"
+    long_text := "laenger"
+    print(pick_longer(short_text, long_text))

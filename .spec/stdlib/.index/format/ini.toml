@@ -1,0 +1,5 @@
+description = "INI configuration parsing."
+
+[functions]
+parse = "Read sections, comments and key-value pairs with configurable delimiters."
+write = "Emit ordered sections and escaped values."

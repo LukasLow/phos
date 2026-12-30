@@ -1,0 +1,19 @@
+description = "Audio decoding and encoding."
+
+[types]
+WaveReader = "Reader for waveform audio data."
+WaveWriter = "Writer for waveform audio data."
+
+[functions]
+open_wave_reader = "Open waveform audio for reading."
+open_wave_writer = "Open waveform audio for writing."
+read_audio_frames = "Read frames of waveform audio."
+write_audio_frames = "Write frames of waveform audio."
+audio_sample_rate = "Read the audio sample rate."
+audio_channel_count = "Read the number of audio channels."
+detect = "Identify supported audio formats by header and reject ambiguous data."
+interchange = "Read and write AIFF, AIFC and AU audio streams with explicit sample encoding."
+samples = "Convert sample width, channels, rate and companding and compute amplitude statistics."
+recognize_speech = "Recognize speech with a selected language, grammar, alternatives and confidence information."
+synthesize_speech = "Render text or speech markup to a selected voice, format and destination with pause and cancellation."
+device = "Open a supported capture or playback stream, negotiate sample format and drain or stop it."

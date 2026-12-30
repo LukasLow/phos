@@ -1,0 +1,11 @@
+type User all:
+    name Str
+    score Int
+
+def transfer(first User!mut, second User!mut):
+    first.score -= 10
+    second.score += 10
+
+def main():
+    user := User(name="Lukas", score=50)
+    transfer(user!mut, user!mut)

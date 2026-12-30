@@ -1,0 +1,7 @@
+templ route:
+    __register__("http:routes", Route(method=__input__.arg(0), path=__input__.arg(1), handler=__body__.name))
+    __output__:
+        __body__
+
+templ routes:
+    __output__(__collected__("http:routes"))

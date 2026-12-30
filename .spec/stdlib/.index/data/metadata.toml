@@ -1,0 +1,4 @@
+description = "Structured metadata about values."
+
+[functions]
+attributes = "Enumerate declaration metadata and associated values."

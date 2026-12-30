@@ -1,0 +1,12 @@
+description = "QUIC transport."
+
+[types]
+Connection = "A multiplexed connection with independent streams and datagrams."
+
+[functions]
+connect = "Establish a connection with negotiated application protocols."
+listen = "Accept incoming connections on a local endpoint."
+open_stream = "Open a unidirectional or bidirectional stream."
+accept_stream = "Receive a stream initiated by the peer."
+send_datagram = "Send an unreliable datagram subject to the negotiated size limit."
+close = "Shut down streams and report the application close code."

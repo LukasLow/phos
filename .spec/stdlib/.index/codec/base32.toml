@@ -1,0 +1,10 @@
+description = "Base32 and extended hexadecimal Base32."
+
+[constants]
+standard = "The standard Base32 alphabet."
+hex = "The order-preserving Base32hex alphabet."
+
+[functions]
+encode = "Encode bytes with a selected alphabet and padding policy."
+decode = "Decode Base32 with explicit case folding and ambiguity handling."
+validate = "Check alphabet, group length, padding and unused bits."

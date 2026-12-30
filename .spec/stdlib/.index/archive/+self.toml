@@ -1,0 +1,10 @@
+description = "Tar and zip archives."
+
+[ideas.types]
+Entry = "Archive path, content size, permissions and timestamps."
+
+[ideas.functions]
+entries = "Iterate entry metadata without extracting payloads."
+extract = "Copy selected entries while rejecting paths outside the destination."
+create = "Collect files and directories into an archive."
+register_format = "Register, enumerate or remove archive readers and writers for directory packing and extraction."

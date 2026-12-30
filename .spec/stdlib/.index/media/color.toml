@@ -1,0 +1,20 @@
+description = "Color models and conversion."
+
+[types]
+Color = "Color value with model-specific components."
+ColorModel = "Color space and component conversion rules."
+Palette = "Indexed collection of colors."
+
+[functions]
+convert_color = "Convert a color between supported models."
+rgb_to_hls = "Convert RGB components to HLS."
+hls_to_rgb = "Convert HLS components to RGB."
+rgb_to_hsv = "Convert RGB components to HSV."
+hsv_to_rgb = "Convert HSV components to RGB."
+rgb_to_yiq = "Convert RGB components to YIQ."
+yiq_to_rgb = "Convert YIQ components to RGB."
+rgb_to_cmyk = "Convert RGB components to CMYK."
+rgb_to_ycbcr = "Convert RGB components to YCbCr."
+blend_colors = "Blend foreground and background colors."
+parse_color = "Parse a named or hexadecimal color."
+mix_colors = "Mix two colors by a proportion."

@@ -1,0 +1,7 @@
+description = "Replace code in a running system."
+
+[functions]
+reload = "Replace a loaded module while preserving explicitly retained state."
+generation = "Identify the active code generation and detect changed modules or functions."
+retain_state = "Rebind functions, global state and thread-local state after reload and notify registered listeners."
+load_context = "Resolve dependencies within a module scope and notify consumers when declarations are added, changed or removed."

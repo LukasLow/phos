@@ -1,0 +1,58 @@
+# Phos 5a: := (Bindung) vs = (Zuweisung), type all/one, externe Methoden, !mut, !take, !copy, !drop, Match, Result
+
+type User all:
+    name Str
+    score Int
+
+def User.is_pro(self) -> Bool:
+    return self.score >= 100
+
+def User.add_points(self!mut, points Int):
+    self.score += points
+
+type Color one:
+    Rgb(red Int, green Int, blue Int)
+    Hex(code Str)
+    Black
+
+def Color.is_dark(self) -> Bool:
+    return match self:
+        Rgb(red, green, blue): (red + green + blue) < 380
+        Hex(code): code == "#000000"
+        Black: true
+
+def render(user User):
+    print("User:", user.name, user.score)
+
+def level_up(user User!mut):
+    user.add_points(40)
+
+def consume(user User!take):
+    print("Gespeichert:", user.name, "Pro:", user.is_pro())
+
+def safe_div(numerator Int, denominator Int) -> Result[Int, Str]:
+    if denominator == 0:
+        return Err("Division durch Null")
+    return Ok(numerator // denominator)
+
+def main():
+    base := 65
+    small U8 := 5
+    total := base + 5
+
+    user := User(name="Lukas", score=total)
+    BACKUP := user!copy
+
+    render(user)
+    level_up(user!mut)
+    render(user)
+
+    consume(user!take)
+    print("Backup lebt noch:", BACKUP.score, "small:", small)
+    BACKUP!drop
+
+    dark := Color.Rgb(20, 30, 40)
+    print("dark?", dark.is_dark())
+
+    res := safe_div(10, 2)
+    print("div ok:", res)

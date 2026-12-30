@@ -1,0 +1,54 @@
+description = "HTTP client and server with automatic selection of HTTP/1.1, HTTP/2 or HTTP/3."
+
+[types]
+Request = "An HTTP request with method, target, headers and optional body."
+Response = "An HTTP response with status, headers and optional body."
+Headers = "A case-insensitive collection of validated HTTP field names and values."
+Client = "A reusable HTTP client with connection pooling and redirect policy."
+Server = "An HTTP server that accepts requests and dispatches handlers."
+FormData = "Multipart form fields and file parts."
+
+[functions]
+parse_cgi = "Build a request from gateway environment variables and a body stream."
+gateway = "Adapt a request handler to a gateway's input and output channels."
+json = "Send and decode JSON bodies with explicit content types."
+request = "Send an HTTP request and return the response."
+serve = "Run an HTTP server on a listener using a handler."
+parse_request = "Parse an HTTP request line, fields and body framing."
+parse_response = "Parse a status line, fields and response body framing."
+read_chunked = "Decode a chunked transfer body and its trailers."
+write_chunked = "Encode body chunks and terminating trailers."
+parse_form = "Decode URL-encoded form fields from a request body."
+file_server = "Serve files from a configured directory with MIME and range support."
+test_server = "Start an ephemeral local server and expose its URL and cleanup handle."
+trace_request = "Observe connection, DNS, request write and response events."
+read_response = "Read response bytes while enforcing framing and size limits."
+write_response = "Serialize a status, headers and correctly framed body."
+download = "Stream a response to disk or another destination with progress, timeout, cancellation and status reporting."
+cgi_environment = "Read request, client, server and script metadata, request bodies and cookies through a gateway."
+gateway_adapter = "Translate server metadata, request paths, headers, body streams, status and response iterators into a gateway call."
+validate_gateway = "Check gateway conformance, stream cleanup and header ordering against a local test server."
+crawler_policy = "Read and cache crawler rules and resolve path access, request rate, crawl delay and sitemap locations."
+client_factory = "Configure named clients, outgoing handler chains, connection lifetimes and request logging."
+
+[methods.Client]
+get = "Send a GET request and return its response."
+post = "Send a POST request with a body."
+close_idle = "Close pooled connections that are currently idle."
+
+[methods.Server]
+shutdown = "Stop accepting requests and wait for active handlers to finish."
+serve = "Accept connections and serve HTTP requests until stopped."
+
+[ideas.http2]
+description = "HTTP/2 framing and streams."
+
+[ideas.http2.functions]
+open_stream = "Start a request on a multiplexed connection."
+send_frame = "Write a frame subject to flow control and stream state."
+receive_frame = "Decode a frame and update connection settings."
+reset_stream = "Cancel one stream without closing its peers."
+settings = "Exchange peer limits and acknowledge settings changes."
+
+[ideas.http3]
+description = "HTTP/3 over QUIC."

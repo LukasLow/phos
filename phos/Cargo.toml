@@ -1,0 +1,24 @@
+[package]
+name = "phos"
+version = "0.0.2"
+edition = "2024"
+autotests = false
+description = "Phos programming language CLI and native compiler"
+license = "MPL-2.0"
+categories = ["compilers", "command-line-utilities"]
+keywords = ["phos", "compiler", "language"]
+
+[lib]
+name = "phos"
+path = "src/lib/_rust.rs"
+
+[[bin]]
+name = "phos"
+path = "src/main.rs"
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[profile.dev]
+debug = "line-tables-only"

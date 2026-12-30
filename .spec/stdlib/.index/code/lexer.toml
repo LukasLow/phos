@@ -1,0 +1,7 @@
+description = "Lexical analysis."
+
+[functions]
+tokens = "Scan lexical tokens with source spans and diagnostics."
+parse_number = "Recognize integer and floating-point literal bases and report malformed digits."
+highlight = "Annotate source spans by token kind and matching delimiter depth."
+keywords = "List reserved and contextual keywords for a chosen language revision."

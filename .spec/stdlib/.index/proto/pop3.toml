@@ -1,0 +1,16 @@
+description = "POP3 mail retrieval."
+
+[types]
+Client = "A POP3 session with authentication and transaction state."
+
+[functions]
+connect = "Open a POP3 connection and read the server greeting."
+
+[methods.Client]
+user = "Provide the account name."
+pass = "Authenticate with the account password."
+stat = "Read message count and mailbox size."
+list = "List message numbers and sizes."
+retrieve = "Download a message by number."
+delete = "Mark a message for deletion."
+quit = "Commit deletions and close the session."

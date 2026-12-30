@@ -1,0 +1,13 @@
+description = "GPU device discovery and command submission."
+
+[types]
+Device = "An accelerator with explicit limits and supported features."
+Queue = "An ordered stream of device commands."
+Event = "Completion or failure of submitted work."
+
+[functions]
+devices = "Enumerate available devices and inspect capabilities."
+open = "Request a device with specified features and limits."
+submit = "Enqueue commands after declared dependencies and return a completion event."
+wait = "Observe completion, timeout or device loss."
+close = "Release resources after outstanding work has finished or failed."

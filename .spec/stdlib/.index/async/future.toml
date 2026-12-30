@@ -1,0 +1,16 @@
+description = "Futures and promises."
+
+[types]
+Promise = "Asynchronous result value with chaining, aggregation, settlement and resolver construction."
+
+[functions]
+resolve = "Complete a pending result exactly once."
+reject = "Complete with an error and notify dependents."
+then = "Transform a successful result or recover from failure."
+race = "Return the first settled result and expose remaining tasks."
+all = "Collect results in input order or propagate the first failure."
+any = "Return the first successful result or aggregate all failures."
+build = "Compose asynchronous binds, cleanup, error handling and iteration into a single task."
+completion = "Deliver completion, error, progress and cancellation notifications to an originating context."
+from_callback = "Adapt a callback to a completion result and propagate cancellation once."
+to_callback = "Deliver a future result or failure to a callback on its selected context."

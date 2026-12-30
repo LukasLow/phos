@@ -1,0 +1,4 @@
+description = "Operator overloading for user types."
+
+[functions]
+as_callable = "Obtain a callable for arithmetic, comparison, bitwise, indexing, membership or in-place operations."

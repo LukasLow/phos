@@ -1,0 +1,15 @@
+description = "Post-quantum algorithms: ML-KEM, ML-DSA."
+
+[types]
+Kem = "Post-quantum and hybrid key encapsulation keys, ciphertexts, encapsulation, and decapsulation APIs."
+SignatureKey = "ML-DSA signing or verification key with an explicit parameter set."
+ParameterSet = "Identify key, signature and ciphertext formats and sizes for a selected algorithm and revision."
+
+[functions]
+encapsulate = "Produce a ciphertext and shared secret for a recipient public key."
+decapsulate = "Obtain the shared secret with the recipient's private key."
+generate = "Generate a key pair for a supported parameter set."
+import_key = "Decode a key and validate its format and parameter set."
+export_key = "Encode a key in its selected interchange format."
+sign = "Sign a complete or streamed message with an optional context."
+verify = "Verify a signature over the same message and context."

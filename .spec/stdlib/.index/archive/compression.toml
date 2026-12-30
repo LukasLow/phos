@@ -1,0 +1,11 @@
+description = "Deflate, gzip, zlib and zstd."
+
+[enums]
+Algorithm = "DEFLATE, zlib, bzip2, LZMA, LZ4, LZW and other stream codecs."
+
+[functions]
+compress = "Encode bytes using a chosen level and optional dictionary."
+decompress = "Decode bytes under a caller-supplied output bound."
+reader = "Decode a compressed stream incrementally."
+writer = "Buffer input and emit complete compressed blocks."
+finish = "Flush pending bytes and write final framing data."

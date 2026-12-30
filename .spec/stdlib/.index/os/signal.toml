@@ -1,0 +1,6 @@
+description = "Unix signal handling."
+
+[functions]
+subscribe = "Register a handler or route signals to a queue."
+send = "Deliver a signal to a process or group."
+mask = "Block or restore selected signals for a thread."

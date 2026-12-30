@@ -1,0 +1,19 @@
+description = "Build and inspect WebAssembly modules independently of their host."
+
+[types]
+Module = "A versioned module containing types, functions, imports, exports, tables, memory and custom sections."
+Function = "A typed function with parameters, results, locals and structured instructions."
+HostImports = "Explicit host functions, memories and tables matched by name and signature."
+
+[functions]
+define_function = "Create a function from a checked signature and body."
+import_function = "Declare a function supplied by a named host module."
+export_function = "Expose a function under a stable external name."
+validate = "Check signatures, control flow, references and bounds against enabled target features."
+encode = "Emit a binary WebAssembly module."
+decode = "Read bounded sections and preserve custom sections and source names."
+format = "Render a module in WebAssembly text format."
+instantiate = "Check required imports and memory limits before invoking a host runtime."
+call = "Invoke a typed export and distinguish returned values from traps."
+wasi = "Expose only authorized arguments, environment, clocks, randomness, descriptors, polling and preopened paths on a compatible WASI host."
+host_capabilities = "Map supported WASI descriptor, clock and resource rights and report unsupported POSIX operations."

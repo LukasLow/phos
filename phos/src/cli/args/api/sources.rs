@@ -1,0 +1,139 @@
+use phos::{api::Contract, lexer, parser, source};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>, cache: Option<&Path>) -> std::io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let ty = entry.file_type()?;
+            let path = entry.path();
+            if ty.is_file() && source::is_source(&path) {
+                out.push(path);
+            } else if ty.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.')
+                    && !matches!(&*name, "target" | "vendor" | "node_modules")
+                    && !cache.is_some_and(|c| path.canonicalize().as_deref().ok() == Some(c))
+                {
+                    walk(&path, out, cache)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    if root.is_file() && source::is_source(root) {
+        return Ok(vec![root.to_owned()]);
+    }
+    let mut paths = Vec::new();
+    let cache = phos::cache::resolve_cache_dir()
+        .and_then(fs::canonicalize)
+        .ok();
+    walk(root, &mut paths, cache.as_deref()).map_err(|e| format!("{}: {e}", root.display()))?;
+    paths.sort();
+    if paths.is_empty() {
+        return Err(format!("Keine Phos-Quellen in {}", root.display()));
+    }
+    Ok(paths)
+}
+
+/// Keep source lines intact, including spans. Never expand imports or templates.
+pub fn read(path: &Path) -> Result<(String, Vec<Contract>), String> {
+    let file = path.display().to_string();
+    let source = fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+    let apis = contracts(&source, &file)?;
+    Ok((source, apis))
+}
+
+pub(super) fn contracts(source: &str, file: &str) -> Result<Vec<Contract>, String> {
+    let mut declarations = String::new();
+    let mut inside = false;
+    let mut test_indent = None;
+    let mut ends = Vec::new();
+    for (index, (line, code)) in source
+        .lines()
+        .zip(phos::api::code_lines(source))
+        .enumerate()
+    {
+        let text = code.trim_start();
+        if !text.is_empty() && !text.starts_with('#') {
+            let indent = code.len() - text.len();
+            if test_indent.is_some_and(|i| indent <= i) {
+                test_indent = None;
+            }
+            if indent == 0 {
+                let mut words = text.split_whitespace();
+                inside = words.next() == Some("api")
+                    && matches!(words.next(), Some("def" | "fn" | "templ"));
+                if inside {
+                    ends.push(index + 1);
+                }
+            }
+            // Test examples may contain @calls. Only compile these in the runner.
+            if inside
+                && test_indent.is_none()
+                && text
+                    .strip_prefix("test ")
+                    .is_some_and(|s| s.trim_start().starts_with('"'))
+            {
+                test_indent = Some(indent);
+            }
+        }
+        if inside {
+            if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+                *ends.last_mut().unwrap() = index + 1;
+            }
+            if test_indent.is_none() {
+                declarations.push_str(line);
+            }
+        }
+        declarations.push('\n');
+    }
+    let mut program = lexer::lex(&declarations, file)
+        .and_then(|tokens| parser::parse(tokens, file))
+        .map_err(|e| e.render(source))?;
+    for (api, end) in program.apis.iter_mut().zip(ends) {
+        api.last_line = end;
+    }
+    Ok(program.apis)
+}
+
+pub fn module(root: &Path, path: &Path) -> String {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let id = if source::is_init(path) {
+        relative.parent().unwrap_or(Path::new("")).to_owned()
+    } else {
+        relative.with_extension("")
+    };
+    id.to_string_lossy().replace(['/', '\\'], ":")
+}
+
+/// Match the loader's direct relative re-exports. Parse imports only, never
+/// evaluate templates or compile the files while inspecting an API.
+pub fn exports(
+    index: &str,
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+    let mut names = std::collections::BTreeMap::new();
+    for line in phos::api::code_lines(index).filter(|line| line.starts_with("from ")) {
+        let file = "module.phos";
+        let Ok(program) = lexer::lex(line, file).and_then(|tokens| parser::parse(tokens, file))
+        else {
+            continue;
+        };
+        for import in program.from_imports {
+            if import.path.relative_dots != 1 || import.path.segments.len() != 1 {
+                continue;
+            }
+            let module = names
+                .entry(import.path.last_segment().to_owned())
+                .or_insert_with(std::collections::BTreeMap::new);
+            for symbol in import.symbols {
+                module.insert(symbol.name.clone(), symbol.local_name().to_owned());
+            }
+        }
+    }
+    names
+}

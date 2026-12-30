@@ -1,0 +1,9 @@
+description = "Cryptographically secure random number generation."
+
+[types]
+Random = "Cryptographically secure random bytes, integers, and secret token generation."
+
+[functions]
+fill = "Fill caller storage from the system random source and report failures."
+integer = "Draw uniformly from a bounded integer range."
+token = "Generate a requested number of random bytes with explicit encoding."

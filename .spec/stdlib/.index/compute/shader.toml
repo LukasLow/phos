@@ -1,0 +1,15 @@
+description = "Shader modules and graphics or compute stage interfaces."
+
+[types]
+Module = "A shader program with typed inputs, outputs, resources and entry points."
+Image = "A texture or storage image with format, dimensions, levels and sample count."
+
+[functions]
+validate = "Check entry points, resource layouts and target capabilities."
+read_spirv = "Decode a bounded SPIR-V module with source and binding information."
+write_spirv = "Emit a validated module for a selected target environment."
+reflect = "Inspect stage interfaces, resource bindings and specialization constants."
+stage_io = "Read invocation, vertex, fragment or sample data and write permitted stage outputs."
+derivatives = "Compute screen-space derivatives in supported stages."
+sample = "Sample or gather texels with explicit offsets, gradients, depth comparison or level of detail."
+image_access = "Query image dimensions and read or write individual texels and samples."

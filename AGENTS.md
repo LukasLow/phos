@@ -1,0 +1,19 @@
+# Arbeit an Phos
+
+- Lies die einschlägigen Kapitel der [Sprachspezifikation](.spec/00-overview.md).
+  Die [Stdlib-Planung](.spec/stdlib/README.md) ist ein veränderbarer Entwurf.
+- Prüfe vor einer Stdlib-Aufnahme [QUEUE.md](QUEUE.md) auf dem aktuellen
+  Standardbranch. Höchstens drei Module gleichzeitig, je Modul ein dort
+  verlinkter Aufnahme-PR. Nenne den Modulpfad und verlinke die Queue im PR.
+- Stimme jeden neuen Ordner und jede neue Datei unter `stdlib/` vor dem
+  Anlegen mit Lukas ab. Kandidaten werden zunächst in `phos_libs` entwickelt.
+  Prüfe die öffentliche API, Fehlerfälle, abhängige Module und beide Profile.
+  Lege Vergleichsprogramme und Messhilfen ausschließlich im jeweiligen
+  `.dev/` ab. Halte die Ergebnisse im PR fest.
+- Die Sprachhilfe liegt unter `phos/src/cli/args/skill/static/`. Befehlshilfe
+  gehört zum jeweiligen `SKILL`. API-Dokumentation steht im Phos-Quelltext.
+- Führe in `phos/` gezielt `cargo soft -- FILTER` aus. Bei Compileränderungen
+  vor dem Abschluss auch `cargo slow`, `cargo fmt --all -- --check` und
+  `cargo clippy --all-targets -- -D warnings` ausführen.
+- Prüfe den Diff und stage nur ausdrücklich gewählte Dateien oder Ordner.
+  Die lokalen Archive `.old/` und `.oldone/` bleiben außerhalb von Git.

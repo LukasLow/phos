@@ -1,0 +1,10 @@
+description = "Secure storage for secrets."
+
+[functions]
+protect = "Protect bytes using the available user or machine scope."
+unprotect = "Recover protected bytes within the matching scope."
+scoped_access = "Inspect support for protected execution and limit exposure of secret data to a callback."
+key_handle = "Open a provider-managed key with declared uses and release the handle without exporting key material."
+
+[types]
+Redacted = "Hide a value during formatting and require explicit access to its contents."

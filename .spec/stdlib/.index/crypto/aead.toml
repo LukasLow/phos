@@ -1,0 +1,5 @@
+description = "Authenticated encryption: AES-GCM, ChaCha20-Poly1305."
+
+[functions]
+seal = "Encrypt a payload and authenticate associated data."
+open = "Verify the tag before returning plaintext."

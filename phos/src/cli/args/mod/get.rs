@@ -1,0 +1,21 @@
+use phos::cache::resolve_cache_dir;
+use phos::manifest::discover_manifest;
+use std::path::Path;
+
+pub const SKILL: &str = "phos mod get <pfad|quelle#paket[@version]>
+phos mod get ../phos_libs/bit trägt das lokale Paket unter seinem Namen ein.
+Der Pfad wird relativ zum Projektmanifest gespeichert. Lokale Änderungen
+sind direkt sichtbar und benötigen weder einen Git-Tag noch einen Download.
+Eine Git-Quelle hat beispielsweise die Form github.com/team/repo#database@0.5.0.
+Ohne Version gilt der neueste stabile Tag. Prüfe die Änderungen an phos.toml und phos.lock und versioniere beide Dateien zusammen.";
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    let [source] = args else {
+        return Err(SKILL.into());
+    };
+    let manifest = discover_manifest(Path::new("."))?;
+    let cache = resolve_cache_dir().map_err(|e| e.to_string())?;
+    let spec = phos::packages::get(manifest, &cache, source).map_err(|e| e.to_string())?;
+    println!("{spec}");
+    Ok(())
+}

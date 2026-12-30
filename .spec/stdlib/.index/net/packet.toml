@@ -1,0 +1,12 @@
+description = "Raw IP and link-layer packets."
+
+[types]
+Packet = "Headers and payload for a selected network protocol."
+PacketInfo = "Destination address, receiving interface and message flags."
+
+[functions]
+open = "Open a raw endpoint for a protocol and optional peer."
+listen = "Receive packets for a local address or interface."
+encode = "Build a packet from headers and payload."
+receive = "Read a packet with sender and ancillary information."
+send = "Transmit a packet with optional control messages."

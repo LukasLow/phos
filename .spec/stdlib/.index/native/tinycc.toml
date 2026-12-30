@@ -1,0 +1,10 @@
+description = "Optional dynamic bindings to the Tiny C Compiler through libtcc."
+
+[functions]
+context = "Create and release a compilation state with a diagnostic callback."
+configure = "Set compiler options, definitions, include paths, library paths and output kind."
+compile = "Compile C source from a string or files and report diagnostics."
+link = "Resolve libraries and explicitly supplied host symbols."
+output = "Write preprocessed source, an object, a shared library or an executable."
+relocate = "Prepare in-memory code and look up exported symbols for the lifetime of the context."
+run = "Invoke a compiled entry point with explicit arguments."

@@ -1,0 +1,6 @@
+description = "Test doubles and mocking."
+
+[functions]
+replace = "Substitute a dependency for the lifetime of a test."
+verify = "Compare recorded calls with expected arguments and ordering."
+random_source = "Substitute a reproducible random source within a test and restore the original after cleanup."

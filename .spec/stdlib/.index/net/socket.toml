@@ -1,0 +1,96 @@
+description = "Socket operations shared across transports."
+
+[types]
+Socket = "An owned socket with a family, kind and protocol."
+Handle = "A native socket handle with explicit ownership."
+Message = "Payload buffers, address, flags and ancillary data."
+Options = "Socket settings selected by protocol level and option name."
+Server = "A TCP, UDP or local socket endpoint with a bounded request queue, concurrency policy and shutdown state."
+
+[enums]
+Family = "IP, local, link-layer and platform-specific address families."
+Kind = "Stream, datagram, sequenced packet or raw socket."
+Shutdown = "Stop reads, writes or both directions."
+Interest = "Read, write and exceptional readiness conditions."
+
+[constants]
+platform_families = "Optional Bluetooth, CAN, VSOCK, Hyper-V, TIPC, RDS, QIPCRTR, divert and kernel algorithm sockets."
+platform_options = "Bluetooth channel filters, CAN modes and frame filters, CPU affinity and port sharing."
+
+[functions]
+close_many = "Release multiple socket handles."
+supports_unix = "Detect support for Unix domain sockets."
+open = "Create a socket with explicit protocol and inheritance flags."
+pair = "Create a connected pair of sockets."
+from_handle = "Wrap a native handle as a socket, connection or listener."
+from_share = "Reconstruct a socket shared by another process."
+supports_ipv6 = "Check IPv6 and dual-stack availability."
+default_timeout = "Read or change the default timeout for new sockets."
+control_space = "Compute length and aligned storage for ancillary data."
+select = "Wait for readiness on multiple sockets with a time limit."
+handle_stream = "Process framed requests and responses with asynchronous reads and writes."
+sequenced_packets = "Request ordered delivery with preserved message boundaries on supported sockets."
+
+[errors]
+Closed = "An operation requires an open socket."
+Timeout = "A connection or I/O deadline elapsed."
+SocketError = "Report the failed operation and native error code."
+
+[methods.Socket]
+close_quietly = "Release a socket during cleanup without propagating close errors."
+reset_stream = "Discard buffered input or output and reset the stream position."
+wait_connected = "Await completion of a pending connection."
+receive_many = "Receive a batch of messages with an optional timeout."
+send_many = "Send a batch of messages with an optional timeout."
+try_send = "Attempt transmission without blocking."
+read_line = "Read a bounded line from a buffered stream."
+buffered = "Report whether unread bytes are buffered."
+skip = "Discard a bounded number of bytes."
+info = "Inspect the socket family, protocol, kind and option flags."
+bind = "Assign a local endpoint."
+listen = "Queue incoming connection requests."
+accept = "Accept a peer and return a connected socket."
+connect = "Initiate a connection and expose pending completion."
+local_address = "Read the bound endpoint."
+peer_address = "Read the remote endpoint."
+state = "Inspect binding, connection, listening and closure state."
+read = "Receive data into one or more buffers."
+write = "Send bytes from one or more buffers."
+send_file = "Transfer file contents directly to a socket."
+send_message = "Send addressed buffers with flags and control data."
+receive_message = "Receive payload, flags, address and control data together."
+poll = "Wait for socket readiness within a deadline."
+set_blocking = "Switch between blocking and nonblocking operation."
+set_timeout = "Limit read and write waits independently."
+set_deadline = "Set absolute read and write deadlines."
+set_buffer_size = "Adjust send and receive buffer capacity."
+set_hop_limit = "Set unicast IPv4 TTL or IPv6 hop limit."
+set_traffic_class = "Choose IP type of service or IPv6 traffic class."
+set_ipv6_only = "Control dual-stack operation on an IPv6 socket."
+get_option = "Read a supported socket option."
+set_option = "Apply a transport or platform option."
+take_error = "Read and clear the pending socket error."
+control = "Issue a platform-specific socket control operation."
+duplicate = "Obtain another handle to the same socket."
+handle = "Borrow the underlying descriptor."
+detach = "Transfer the handle without closing it."
+share = "Prepare a socket for use by another process."
+set_inheritable = "Control descriptor inheritance across process creation."
+as_stream = "Expose buffered byte or encoded text stream access."
+set_referenced = "Control whether a pending socket keeps an event loop alive."
+shutdown = "Disable one or both directions."
+close = "Release the socket immediately or after pending writes drain."
+
+[methods.Message]
+add_control = "Append an aligned ancillary message."
+controls = "Iterate validated control headers and data slices."
+clear_controls = "Reset the control buffer for reuse."
+
+[templates]
+handler = "Collect a declared request handler and its transport while compiling the module."
+handlers = "Generate a static dispatch table and diagnose conflicting registrations before startup."
+
+[methods.Server]
+serve_once = "Accept a stream or receive a datagram, validate its peer and invoke the selected handler."
+serve = "Run the request loop with bounded workers, idle callbacks, deadlines and per-request error handling."
+shutdown = "Stop receiving work, finish or cancel active requests and close owned resources once."

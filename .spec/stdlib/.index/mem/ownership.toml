@@ -1,0 +1,11 @@
+description = "Move, borrow and lifetime discipline."
+
+[types]
+Borrowed = "A view of a value that does not transfer ownership."
+Uninitialized = "Storage requiring initialization before it can be read."
+DropGuard = "Run a cleanup action unless ownership is explicitly transferred."
+
+[functions]
+borrow = "Obtain a borrowed view of a value."
+to_owned = "Create an owned value from a borrowed view."
+isolate = "Transfer an exclusively owned value into isolation and extract it once."

@@ -1,0 +1,4 @@
+description = "Linked sequences and node-based traversal."
+
+[types]
+LinkedList = "Singly linked, doubly linked, intrusive and immutable lists with traversal, insertion, removal, splitting and splicing. Mutable lists support constant-time insertion after a known node."

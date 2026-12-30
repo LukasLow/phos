@@ -1,0 +1,4 @@
+description = "Seeded 64-bit wyhash for byte sequences."
+
+[functions]
+wyhash = "Compute a 64-bit result using a selected seed."

@@ -1,0 +1,8 @@
+description = "Distributed tracing."
+
+[functions]
+start_span = "Begin a timed operation with optional parent and attributes."
+record = "Attach events to the active trace."
+finish = "End a span and export its duration and outcome."
+task_context = "Observe task creation, execution and destruction and propagate local context through callbacks."
+configure = "Select trace sources and listener rules by scope."

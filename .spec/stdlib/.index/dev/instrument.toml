@@ -1,0 +1,11 @@
+description = "Runtime instrumentation hooks."
+
+[functions]
+subscribe = "Register lifecycle callbacks for selected runtime events."
+runtime_events = "Start, pause or resume a stream of timestamped runtime phases, counters and user events."
+poll_events = "Read available events from a cursor and dispatch callbacks."
+runtime_configuration = "Inspect active runtime options for tracing, resource use and scheduling."
+sanitizers = "Report support for address, uninitialized memory and data-race diagnostics for the current build."
+race_events = "Annotate synchronization and memory lifetimes for an available race detector."
+async_events = "Observe task creation, suspension, resumption, completion and cancellation in execution order."
+allocation_events = "Observe resource acquisition, cleanup, allocation and reclamation without changing lifetimes."

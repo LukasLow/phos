@@ -1,0 +1,5 @@
+# Modul mod_08 fuer Multi-Modul-Cache-Test
+
+def compute(seed Int) -> Int:
+    step := seed + 8
+    return step * 2

@@ -1,0 +1,11 @@
+description = "Points, shapes and geometric operations."
+
+[types]
+Quaternion = "Represent and compose rotations of three-dimensional vectors."
+Plane = "A geometric plane with normal and signed offset."
+
+[functions]
+rotation = "Convert between axis-angle, Euler angles, rotation matrices and normalized quaternions."
+interpolate_rotation = "Interpolate orientations along a spherical or normalized linear path."
+surface_vectors = "Normalize vectors and compute reflection, refraction and facing direction."
+projection = "Construct and invert view, perspective and orthographic transforms under an explicit coordinate convention."

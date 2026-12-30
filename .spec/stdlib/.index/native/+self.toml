@@ -1,0 +1,5 @@
+description = "Bindings to dynamically loaded native libraries supplied by the target system. Load only on use and never bundle or install a library automatically."
+
+[ideas.errors]
+Unavailable = "The target system does not provide the requested library."
+Incompatible = "The installed library lacks a required version or symbol."

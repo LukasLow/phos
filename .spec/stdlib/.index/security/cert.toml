@@ -1,0 +1,11 @@
+description = "Issue, verify and chain X.509 certificates."
+
+[types]
+Certificate = "X.509 certificates, trust stores, chains, certificate encodings, and certificate-based message containers."
+
+[functions]
+parse = "Decode a certificate and expose its names, validity and extensions."
+verify_chain = "Check trust anchors, usage, time and host identity."
+inspect = "Read certificate subjects, alternative names, key usage, validity and fingerprints."
+request = "Create or inspect a certificate signing request through an available provider."
+store = "Enumerate trust anchors and revocation material within a selected store."

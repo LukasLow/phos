@@ -1,0 +1,9 @@
+description = "Message authentication codes."
+
+[types]
+Mac = "Keyed message authentication code algorithms and state."
+
+[functions]
+authenticate = "Compute a keyed authentication tag over a message."
+verify = "Validate the supplied tag without disclosing partial matches."
+hmac = "Authenticate a message using a supported digest and key."

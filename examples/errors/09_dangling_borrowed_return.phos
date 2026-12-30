@@ -1,0 +1,11 @@
+# Stresstest: Geliehene Rueckgabe einer lokalen Variable aus Methode
+
+type Builder all:
+    seed Str
+def Builder.broken_ref(self) -> Str!read:
+    local := "lebt nur hier: " + self.seed
+    return local!read
+
+def main():
+    builder := Builder(seed="test")
+    print(builder.broken_ref())

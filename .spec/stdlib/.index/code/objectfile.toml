@@ -1,0 +1,12 @@
+description = "Executable and object format parsing."
+
+[functions]
+sections = "Enumerate sections, relocations and target metadata."
+symbols = "Read symbol names, bindings, addresses and sizes."
+source_location = "Map a program counter to a source file and line using debug data."
+object_file = "Read executable and object metadata."
+debug_symbols = "Read symbols and map addresses to source locations."
+relocate = "Inspect relocation entries and apply target-specific offsets to a position-independent image."
+headers = "Read ELF and COFF headers, archive members, machine flags, program segments and string tables."
+dynamic_linking = "Inspect imports, exports, versioned symbols and dynamic relocation records."
+metadata = "Inspect type and member definitions, signatures, custom attributes, debug tables and resource metadata."

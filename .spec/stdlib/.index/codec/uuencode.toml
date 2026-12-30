@@ -1,0 +1,8 @@
+description = "UUencoded binary data."
+
+[functions]
+encode_line = "Encode a bounded byte sequence with its length prefix."
+decode_line = "Recover one line and validate the declared byte count."
+
+[constants]
+alphabet = "Character set for UUencoded lines."

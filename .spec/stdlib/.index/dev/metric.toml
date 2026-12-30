@@ -1,0 +1,8 @@
+description = "Metrics and counters."
+
+[functions]
+counter = "Accumulate event counts."
+gauge = "Report the latest observed value."
+histogram = "Bucket samples and expose their distribution."
+publish = "Expose named counters, maps, text and computed metrics through a selected handler."
+listen = "Filter meter sources and deliver scoped measurements to configured listeners."

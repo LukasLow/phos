@@ -1,0 +1,4 @@
+description = "SDBM hashing for byte sequences."
+
+[functions]
+sdbm = "Compute the SDBM hash of the input bytes."

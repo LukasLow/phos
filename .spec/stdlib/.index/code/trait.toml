@@ -1,0 +1,17 @@
+description = "Interfaces and dynamic dispatch."
+
+[functions]
+implements = "Test whether a type provides a required interface."
+requirements = "List required instance methods, type methods, static methods and properties."
+missing_requirements = "Report required members a type has yet to implement."
+refresh_requirements = "Recompute abstract requirements after a declaration changes."
+callbacks = "Inspect required and optional callbacks of an interface."
+marker = "Describe a capability without methods."
+operators = "Inspect supported unary, binary, indexing and assignment operations."
+conversions = "Describe fallible or infallible conversions between types."
+implementation = "Look up the implementation for a type and report missing or ambiguous dispatch."
+check_callbacks = "Compare declared callbacks and implementations with source diagnostics."
+
+[templates]
+implementation_for = "Record a declared type and trait pair during compilation and check its required members."
+implementations = "Generate a static implementation table and reject conflicting entries without runtime registration."

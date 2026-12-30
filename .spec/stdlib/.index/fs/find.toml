@@ -1,0 +1,4 @@
+description = "Search a directory tree by name, size, time or type."
+
+[functions]
+walk = "Traverse a directory tree with filtering, pruning and link policy."

@@ -1,0 +1,5 @@
+description = "Object notation configuration format."
+
+[functions]
+parse = "Read structured literals and locate malformed tokens."
+encode = "Render typed values with explicit formatting options."

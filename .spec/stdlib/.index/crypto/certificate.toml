@@ -1,0 +1,6 @@
+description = "X.509 certificate handling."
+
+[functions]
+parse_pem = "Read labeled PEM blocks and decode their binary contents."
+write_pem = "Wrap encoded certificate data in a labeled PEM block."
+containers = "Read and write certificate, key and signed or enveloped message containers with explicit recipients and attributes."

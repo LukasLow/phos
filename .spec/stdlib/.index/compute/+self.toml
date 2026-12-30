@@ -1,0 +1,8 @@
+description = "Portable data-parallel computation."
+
+[ideas.types]
+Capabilities = "Supported numeric types, memory limits, dispatch dimensions and optional operations."
+
+[ideas.errors]
+Unsupported = "A requested feature or execution target is unavailable."
+InvalidLayout = "Dimensions, strides, alignment or buffer bounds are incompatible."

@@ -1,0 +1,4 @@
+description = "Object relational mapping."
+
+[functions]
+mapping = "Describe table, column, relationship, generated-key and concurrency metadata."

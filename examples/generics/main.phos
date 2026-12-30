@@ -1,0 +1,24 @@
+import .relay
+import .format as formats
+
+type User all:
+    name Str
+
+def User.to_json(self) -> Str:
+    return f"\"{self.name}\""
+
+def User.display(self) -> Str:
+    return self.name!copy
+
+type Product all:
+    price Int
+
+def Product.to_json(self) -> Str:
+    return f"{self.price}"
+
+def main():
+    person := User("Lukas")
+    product := Product(42)
+    print(relay:forward(person))
+    print(formats:respond(product))
+    print(formats:show(person))

@@ -1,0 +1,5 @@
+description = "Pattern matching for file paths."
+
+[functions]
+match = "Test a path against wildcard and character-class patterns."
+expand = "List paths matching a pattern with optional recursion."

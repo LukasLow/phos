@@ -1,0 +1,5 @@
+description = "Compile time evaluation."
+
+[functions]
+is_constant_evaluated = "Detect evaluation in a compile-time context."
+inspect_paths = "Inspect files and enumerate directories while recording compile-time dependencies."

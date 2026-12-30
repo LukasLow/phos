@@ -1,0 +1,20 @@
+description = "Cyclic redundancy checks for detecting accidental data corruption."
+
+[types]
+Parameters = "Width, polynomial, initial value, reflection rules and final XOR."
+Table = "Reusable lookup table for a chosen CRC configuration."
+
+[constants]
+crc16_hqx = "16-bit HQX polynomial with a caller-provided starting value."
+crc32_ieee = "Standard IEEE CRC-32 parameters."
+crc32c = "Castagnoli CRC-32 parameters."
+crc64_ecma = "ECMA-182 CRC-64 parameters."
+crc64_iso = "ISO CRC-64 parameters."
+crc64_xz = "XZ CRC-64 parameters."
+
+[functions]
+make_table = "Build a lookup table from validated parameters."
+checksum = "Compute a CRC for a complete byte sequence."
+extend = "Continue a CRC from a previous checksum using the same parameters."
+combine = "Compute the CRC of concatenated inputs from their matching CRCs and the byte length of the second input."
+copy = "Copy bytes to a destination while computing their CRC in the same pass."

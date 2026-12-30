@@ -1,0 +1,4 @@
+description = "Variadic argument handling."
+
+[types]
+Arguments = "A traversable argument list with typed extraction, independent copies and explicit cleanup for native calls."

@@ -1,0 +1,11 @@
+description = "Double-ended queues."
+
+[types]
+Deque = "Double-ended queues with front and back insertion, removal, rotation, bounded capacity, and contiguous-slice access."
+
+[functions]
+rotate = "Rotate deque contents while preserving their circular order."
+
+[methods.Deque]
+push_front = "Insert a value before the first element."
+pop_back = "Remove the last element."

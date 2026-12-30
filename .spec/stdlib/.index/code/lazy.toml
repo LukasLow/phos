@@ -1,0 +1,8 @@
+description = "Deferred evaluation of values."
+
+[types]
+Lazy = "A value whose computation is deferred until demanded."
+
+[functions]
+force = "Evaluate a deferred value and return its result."
+is_forced = "Report whether a deferred value has already been evaluated."

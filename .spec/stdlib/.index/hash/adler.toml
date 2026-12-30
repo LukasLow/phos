@@ -1,0 +1,5 @@
+description = "Adler checksums."
+
+[functions]
+adler32 = "Compute the Adler-32 checksum of a byte sequence."
+extend = "Update an existing Adler-32 checksum with another chunk."

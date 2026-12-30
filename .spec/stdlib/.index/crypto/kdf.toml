@@ -1,0 +1,8 @@
+description = "KDFs: PBKDF2, HKDF, Argon2."
+
+[types]
+PasswordKdf = "Password hashing and key derivation algorithms with parameter and encoded hash types."
+
+[functions]
+derive = "Derive key material using the selected salt, context and cost policy."
+parameters = "Inspect encoded password derivation settings and enforce memory and iteration limits before use."

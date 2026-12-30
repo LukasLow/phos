@@ -1,0 +1,13 @@
+description = "Raw memory, pointers and allocation."
+
+[ideas.types]
+BufferWriter = "A growable destination that exposes spare capacity and commits written bytes."
+Pointer = "A value representing an address with operations for offsetting, reading, writing, or inspecting metadata."
+
+[ideas.functions]
+copy = "Copy bytes into a destination of sufficient length."
+move = "Transfer a byte range that may overlap its destination."
+fill = "Initialize a region with a repeated byte."
+collect = "Request garbage collection and inspect collection statistics."
+offset = "Compute a pointer displaced by an element or byte offset."
+read = "Read a value through a valid pointer."

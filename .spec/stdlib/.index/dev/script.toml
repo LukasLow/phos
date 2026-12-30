@@ -1,0 +1,4 @@
+description = "Script execution."
+
+[functions]
+run = "Execute a script or module with isolated arguments and environment settings."

@@ -1,0 +1,4 @@
+description = "Procedural noise for content and graphics."
+
+[types]
+Noise = "Noise protocol handshake and transport state, patterns, and encrypted payload operations."

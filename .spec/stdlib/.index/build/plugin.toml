@@ -1,0 +1,11 @@
+description = "Dynamic library loading."
+
+[functions]
+load = "Open a plugin and resolve its declared entry points."
+unload = "Release the module after its outstanding users have finished."
+compose = "Resolve component imports and construct a validated dependency graph."
+watch = "Observe changes and refresh affected component registrations."
+foreign_symbol = "Resolve a foreign procedure with explicit calling convention and ownership requirements."
+
+[types]
+Catalog = "A discoverable collection of component exports, import requirements and metadata."

@@ -1,0 +1,22 @@
+description = "Roles and permission checks."
+
+[types]
+AddressBlockList = "Rules for individual IP addresses, inclusive ranges and subnets."
+AccessControl = "Access-control entries, identities, and authorization policy APIs."
+
+[functions]
+get_permissions = "Inspect access rules attached to a system resource."
+set_permissions = "Apply explicit permissions to an owned resource."
+synchronization_rights = "Inspect or configure access and audit rules for named synchronization objects."
+capability_policy = "Evaluate named permissions and resource scopes and report the decision without mutating the policy."
+combine = "Combine or intersect permissions for named principals and scoped resources."
+evaluate = "Report the applicable rules for a resource, principal and requested operation."
+
+[methods.AddressBlockList]
+add = "Insert one or more address, range or prefix rules."
+remove = "Remove a matching rule."
+contains = "Check an address against all blocked ranges."
+rules = "Inspect the active rules and their count."
+clear = "Remove every rule."
+load = "Read rules from JSON, including private network ranges."
+save = "Serialize the rule set to JSON."

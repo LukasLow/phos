@@ -1,0 +1,5 @@
+description = "Keyed SipHash for hash tables."
+
+[functions]
+sip64 = "Compute a 64-bit SipHash result with a secret key."
+sip128 = "Compute a 128-bit SipHash result with a secret key."

@@ -1,0 +1,5 @@
+description = "Keyboard and input events."
+
+[functions]
+read_pointer_position = "Read the current pointer position."
+capture = "Route pointer, keyboard, touch and drag events to a focused view with explicit release."

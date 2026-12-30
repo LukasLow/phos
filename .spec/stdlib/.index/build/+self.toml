@@ -1,0 +1,13 @@
+description = "Build graph and task running."
+
+[ideas.functions]
+dependencies = "Compute the build graph and identify cycles."
+install = "Copy selected artifacts and supporting files into a destination tree."
+rebuild = "Select invalidated tasks using recorded dependencies and settings."
+configure = "Resolve build inputs, dependencies and generated configuration."
+run = "Execute selected tasks in dependency order and report failures."
+build_step = "Add a dependency-aware action to a build graph."
+run_command = "Run a tool with declared inputs, outputs, and arguments."
+check_file = "Validate file state as a build dependency."
+build_task = "Run named build tasks and their dependencies."
+clean = "Remove generated build outputs."

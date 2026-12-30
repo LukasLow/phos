@@ -1,0 +1,14 @@
+description = "Hexadecimal encoding and byte dumps."
+
+[functions]
+decode_sequence = "Decode successive digit pairs from a byte sequence."
+encode_to_writer = "Write hexadecimal text using a selected digit table."
+encode = "Render bytes as upper- or lowercase hexadecimal digits."
+decode = "Decode digit pairs with an explicit case policy."
+validate = "Check digit validity and even input length."
+digit = "Convert between a nibble and a hexadecimal digit."
+dump = "Format offsets, byte values and printable text in aligned rows."
+dump_stream = "Write a formatted dump incrementally."
+
+[errors]
+OddLength = "A trailing digit has no partner."

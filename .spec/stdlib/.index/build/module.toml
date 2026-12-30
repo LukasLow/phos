@@ -1,0 +1,17 @@
+description = "Module loading and discovery."
+
+[functions]
+check_parallel = "Validate independent modules concurrently after resolving dependencies."
+metadata = "Inspect installed module metadata and resource names."
+build_module = "Configure imports, source files, include paths, and linked libraries."
+import_attributes = "Inspect import options and metadata associated with a module request."
+search_paths = "Inspect or update the ordered search paths for a compilation."
+ensure_loaded = "Compile and load a module or report missing dependencies and diagnostics."
+compile_source = "Compile a path, source string or syntax tree with explicit options and diagnostics."
+exports = "Inspect exported functions, macros and attached documentation."
+site_paths = "Compute platform and user module paths and isolate optional startup hooks."
+discover = "Enumerate modules, loaders and dependencies using registered finders and inspect source and resources."
+startup = "Initialize module search paths and report user and system startup configuration."
+compile_cache = "Inspect, enable, invalidate or flush cached module code."
+source_map = "Translate generated positions to original locations and inspect source mappings."
+hooks = "Register resolution and loading hooks with explicit scope and removal."

@@ -1,0 +1,9 @@
+description = "Symmetric encryption."
+
+[types]
+Cipher = "Symmetric encryption algorithms, key sizes, modes, and block or stream cipher state."
+
+[functions]
+encrypt = "Transform plaintext with a selected cipher and mode."
+decrypt = "Recover data using the matching key, mode and parameters."
+transform = "Process a message incrementally and report output capacity and finalization errors."

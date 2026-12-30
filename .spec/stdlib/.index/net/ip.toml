@@ -1,0 +1,71 @@
+description = "IPv4 and IPv6 addresses, prefixes, interfaces and inclusive ranges."
+
+[types]
+Address = "An IPv4 or IPv6 value with an optional IPv6 zone."
+Prefix = "An address with a validated network prefix length."
+Range = "An inclusive pair of addresses of the same family."
+InterfaceAddress = "A host address and the network prefix assigned to it."
+
+[constants]
+broadcast = "IPv4 limited broadcast address."
+unspecified = "Wildcard addresses for both families."
+loopback = "Local loopback addresses for both families."
+all_nodes = "IPv6 link-local multicast address for all nodes."
+all_routers = "IPv6 link-local multicast address for all routers."
+
+[functions]
+parse_ascii = "Parse an IP address directly from ASCII bytes."
+from_segments = "Construct IPv6 from eight 16-bit segments."
+is_valid = "Test whether a literal is valid for a selected address family."
+parse = "Parse an IP literal and optional zone identifier."
+parse_prefix = "Read CIDR notation or an explicit network mask."
+parse_range = "Read and validate two ordered address bounds."
+from_bytes = "Decode exactly four or sixteen network-order bytes."
+from_integer = "Construct an address from a 32-bit or 128-bit integer."
+collapse = "Merge adjacent or nested prefixes without widening coverage."
+summarize = "Cover an inclusive range with the fewest aligned prefixes."
+common_supernet = "Find the smallest prefix containing both inputs."
+ping = "Measure reachability and round-trip time with hop limits, timeout and status reporting."
+
+[errors]
+InvalidAddress = "An IP address has invalid syntax or width."
+InvalidMask = "A mask is noncontiguous or too wide for its family."
+
+[methods.Address]
+segments = "Read the eight segments of an IPv6 address."
+compatible = "Represent IPv4 in the legacy IPv6-compatible form."
+family = "Identify the IP version and bit width."
+format = "Render canonical or expanded address text."
+append = "Append text or packed binary form to a caller buffer."
+bytes = "Return network-order octets."
+integer = "Return the unsigned numeric value."
+compare = "Order addresses consistently across families and zones."
+next = "Advance one address without wrapping."
+previous = "Step back one address without wrapping."
+with_zone = "Set or clear an IPv6 scope identifier."
+map = "Represent IPv4 as IPv4-mapped IPv6."
+unmap = "Recover IPv4 from a mapped address."
+transition = "Extract embedded IPv4 information from 6to4 and Teredo."
+classify = "Identify private, global, reserved, shared, loopback and unspecified addresses."
+scope = "Distinguish unicast, broadcast, multicast and link, site or interface scope."
+special_use = "Identify documentation, benchmarking and other special-purpose ranges."
+reverse_pointer = "Generate the reverse DNS name."
+
+[methods.Prefix]
+mask = "Compute network and host masks from the prefix length."
+canonical = "Clear host bits and detect noncanonical input."
+format = "Render prefix length, netmask or hostmask notation."
+range = "Return the first and last address, including IPv4 broadcast."
+hosts = "Iterate usable hosts, accounting for point-to-point and single-host prefixes."
+size = "Count addresses and subnets at a requested prefix length."
+contains = "Test address or subnet membership."
+overlaps = "Test whether two prefixes intersect."
+subnets = "Split into narrower prefixes or select a subnet by index."
+supernet = "Find an enclosing prefix of a given length."
+exclude = "Remove a contained subnet and return the remaining prefixes."
+adjacent = "Find the preceding or following network of equal size."
+map = "Convert between IPv4 prefixes and their mapped IPv6 equivalents."
+
+[methods.Range]
+contains = "Test whether an address lies between the bounds."
+overlaps = "Test for intersection with another range."

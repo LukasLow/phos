@@ -1,0 +1,135 @@
+# 09 — Module, Pakete und Namensräume
+
+## Herkunft eines Imports
+
+Phos entscheidet anhand der Schreibweise, wo es sucht. Die Herkunft
+bleibt auch bei fehlenden Dateien eindeutig.
+
+| Import | Ausgangspunkt |
+| --- | --- |
+| `import .gruss` | Ordner der importierenden Datei |
+| `import ..shared:format` | Elternordner innerhalb der Projektwurzel |
+| `import "shop":orders` | Projektwurzel, wenn das Manifest den Namen `shop` hat |
+| `import "db":client` | Paket mit dem lokalen Alias `db` aus `[deps]` |
+| `import web:http` | Modul `http` im Stdlib-Namensraum `web`, sofern vorhanden |
+| `import build` | Eingebautes Modul für die [Build-Konfiguration](13-backends-tooling.md) |
+
+Nur der Name des Projekts oder der Abhängigkeit steht in doppelten
+Anführungszeichen. Ein unbekannter Alias ist ein Fehler. Tragen Projekt
+und Abhängigkeit denselben Namen, muss einer der Namen geändert werden.
+Ein unzitierter Name fällt nie auf eine gleichnamige Projektdatei zurück.
+Das Präfix `std:` ist ungültig.
+
+## Namen binden
+
+Ein Modulimport bindet das letzte Pfadsegment. `as` ersetzt diese Bindung.
+`from` importiert einzelne Namen. Ein Einzelimport bindet das Modul selbst
+nicht zusätzlich. Für mehrere Module sind Leerzeichen oder ein eingerückter
+Block zulässig. Verwende für ein Alias einen einzelnen Import oder den Block.
+
+```phos
+import:
+    .gruss as greeting
+    "shop":orders
+from "db":client import connect as open_db
+```
+
+Der Doppelpunkt wählt einen Namen aus dem Modul. Der Punkt bezeichnet ein
+Feld, eine Methode oder ein Typmitglied. Der führende Punkt eines relativen
+Imports gehört zum Pfad. Eine lokale Variable darf so heißen wie ein Modul.
+
+```phos
+# gruss.phos
+def hallo() -> Str:
+    return "Guten Morgen"
+```
+
+```phos
+# main.phos
+import .gruss
+
+def main():
+    gruss := ["Ada", "Lin"]
+    print(gruss:hallo(), gruss.len())
+```
+
+Die Ausgabe ist `Guten Morgen 2`. Der Compiler sucht eine fehlende Methode
+nicht nachträglich als Modulfunktion. Bei `palette:Color.Red` stammt der
+Typ aus einem Modul. `Red` ist Mitglied des Typs. Dieselbe Unterscheidung
+gilt in Mustern, Verträgen und Typangaben. Bindungen in inaktiven
+`comptime`-Zweigen stehen nicht zur Verfügung.
+
+## Dateien und Ordner
+
+Für `.gruss` kommen `gruss.phos` und `gruss/module.phos` infrage.
+Beide gleichzeitig machen den Import mehrdeutig. Beim Umzug in einen Ordner
+bleibt der Importpfad gleich. Ein Ordnermodul kann Namen aus seinen
+Untermodulen mit `from .datei import name` bündeln. `module.phos` ist der
+Einstieg eines Moduls. `main.phos` ist die übliche Programmdatei.
+
+Mit `--file PFAD` akzeptieren `run`, `build`, `check`, `emit` und `bench`
+eine Einstiegsdatei mit beliebiger Endung oder ganz ohne Endung. Es gelten
+die Phos-Sprachregeln. Der Schalter erweitert weder die Modulsuche noch
+die automatische Erkennung von Quelldateien.
+
+Für eine explizit angegebene Datei sucht Phos aufwärts nach `phos.toml`.
+Ohne Manifest kann ein einzelnes Programm relative Nachbarmodule laden.
+Projektabsolute und externe Importe benötigen ein Manifest. Ein vorhandenes
+fehlerhaftes Manifest bleibt ein Fehler.
+
+| Befehl | Ziel |
+| --- | --- |
+| `phos build` | `main.phos`, ersatzweise `module.phos` |
+| `phos build .` | `module.phos` im aktuellen Ordner |
+| `phos build shop:orders` | Modul `orders` im Projekt `shop` |
+| `phos run shop/orders` | Dasselbe Modul als Programm |
+| `phos run ./main.phos` | Die ausdrücklich genannte Datei |
+
+`run` verlangt ein Ziel mit einem eigenen parameterlosen `def main():`.
+Eine importierte Funktion namens `main` reicht dafür nicht.
+
+## Manifest und Abhängigkeiten
+
+```toml
+[package]
+name = "shop"
+
+[deps]
+db = { path = "../database" }
+```
+
+Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
+beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.mod.toml`
+im Repository-Stamm die Zuordnung von Paketnamen zu relativen Pfaden.
+Der Paketname und die Version bilden den Tag, beispielsweise
+`database@v0.5.0`.
+
+`phos mod get ../phos_libs/bit` trägt den lokalen Pfad relativ zum
+Projektmanifest ein. Der Paketname wird zum Alias. Der Aufruf erfolgt
+ohne Netzwerkzugriff. Für Git-Quellen ergänzt `phos mod get` das Manifest
+und fixiert Commits in `phos.lock`. `phos mod update ALIAS` wählt den
+neuesten stabilen Git-Tag, auch bei einer neuen Hauptversion.
+Manifest und Lockdatei gehören gemeinsam in die Versionsverwaltung.
+`phos mod list` zeigt direkte Abhängigkeiten. `phos mod graph` zeigt aktive
+Importe des ausgewählten Ziels und Profils. `phos mod vendor` legt fixierte
+Git-Pakete unter `vendor/phos/` ab. Lokale Pfade bleiben bestehen.
+Mehr zur Auswahl der Versionen liefert `phos skill packages`.
+
+## Standardbibliothek
+
+Die erste Ebene heißt **Lib**. Eine Lib wie `web:` ist ein Namensraum
+ohne eigene API. `http` ist darin ein **Modul**. Mit dem Einstieg
+`web/http/module.phos` lautet sein Importpfad `web:http`.
+`web` allein ist kein Modul, selbst wenn unter `web/` eine Datei
+`module.phos` liegt. Weitere Untergruppen dürfen als Ordner bestehen.
+Doppelte Unterstriche sind in den Segmenten eines Stdlib-Paketnamens
+unzulässig.
+
+Die aktuelle Distribution enthält noch keine Stdlib-Module. Für lokale
+Prüfungen kann `PHOS_STDLIB` auf einen passenden Quellbaum verweisen.
+Eingebaute Typen und Funktionen wie `Int` und `print` bleiben direkt
+verfügbar. [API-Abfragen](15-api.md) verwenden dieselben Herkunftsregeln
+wie Importe. Ein Verzeichnisname allein ist keine API-Zusage.
+
+Der [Stdlib-Index](stdlib/README.md)
+führt die geplanten Libs und ihre Modulvorschläge auf.

@@ -1,0 +1,14 @@
+description = "HTTP cookie handling."
+
+[types]
+Cookie = "A name/value pair with domain, path, expiry and security attributes."
+Jar = "A store that matches cookies to request URLs and expiration rules."
+
+[functions]
+parse_set_cookie = "Parse a Set-Cookie field into cookie attributes."
+format_set_cookie = "Serialize cookie attributes as a Set-Cookie field."
+parse_cookie = "Parse a Cookie request field into name/value pairs."
+
+[methods.Jar]
+store = "Store cookies received from a URL."
+cookies = "Select unexpired cookies applicable to a URL."

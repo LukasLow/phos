@@ -1,0 +1,8 @@
+description = "Shared ownership counters."
+
+[types]
+ReferenceCounted = "A shared owner that keeps a value alive while references remain."
+
+[functions]
+clone = "Create another shared owner of the same allocation."
+get_mut = "Access the value mutably when no other owner exists."

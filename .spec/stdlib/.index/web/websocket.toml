@@ -1,0 +1,12 @@
+description = "Full duplex HTTP upgrade."
+
+[types]
+Frame = "A text, binary or control frame with a final-fragment flag."
+
+[functions]
+upgrade = "Negotiate the opening handshake and subprotocol."
+connect = "Establish a client session over a transport."
+receive = "Reassemble fragmented messages and enforce size limits."
+send = "Write a text or binary message."
+ping = "Send a heartbeat and process the corresponding pong."
+close = "Exchange close codes and optional reasons."

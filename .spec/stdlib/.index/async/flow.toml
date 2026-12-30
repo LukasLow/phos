@@ -1,0 +1,11 @@
+description = "Cold reactive value streams."
+
+[types]
+Stream = "Asynchronous or synchronous stream values with pull, push, merge, tap, broadcast, sharing, and readable/writable adapters."
+
+[functions]
+subscribe = "Receive events until completion, error or cancellation."
+buffer = "Apply backpressure or a selected overflow policy."
+broadcast = "Fan out stream items to multiple subscribers."
+share = "Share a stream source among consumers."
+merge = "Combine values from multiple streams into one stream."

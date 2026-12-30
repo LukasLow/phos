@@ -1,0 +1,8 @@
+description = "Documentation tooling."
+
+[functions]
+extract = "Read API comments and examples from declarations."
+render = "Generate linked documentation from parsed sections."
+browse = "Search modules and declarations and present documentation in a terminal, static files or a local browser."
+semantic_index = "Read declaration kinds, attributes, scopes, fields, source positions and references for tooling."
+overlay = "Apply temporary source overlays and associate diagnostics with the edited locations."

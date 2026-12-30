@@ -1,0 +1,2 @@
+def bonus(points Int) -> Int:
+    return points + 10

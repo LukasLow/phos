@@ -1,0 +1,7 @@
+description = "Key agreement: ECDH, X25519."
+
+[types]
+Curve = "Elliptic-curve and finite-field key exchange primitives, field elements, scalars, and point operations."
+
+[functions]
+agree = "Derive a shared secret using a private key and a validated peer public key."

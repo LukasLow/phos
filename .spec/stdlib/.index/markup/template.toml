@@ -1,0 +1,5 @@
+description = "Render text templates with variables and control flow."
+
+[functions]
+compile = "Parse expressions, substitutions and control blocks."
+render = "Evaluate a template with supplied values and escaping rules."

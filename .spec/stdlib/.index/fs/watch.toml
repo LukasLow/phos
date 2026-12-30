@@ -1,0 +1,5 @@
+description = "Filesystem change notification."
+
+[functions]
+watch = "Subscribe to creation, deletion, rename and modification events."
+next = "Read the next event and detect queue overflow."

@@ -1,0 +1,8 @@
+description = "Timers and periodic tasks."
+
+[functions]
+schedule = "Queue work immediately or at a specified time."
+reschedule = "Update a pending task's priority or deadline."
+shutdown = "Stop accepting work and drain or cancel queued tasks."
+timer_handle = "Schedule, refresh or cancel one-shot and periodic callbacks and control whether they keep the loop running."
+debounce = "Coalesce repeated requests within a configurable delay and cancel pending delivery."

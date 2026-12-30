@@ -1,0 +1,14 @@
+description = "Compile time metaprogramming."
+
+[functions]
+expand = "Expand a macro invocation and preserve its source context."
+derive = "Generate declarations from type definitions and attributes."
+select_configuration = "Expand the first matching conditional compilation branch."
+track_inputs = "Record file and environment dependencies during expansion."
+cache = "Share counters, sequences and keyed expansion data within a compilation."
+environment = "Inspect the caller, scope, location, aliases and imports at expansion time."
+expand_name = "Resolve a name in an explicit expansion context."
+derive_plan = "Inspect field and variant attributes before emitting generated declarations with diagnostics."
+
+[types]
+TokenTree = "Nested groups, identifiers, punctuation and literals carrying source spans and spacing."

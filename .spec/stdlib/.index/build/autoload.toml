@@ -1,0 +1,5 @@
+description = "Automatic symbol loading."
+
+[functions]
+load = "Locate and load a module on first use."
+resources = "Read bundled resources through a module-relative path."

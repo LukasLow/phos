@@ -1,0 +1,4 @@
+description = "Desktop notifications."
+
+[functions]
+subscribe = "Receive operating system events through a callback."

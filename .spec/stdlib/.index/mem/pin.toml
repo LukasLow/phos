@@ -1,0 +1,8 @@
+description = "Stable memory addresses."
+
+[types]
+Pin = "A wrapper that prevents a value from moving after it is pinned."
+
+[functions]
+pin = "Place or wrap a value so its address remains stable."
+get_unchecked_mut = "Access a pinned value mutably under the caller's pinning guarantee."

@@ -1,0 +1,14 @@
+type User all:
+    name Str
+    score Int
+
+def render(user User):
+    print("User:", user.name)
+
+def consume(user User!take):
+    print("Verbraucht:", user.name)
+
+def main():
+    user := User(name="Lukas", score=42)
+    consume(user!take)
+    render(user)

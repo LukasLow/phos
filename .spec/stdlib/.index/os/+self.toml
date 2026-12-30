@@ -1,0 +1,8 @@
+description = "Platform and system information."
+
+[ideas.functions]
+platform = "Identify the operating system, architecture and release."
+system_info = "Read processor count, memory limits and resource usage."
+load_average = "Read recent system load averages where supported."
+unique_id = "Return a fresh process-local identifier suitable for equality and hash lookups."
+host = "Report hostname, release, uptime, architecture, endianness and available memory."

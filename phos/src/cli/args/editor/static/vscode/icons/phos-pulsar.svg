@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 100 100">
+<title>Phos · Pulsar</title>
+<defs>
+<linearGradient id="ice" x2=".42" y2="1"><stop offset="0" stop-color="#edffff"/><stop offset="0.5" stop-color="#59e9ff"/><stop offset="1" stop-color="#008aff"/></linearGradient>
+<linearGradient id="sky" x2=".42" y2="1"><stop offset="0" stop-color="#48faff"/><stop offset="0.5" stop-color="#009fff"/><stop offset="1" stop-color="#2444fa"/></linearGradient>
+<linearGradient id="flare" ><stop offset="0" stop-color="#183bf9"/><stop offset="0.25" stop-color="#1cadff"/><stop offset="0.5" stop-color="#d5ffff"/><stop offset="0.75" stop-color="#1996ff"/><stop offset="1" stop-color="#2445fa"/></linearGradient>
+<radialGradient id="halo"><stop stop-color="#1bdeff"/><stop offset=".65" stop-color="#155cff" stop-opacity=".85"/><stop offset="1" stop-color="#0562ff" stop-opacity="0"/></radialGradient>
+</defs>
+<g transform="rotate(32 50 50)"><circle cx="50" cy="50" r="40" fill="url(#halo)"/>
+<ellipse cx="50" cy="50" rx="45" ry="15" stroke="url(#flare)" stroke-width="6" fill="none"/>
+<path fill="url(#ice)" d="M50 -8L58 34Q61 46 89 50Q61 54 58 66L50 108L42 66Q39 54 11 50Q39 46 42 34Z"/>
+<path fill="#fff" d="M50 13Q51 49 73 50Q51 51 50 87Q49 51 27 50Q49 49 50 13Z"/>
+<path fill="url(#sky)" d="M2 50C6 74 94 74 98 50C92 65 8 65 2 50"/></g>
+</svg>

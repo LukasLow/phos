@@ -1,0 +1,61 @@
+"""Small offline regression tests for GitHub Actions routing."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from ci import packages, route, selected
+
+
+class Selection(unittest.TestCase):
+    def test_routes(self):
+        for changed, expected in [
+            ([], ("full", True)),
+            (["README.md", ".spec/stdlib/.index/web/http.toml"], ("docs", True)),
+            (["stdlib/format/json/README.md"], ("docs", True)),
+            (["stdlib/format/json/module.phos"], ("stdlib", False)),
+            (["README.md", "stdlib/web/http/socket.c"], ("stdlib", True)),
+            (["phos/Cargo.lock"], ("full", True)),
+            (["phos/build.rs"], ("full", True)),
+            (["phos/src/main.rs", "stdlib/format/json/value.phos"], ("full", True)),
+            ([".github/workflows/ci.yml"], ("full", True)),
+        ]:
+            with self.subTest(changed=changed):
+                self.assertEqual(route([Path(name) for name in changed]), expected)
+
+    def test_reverse_dependencies_and_nested_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "stdlib"
+            for name, source in {
+                "format/json": "",
+                "web/http": "from format:json import encode",
+                "web/http/parser": "import:\n    web:http as client",
+                "app/config": "comptime if build:profile == \"prod\":\n    import web:http:parser time:clock",
+                "time/clock": "",
+                "time/clock/.dev/bench": "import format:json",
+            }.items():
+                folder = root / name
+                folder.mkdir(parents=True)
+                (folder / "module.phos").write_text(source)
+            files = packages(root)
+            self.assertEqual(len(files), 5)
+            changes = [root / "format/json/encode.phos"]
+            self.assertEqual(selected(root, files, changes), set(files) - {root / "time/clock"})
+            self.assertEqual(selected(root, files, [root / "old/deleted/module.phos"]), set(files))
+            self.assertEqual(selected(root, files, []), set(files))
+
+    def test_structure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "web").mkdir()
+            (root / "web/module.phos").touch()
+            with self.assertRaises(ValueError):
+                packages(root)
+            (root / "web/module.phos").unlink()
+            (root / "web/http").mkdir()
+            (root / "web/http/handler.phos").touch()
+            with self.assertRaises(ValueError):
+                packages(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

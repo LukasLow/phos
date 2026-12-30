@@ -1,0 +1,155 @@
+# 15 — Öffentliche Verträge, Dokumentation und Tests
+
+Ein `api`-Block beschreibt eine Zusage zu einer lokalen Funktion, Methode oder
+einem Template. Die Zusage ist optional. Die [Modulregeln](09-modules-stdlib.md)
+bestimmen, wie ein Name erreichbar ist. Eine Funktion ohne Vertrag kann man
+weiterhin aufrufen und testen.
+
+## Ein vollständiger Vertrag
+
+```phos
+api def double:
+    version "0.0.1"
+    docs:
+        summary "Verdoppelt eine ganze Zahl."
+        description """
+            Gibt die Summe aus value und value zurück.
+            Für eine direkte Ausgabe gibt es show.
+        """
+        example:
+            print(double(3))
+        see:
+            .main:show
+    input:
+        value Int
+    output Int
+    errors None
+    permission None
+
+    test "positive Zahl":
+        assert double(3) == 6
+
+def double(value Int) -> Int:
+    return value * 2
+
+def show(value Int):
+    print(double(value))
+```
+
+Der [ausführbare Beispielcode](../examples/api/main.phos) enthält auch einen
+Test für negative Zahlen und prüft die Ausgabe von `show`.
+
+## Vertrag und Implementierung
+
+- `api def name:` bindet eine Funktion, `api def User.adult:` eine Methode.
+  Unter `input` steht bei einer Methode zuerst `self`, gegebenenfalls mit
+  Zugriffsmodus. Generische Parameter gehören an den Namen.
+- `api templ name:` beschreibt ein lokales [Template](08-macros.md).
+  Der Compiler prüft, dass das Template existiert. Seine freie
+  Eingabesyntax lässt sich damit nicht vollständig beschreiben.
+- Für jede aktive Funktionszusage muss genau eine passende lokale Definition
+  existieren. Name, generische Parameter, Reihenfolge, Parameternamen,
+  Typen, Zugriffsmodi und Ergebnis müssen übereinstimmen.
+- Pflichtfelder sind `version`, `input`, `output` und `errors`. Die Version
+  ist ein nicht leerer Text. Sie beschreibt, ab wann diese Form gilt.
+  Die Paketauflösung verwendet das Manifest und die Lockdatei.
+- `input None` steht für eine leere Parameterliste. Sonst erhält jeder
+  Parameter eine eigene eingerückte Zeile. Lesender Standardzugriff und
+  explizites `!read` sind beim Eingang gleichwertig.
+- `output` bezeichnet den Erfolgswert. Bei `errors None` ist er der
+  Rückgabetyp. `output Int` zusammen mit `errors Str` verlangt
+  `Result[Int, Str]`. Eine Funktion ohne Rückgabewert verwendet `output None`.
+
+## Der Block `docs`
+
+Jeder Vertrag darf einen eingerückten Dokumentationsblock enthalten.
+Er darf folgende Felder in beliebiger Reihenfolge enthalten.
+
+| Feld | Inhalt |
+| --- | --- |
+| `summary` | Ein nicht leerer, einzeiliger Text für die Suche. |
+| `description` | Ein nicht leerer Text in Anführungszeichen. Drei doppelte Anführungszeichen erlauben mehrere Zeilen. |
+| `example:` | Ein eingerückter Block mit Phos-Anweisungen. Mehrere Beispiele stehen in Quellreihenfolge. |
+| `see:` | Ein eingerückter Verweis pro Zeile, jeweils in Importpfadsyntax, optional mit Methodenname. |
+
+Nur `example` ist wiederholbar. Zu den zulässigen Verweisen gehören
+`.main:show`, `"client":users:User.adult` und `web:http:get`. Die Syntax
+wird geprüft. Das Ziel muss zum Lesen der Dokumentation nicht installiert
+sein. Doppelte Verweise innerhalb einer Liste sind Fehler.
+
+Der Parser prüft die Syntax eines Beispiels. Der Compiler übernimmt es
+weder in den Funktionskörper noch in den Testlauf. Es gibt keine Typprüfung
+oder Template-Ausführung für Beispiele. Verwende für überprüfbare Aussagen
+einen `test`-Block. Ein direkt unter `api` stehendes `description` aus älteren
+Quellen bleibt gültig. Eine zweite Beschreibung unter `docs` wäre mehrdeutig
+und wird abgelehnt.
+
+## Tests
+
+`test "Name":` ist direkt im Vertrag und auf Modulebene zulässig. Tests
+brauchen keinen Programmeinstieg. `assert` verlangt einen Wahrheitswert.
+`stdout()` liest die im Test erfasste Ausgabe. Bei regulären Builds laufen
+keine Tests. Entfernte Verträge steuern keine aktiven Tests mehr bei.
+
+```phos
+test "Ausgabe":
+    print(6)
+    assert stdout() == "6\n"
+```
+
+## Berechtigungen und Lebenszyklus
+
+`permission` ist optional. `permission None` deklariert eine leere Menge.
+Eine eingerückte Liste akzeptiert `stdout`, `stderr`, `cli:args`, `network`,
+`env:read`, `fs:read`, `fs:write`, `os:exec`, `ffi:c` und `ffi:rs`.
+Bei Templates sind ausschließlich `build:def`, `build:templ`, `fs:read`,
+`fs:write` und `os:exec` zulässig.
+Jeder Eintrag darf nur einmal vorkommen. Diese Angaben gehören zum
+API-Vergleich. Sie bilden keine Laufzeit-Sandbox und garantieren keine
+vollständige Erfassung transitiver Zugriffe.
+
+`deprecated` enthält einen Hinweis zur Ablösung. Bei einer entfernten
+Version gehören `removed` und `migration` zusammen.
+
+```phos
+api def twice:
+    version "1.0"
+    input:
+        value Int
+    output Int
+    errors None
+    removed "2.0"
+    migration "Verwende double(value)."
+```
+
+Pro Name und Version gibt es höchstens einen Eintrag. Ein Name darf
+mehrere historische Verträge und höchstens eine aktive Zusage haben.
+Historische Verträge benötigen keine passende Implementierung.
+
+## Abfragen im Projekt
+
+Im [Beispielprojekt](../examples/api) liefern diese Befehle die Angaben aus
+derselben Quelldatei. Die einfachen Anführungszeichen schützen den
+zitierten Projektnamen vor der Shell.
+
+```sh
+phos api docs '"api_demo":main'
+phos api docs .main:double
+phos api docs double --file main.phos --errors
+phos api search Verdoppelt --source project --json
+phos test main.phos
+```
+
+`docs` zeigt den Quellblock mit Beispielen, Tests und Migrationsangaben.
+Für öffentliche Namen ohne Vertrag kann die Modulabfrage die Deklaration
+anzeigen. `--errors` beschränkt die Ausgabe auf den Fehlertyp.
+`search` durchsucht Namen und Dokumentation offline. Die Suchquellen sind
+`core`, `stdlib`, `deps` und `project`. Ein Treffer sagt nichts darüber aus,
+ob der Name im aufrufenden Modul bereits gebunden ist.
+
+`phos api diff ALT NEU` liest Dateien oder Verzeichnisse. Es vergleicht
+aktive Namen, Signaturen, Fehler und deklarierte Berechtigungen. Eine
+neue Versionsnummer, andere Formulierungen oder zusätzliche Beispiele
+allein ändern das Ergebnis nicht. Der Aufrufer wählt beide Stände.
+Der Exitcode ist 0 für gleiche Verträge, 1 für Unterschiede und 2 für
+Aufruf- oder Eingabefehler.

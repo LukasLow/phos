@@ -1,0 +1,11 @@
+description = "Structured logging."
+
+[functions]
+log = "Write a message at a selected severity."
+log_level = "Configure enabled severities."
+log_handler = "Send records to a destination."
+log_formatter = "Format records with fields and context."
+log_context = "Attach structured context to records."
+log_filter = "Select records by level or metadata."
+log_rotation = "Rotate file output by size or time."
+configure_provider = "Bind provider-specific filters, output targets and reloadable settings."

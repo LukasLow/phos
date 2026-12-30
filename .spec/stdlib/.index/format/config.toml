@@ -1,0 +1,7 @@
+description = "Configuration loading from files."
+
+[functions]
+load = "Read settings from files, arguments or environment variables."
+merge = "Combine providers with explicit precedence and fallback values."
+bind = "Convert a configuration subtree into typed settings."
+reload = "Refresh settings and notify observers of changes."

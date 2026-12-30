@@ -1,0 +1,7 @@
+description = "Standard input, output and error."
+
+[functions]
+read = "Read a line, key or hidden input from the console."
+write = "Send text to standard output or the error channel."
+print_line = "Write formatted text followed by a line break to a chosen output stream."
+keys = "Read keys with modifiers and handle interruption while preserving console state."

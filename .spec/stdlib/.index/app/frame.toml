@@ -1,0 +1,1 @@
+description = "Application entry, event loop and input routing through the shared bindings:window contract."

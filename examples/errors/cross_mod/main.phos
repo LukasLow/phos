@@ -1,0 +1,5 @@
+import .model
+
+def main():
+    score := model:bonus("keine zahl")
+    print(score)

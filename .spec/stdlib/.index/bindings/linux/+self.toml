@@ -1,0 +1,14 @@
+description = "Linux adapter for shared platform contracts."
+
+[ideas.functions]
+device_request = "Encode request direction, operation, device and argument layout for an ioctl."
+poll_events = "Register descriptors, signals, process exits, timers and wake events with epoll."
+submit_io = "Batch asynchronous file, socket, polling and timeout requests using io_uring when available."
+complete_io = "Drain completions, handle cancellation and recycle registered buffers only after use."
+sandbox_policy = "Inspect support for system call restrictions and report rejected operations."
+clone_task = "Select supported process and thread creation options and report unsupported combinations."
+ring_resources = "Manage descriptor duplication, pipes and wake handles owned by an asynchronous I/O backend."
+kernel_interfaces = "Translate target-specific process, file, timer, memory, signal and synchronization layouts and constants."
+network_events = "Inspect interface changes and packet metadata using supported socket and routing event APIs."
+filesystem_events = "Monitor directory changes, coalesce events and detect notification overflow."
+descriptor_io = "Translate vectored I/O, file mapping advice, descriptor flags and wake events to shared handle operations."

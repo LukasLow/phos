@@ -1,0 +1,14 @@
+description = "URL parsing and joining."
+
+[functions]
+split = "Separate a URL into its components."
+join = "Combine URL components into a single string."
+percent_encode = "Escape bytes for a URL component."
+percent_decode = "Decode percent escapes and reject malformed sequences."
+parse_query = "Decode a query string into ordered key/value pairs."
+encode_query = "Encode ordered key/value pairs as a query string."
+resolve_reference = "Resolve a relative URL against a base URL."
+normalize_path = "Resolve dot segments while preserving URL path semantics."
+domain_to_ascii = "Convert a Unicode domain name to ASCII IDNA form."
+domain_to_unicode = "Convert an ASCII IDNA domain name to Unicode."
+file_url_to_path = "Convert a local file URL into a platform path."

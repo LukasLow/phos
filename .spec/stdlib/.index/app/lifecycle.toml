@@ -1,0 +1,20 @@
+description = "Load applications and coordinate startup and shutdown."
+
+[types]
+Application = "An application with startup and shutdown callbacks and declared dependencies."
+
+[functions]
+load = "Load an application specification without starting it."
+ensure_loaded = "Load an application only if it is not already loaded."
+start = "Start a loaded application."
+ensure_started = "Start an application if needed, optionally starting its dependencies first."
+stop = "Shut down the application and its background services in dependency order."
+unload = "Release a stopped application's specification."
+loaded = "List loaded applications."
+running = "List running applications."
+owner = "Find the application that owns a module."
+spec = "Read application metadata and dependency declarations."
+directory = "Locate the application directory or a resource within it."
+format_error = "Describe an application lifecycle failure."
+restart = "Request an orderly application restart after stopping dependent services."
+host = "Configure the application environment, startup hooks, background services and console shutdown handling."

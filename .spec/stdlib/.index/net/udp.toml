@@ -1,0 +1,20 @@
+description = "Connectionless datagrams over UDP."
+
+[types]
+Socket = "A UDP socket with an optional default peer."
+Datagram = "A payload, sender endpoint and optional packet information."
+
+[functions]
+open = "Create an unbound datagram socket."
+bind = "Listen on a local address and port."
+
+[methods.Socket]
+connect = "Choose a default peer and restrict incoming datagrams."
+disconnect = "Remove the default peer."
+send = "Send one datagram to the default peer."
+send_to = "Send one datagram to an explicit endpoint."
+receive = "Receive a datagram from the default peer."
+receive_from = "Receive into a caller buffer and return the sender."
+peek_from = "Inspect a datagram and sender without consuming it."
+set_broadcast = "Allow or prohibit IPv4 broadcast transmission."
+send_queue = "Report queued datagram count and bytes."

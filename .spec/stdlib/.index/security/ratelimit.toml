@@ -1,0 +1,4 @@
+description = "Abuse protection and throttling."
+
+[functions]
+acquire = "Consume capacity under a window, concurrency or token-bucket policy."

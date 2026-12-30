@@ -1,0 +1,14 @@
+description = "Source and bytecode generation."
+
+[functions]
+emit_ir = "Translate declarations into an intermediate representation."
+format_source = "Render syntax nodes as source text."
+generate_code = "Generate source, intermediate representation, or machine code."
+verify_ir = "Check symbol resolution, data flow, operand types and block structure before emission."
+bitcode = "Read and emit versioned intermediate bitcode, including typed instructions, constants, linkage, attributes and debug records."
+inlining = "Express preferred inlining and evaluation behavior without changing semantics."
+dynamic_module = "Build a module from type, field, method and attribute declarations."
+emit_body = "Emit a callable body with locals, parameters, control flow, labels and explicit stack effects."
+
+[types]
+IntermediateRepresentation = "Typed modules, functions, blocks, operands, results and symbol references."

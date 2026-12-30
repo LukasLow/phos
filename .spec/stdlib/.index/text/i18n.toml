@@ -1,0 +1,9 @@
+description = "Message catalogs and locale handling."
+
+[functions]
+locale = "Parse language, region and script subtags."
+translate = "Look up a message with locale fallback."
+plural = "Select a translation by plural category and count."
+collate = "Compare strings under locale-specific ordering."
+locale_services = "Locale-sensitive comparison and number, date and time formatting."
+parse_confirmation = "Recognize localized affirmative and negative responses."

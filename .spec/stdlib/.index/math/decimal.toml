@@ -1,0 +1,8 @@
+description = "Decimal floating point numbers."
+
+[types]
+Decimal = "A decimal floating-point value with context-controlled precision and rounding."
+
+[functions]
+decimal_context = "Configure precision, rounding modes, exponent limits, traps and status flags for decimal arithmetic."
+decimal_arithmetic = "Perform decimal arithmetic, quantization, scaling, classification, and conversions while preserving decimal semantics."

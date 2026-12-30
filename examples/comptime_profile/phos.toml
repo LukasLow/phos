@@ -1,0 +1,10 @@
+[package]
+name = "comptime_profile"
+namespace = "demo/comptime_profile"
+
+[prod.app]
+main = "./main.phos"
+
+[prod.server]
+main = "./server/module.phos"
+output = "./.dist/server"

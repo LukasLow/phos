@@ -1,0 +1,5 @@
+description = "Scoped resource blocks."
+
+[functions]
+enter = "Acquire a resource and register its cleanup."
+exit = "Run nested cleanup callbacks in reverse order."

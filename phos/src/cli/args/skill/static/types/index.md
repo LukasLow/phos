@@ -1,0 +1,29 @@
+# Typen
+
+`Int` bezeichnet ganze Zahlen, `Float` Gleitkommazahlen, `Bool` die Werte
+`true` und `false` und `Str` Zeichenketten. Eine Funktion benennt den
+Parametertyp hinter dem Namen. Nach `->` folgt der Rückgabetyp.
+
+```phos
+def doppelt(zahl Int) -> Int:
+    return zahl * 2
+
+def main():
+    ergebnis := doppelt(21)
+    print(ergebnis)
+```
+
+Bei einer neuen Bindung mit `:=` ergibt sich der Typ aus dem Ausdruck.
+Hier liefert `doppelt` ein `Int`. Du kannst das mit
+`ergebnis Int := doppelt(21)` auch ausdrücklich festlegen.
+Speichere das Beispiel als `main.phos`. `phos run ./main.phos` gibt 42 aus.
+
+## Welche Form passt zu meinen Daten?
+
+- `phos skill types all` zeigt ein Rechteck, das Breite und Höhe zusammen besitzt.
+- `phos skill types one` zeigt eine Farbe, bei der du eine Variante auswählst.
+- `phos skill types generics` zeigt, wie dieselbe Funktion verschiedene Typen
+  mit einer gemeinsamen Methode verarbeitet.
+
+`phos api search --source core --kind type` listet eingebaute Typen.
+Für die öffentliche Signatur einer Funktion lies `phos skill api contracts`.

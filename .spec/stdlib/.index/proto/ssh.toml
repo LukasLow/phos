@@ -1,0 +1,4 @@
+description = "SSH transport and keys."
+
+[functions]
+host_settings = "Resolve key locations and known-host files for an explicit host configuration."

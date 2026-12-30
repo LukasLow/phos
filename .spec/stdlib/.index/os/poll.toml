@@ -1,0 +1,7 @@
+description = "Synchronous file-descriptor readiness (poll) with bounded waits."
+
+[functions]
+wait = "Monitor descriptor events, signals and timeouts."
+register = "Add or update a descriptor's readiness interests."
+unregister = "Remove a descriptor from the active set."
+wake = "Signal a waiting poller from another task using a shared wake handle."

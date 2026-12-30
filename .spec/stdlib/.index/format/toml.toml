@@ -1,0 +1,6 @@
+description = "TOML parsing and serialization."
+
+[functions]
+parse = "Read keys, nested tables, arrays and date or time values."
+get = "Follow a key path and distinguish missing keys from type errors."
+encode = "Render a document with escaped strings and table headers."

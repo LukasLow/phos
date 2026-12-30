@@ -1,0 +1,12 @@
+description = "Byte and text streams."
+
+[ideas.traits]
+Reader = "Read into a caller buffer and distinguish end of input from failure."
+Writer = "Write a prefix of a buffer and report progress."
+Seeker = "Move relative to the beginning, current position or end."
+
+[ideas.functions]
+copy = "Transfer bytes between endpoints using bounded storage."
+read_exact = "Fill the requested buffer or report unexpected end of input."
+write_all = "Continue until the entire buffer has been written."
+flush = "Push pending output to the destination."

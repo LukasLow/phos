@@ -1,0 +1,42 @@
+description = "Transport layer security."
+
+[types]
+Context = "TLS protocol versions, trust settings and certificate verification policy."
+Connection = "A socket with TLS session and handshake state."
+DtlsContext = "Security configuration for datagram TLS."
+DtlsEndpoint = "A DTLS listener or connected datagram endpoint."
+DtlsSession = "A secure session carried over UDP."
+
+[functions]
+wrap = "Add TLS to an existing socket or connected stream."
+accept = "Accept a client and perform the server handshake."
+load_roots = "Load system or user-supplied certificate authorities."
+configure_trust = "Set trust roots, hostname verification and certificate policy."
+negotiate = "Select compatible protocol versions and application protocols."
+inspect_session = "Read the negotiated cipher, peer chain and session parameters."
+dtls_listen = "Listen for secure datagram sessions on a local endpoint."
+dtls_connect = "Establish a secure datagram session with a peer."
+dtls_send = "Send a payload over a DTLS session."
+dtls_close = "Close a DTLS session or endpoint."
+dtls_export_keying_material = "Derive application keying material from a DTLS session."
+dtls_stats = "Read packet and session statistics for a DTLS endpoint."
+require_policy = "Restrict TLS configuration to a named provider policy and fail if it cannot be enforced."
+dtls_state = "Inspect endpoint load, peer address, rejection counts, session lifetimes and shutdown status."
+client_policy = "Specify application protocols, client identity, certificate callbacks and allowed protocol versions."
+memory_transport = "Exchange encrypted data through bounded memory buffers and report pending read or write requirements."
+session = "Inspect session reuse, ticket state, selected protocols and certificate verification results."
+host_policy = "Resolve trust roots and verification policy for the requested host and report unsupported requirements."
+handshake_status = "Distinguish protocol alerts, verification failures, retryable I/O and orderly peer shutdown."
+
+[errors]
+TlsError = "Report handshake, verification and transport failures."
+
+[methods.Context]
+set_identity_provider = "Supply client or server pre-shared key identities through callbacks."
+close = "Release native context resources."
+
+[methods.Connection]
+handshake = "Start or resume negotiation and inspect completion."
+peer_certificates = "Read the peer certificate chain."
+identity = "Read the negotiated pre-shared key identity."
+handle = "Access the underlying TLS session when supported."

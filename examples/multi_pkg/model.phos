@@ -1,0 +1,12 @@
+type User all:
+    name Str
+    score Int
+
+type Boxed[Item] all:
+    value Item
+
+def wrap[Item](value Item!take) -> Boxed[Item]:
+    return Boxed(value=value!take)
+
+def owner_name(user User) -> Str:
+    return user.name!copy

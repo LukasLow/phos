@@ -1,0 +1,7 @@
+description = "Exact rational numbers."
+
+[types]
+Rational = "An exact rational value represented by an integer numerator and denominator."
+
+[functions]
+rational_arithmetic = "Construct, normalize, compare, add, subtract, multiply, divide, and convert exact rational values."

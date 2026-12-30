@@ -1,0 +1,14 @@
+description = "JSON parsing and serialization."
+
+[types]
+Value = "A null, boolean, number, string, array or object."
+
+[functions]
+parse = "Parse a complete document and report line, column and byte offset."
+tokens = "Iterate structural tokens without building a value tree."
+decode = "Populate a typed value under a selected unknown-field policy."
+encode = "Write a compact or indented document to a destination."
+validate = "Check syntax and nesting limits without retaining decoded values."
+escape = "Quote a string with valid control and Unicode escapes."
+validate_file = "Check a JSON stream and optionally format or sort its output for command-line use."
+schema = "Inspect a declared value schema and report mismatches at precise member paths."

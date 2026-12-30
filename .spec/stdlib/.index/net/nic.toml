@@ -1,0 +1,17 @@
+description = "Network interface discovery and hardware addresses."
+
+[types]
+Interface = "An interface index, name, flags, link state and tunnel type."
+HardwareAddress = "A link-layer address with text and byte representations."
+
+[functions]
+primary_address = "Find the preferred local IP address."
+interfaces = "Enumerate available interfaces."
+by_index = "Look up an interface and its name by index."
+by_name = "Look up an interface and its index by name."
+parse_mac = "Parse a hardware address from common text formats."
+
+[methods.Interface]
+addresses = "List assigned addresses, prefix origins and lease information."
+multicast_addresses = "List multicast memberships."
+hardware_address = "Read the physical address when available."

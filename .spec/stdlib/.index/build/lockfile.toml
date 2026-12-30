@@ -1,0 +1,6 @@
+description = "Advisory file locking."
+
+[functions]
+read = "Load exact package versions and integrity records."
+write = "Record the resolved dependency set deterministically."
+unlock = "Remove selected pins before resolving dependencies again."

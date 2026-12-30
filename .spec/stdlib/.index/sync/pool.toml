@@ -1,0 +1,5 @@
+description = "Reusable object and buffer pools."
+
+[functions]
+acquire = "Borrow a reusable resource within a deadline."
+release = "Reset and return a resource or discard it after failure."

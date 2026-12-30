@@ -1,0 +1,11 @@
+description = "Comma separated value reading and writing."
+
+[types]
+Dialect = "Delimiter, escaping, record boundary and quoting rules."
+
+[functions]
+read = "Iterate records with positions and optional field-count validation."
+write = "Escape fields and emit complete records."
+read_header = "Associate column names with field positions."
+read_delimited = "Read rows with explicit delimiters, comments, header handling, shape and field conversion."
+write_delimited = "Write a rectangular table with configured field and line separators."

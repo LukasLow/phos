@@ -1,0 +1,17 @@
+description = "Micro benchmarking."
+
+[functions]
+run = "Execute repeated trials with a configurable warm-up phase."
+summarize = "Report throughput, latency distribution and memory use."
+compare = "Compare paired measurements and report variation."
+sample = "Record an individual observation with units and run metadata."
+configure = "Select warm-up, sample size, ordering and bytes per iteration."
+confidence = "Estimate a paired effect interval and identify inconclusive comparisons."
+export_json = "Serialize sample data, hardware measurements and summary statistics."
+autorange = "Select an iteration count by timing increasingly large batches."
+repeat = "Repeat timed batches with separate setup and a configurable clock."
+report = "Render individual results or a structured report with failure traces."
+throughput = "Compare bytes or operations per second across input sizes."
+floating_point_rate = "Estimate peak floating-point operations per second for a measured workload."
+batch = "Measure individual and batched work across different concurrency levels."
+black_box = "Discourage the optimizer from eliminating measured inputs or results."

@@ -1,0 +1,14 @@
+description = "Remote nodes and distribution."
+
+[functions]
+workers = "Inspect active workers and their health."
+broadcast = "Send a message to the current worker group."
+manage = "Launch, identify, interrupt or retire workers and inspect their host placement."
+remote_call = "Dispatch a call to a worker and optionally await a result or propagate remote failures."
+distribute = "Partition work across a worker pool with optional reduction."
+connect = "Discover and connect named nodes, observe connectivity changes and disconnect peers."
+spawn_on = "Start a linked or monitored process on another node."
+
+[types]
+WorkerPool = "A managed set of worker processes with optional caching of reusable tasks."
+RemoteChannel = "A reference to a channel hosted by another process."

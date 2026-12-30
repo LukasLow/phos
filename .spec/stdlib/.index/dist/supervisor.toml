@@ -1,0 +1,5 @@
+description = "Restart and monitor child actors."
+
+[functions]
+monitor = "Observe child termination and collect failure reasons."
+restart = "Apply the selected restart policy to failed children."

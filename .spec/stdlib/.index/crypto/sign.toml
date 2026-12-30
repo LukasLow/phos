@@ -1,0 +1,10 @@
+description = "Digital signatures: Ed25519, ECDSA."
+
+[types]
+Signature = "Digital signature keys, signatures, signing, and verification APIs."
+
+[functions]
+sign = "Produce a signature for the message with the selected signing key."
+verify = "Check a signature against the message and public key."
+cose = "Read or create signed CBOR messages with protected headers and one or multiple signers."
+stream = "Sign or verify an incremental message with a selected algorithm and context."

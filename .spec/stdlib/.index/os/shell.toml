@@ -1,0 +1,8 @@
+description = "Shell invocation and quoting."
+
+[functions]
+split = "Tokenize command text with quoting and escapes."
+quote = "Escape an argument for a selected shell."
+join = "Construct a command line from argument values."
+command = "Build a shell command from literal fragments and separately quoted arguments."
+pipeline = "Connect process input and output streams and report per-stage exit status."

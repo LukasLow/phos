@@ -1,0 +1,14 @@
+description = "Cross compilation targets."
+
+[functions]
+detect = "Identify host architecture, operating system, ABI and available features."
+parse = "Parse an explicit target triple and feature set."
+resolve_paths = "Find native include directories, libraries and SDK paths."
+build_target = "Select target architecture and platform options."
+wasm = "Select a WebAssembly target with explicit exports, imports and memory limits."
+system_packages = "Report distribution-specific native dependencies and suggested installation commands without running them."
+installation = "Resolve platform-specific header, package, configuration and tool installation paths."
+runtime_requirements = "Identify target runtime and system library requirements before linking."
+host_constraints = "Check whether the chosen host permits requested filesystem, process, threading and networking operations."
+toolchain = "Resolve target tools, runtime locations and SDK requirements and report missing components."
+output_options = "Select artifact kind, linkage, optimization, debug information and diagnostic formatting."

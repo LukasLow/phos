@@ -1,0 +1,8 @@
+# Nacktes `extern "sqlite3"` ohne `./` und ohne `!dynamic` ist verboten!
+
+def!c probe() -> Int:
+    extern "sqlite3"
+    return c() -> Int { return 0; }
+
+def main():
+    print(probe())

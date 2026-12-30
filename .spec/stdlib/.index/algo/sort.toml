@@ -1,0 +1,11 @@
+description = "Sorting algorithms."
+
+[functions]
+stable_sort = "Preserve input order for equal keys."
+sort = "Order a mutable sequence using natural, comparator, key, or projection ordering. Stable and unstable variants are available."
+sort_by_key = "Order values by a derived key."
+heap_sort = "Sort values using an in-place heap ordering."
+merge_sort = "Sort values by merging ordered runs."
+quick_sort = "Sort values by partitioning around pivots."
+is_sorted = "Check whether adjacent values satisfy an ordering."
+shuffle = "Randomly permute the elements of a sequence."

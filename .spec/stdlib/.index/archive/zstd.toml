@@ -1,0 +1,6 @@
+description = "Zstandard compression."
+
+[functions]
+frame_info = "Inspect dictionary identifiers, window size and content size."
+encode = "Compress a frame with optional dictionary and checksum."
+decode = "Read frames within a configured memory limit."

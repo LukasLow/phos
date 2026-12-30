@@ -1,0 +1,23 @@
+description = "Calendar dates and times."
+
+[types]
+Date = "A validated calendar date."
+TimeOfDay = "A time within a day with fractional seconds."
+DateTime = "A calendar date and time with optional offset."
+DateRange = "An iterable interval of calendar dates with a signed day step."
+
+[functions]
+parse = "Read a timestamp under a selected format."
+format = "Render a timestamp with precision and zone information."
+from_epoch = "Convert an epoch count into calendar components."
+to_epoch = "Convert an unambiguous date and time to an epoch count."
+weekday = "Compute the weekday and week-year."
+add_calendar = "Advance by calendar units with explicit month-end handling."
+is_leap_year = "Test the leap-year rule for a calendar."
+parse_localized = "Read calendar fields with a chosen locale and format."
+format_localized = "Render a date and time using a chosen locale."
+days_in_year = "Return the number of days in the selected calendar year."
+
+[methods.DateRange]
+contains = "Check membership using both bounds and step."
+slice = "Select a calendar subrange without expanding every date."

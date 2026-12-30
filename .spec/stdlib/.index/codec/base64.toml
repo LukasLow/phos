@@ -1,0 +1,11 @@
+description = "Standard and custom-alphabet Base64."
+
+[constants]
+standard = "The standard Base64 alphabet."
+
+[functions]
+encode = "Encode bytes with optional padding."
+decode = "Decode text with strict validation or an explicit set of ignored characters."
+validate = "Check the alphabet, padding and unused bits."
+encode_mime = "Wrap encoded lines for MIME transfer."
+legacy_integer = "Convert a nonnegative integer to or from the legacy least-significant-digit-first radix-64 representation."

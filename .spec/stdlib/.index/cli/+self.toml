@@ -1,0 +1,21 @@
+description = "Command line argument parsing."
+
+[ideas.types]
+OptionParser = "An iterator over parsed command line options."
+
+[ideas.functions]
+parse = "Parse options, positional arguments, defaults and subcommands."
+usage = "Render help and report malformed or missing arguments."
+parse_options = "Iterate over option names, values and positional arguments."
+remaining_arguments = "Return command line arguments not consumed as options."
+add_option = "Register a command line option and its behavior."
+format_usage = "Format parser usage text."
+option_group = "Group related command line options."
+set_defaults = "Set default option values."
+suboptions = "Parse individual names and optional values from a grouped argument."
+expand_response_files = "Expand escaped arguments from a response file and report invalid references."
+parse_known = "Separate recognized switches, positional arguments and invalid options."
+to_arguments = "Convert parsed options and values into an argument list."
+derive_options = "Map named, positional, repeated and required options to typed fields with custom validation and environment defaults."
+help = "Render grouped help with visibility rules, aliases and optional color."
+option_groups = "Define grouped aliases, defaults, help, callbacks and typed actions and report ambiguous options."

@@ -1,0 +1,27 @@
+description = "Iterator protocol and adapters."
+
+[types]
+Iterator = "A pull-based traversal protocol with exact-size, double-ended, fused, and reversible variants."
+Sequence = "A lazy or eager traversal abstraction with indexed, finite, and infinite sequence operations."
+IteratorAdapter = "Composable chain, map, filter, filter-map, flat-map, flatten, enumerate, zip, cycle, reverse, skip, take, scan, and peek adapters."
+Worklist = "Collection of pending items for iterative processing."
+AsyncIterator = "Pull successive values asynchronously and release the producer on completion, failure or early exit."
+
+[functions]
+next_back = "Consume one remaining item from the opposite end."
+take = "Yield at most the specified number of values."
+windows = "Iterate overlapping fixed-length views."
+chunks = "Divide a stream into disjoint batches."
+map = "Transform each traversed item lazily or eagerly."
+filter = "Yield only items accepted by a predicate."
+fold = "Reduce traversal items into an accumulator from the left or right."
+zip = "Traverse two collections in pairs, stopping when either input ends."
+unfold = "Generate a sequence by repeatedly advancing an optional state transition."
+partition = "Consume a traversal and separate values by a predicate."
+fold_nonempty = "Fold a nonempty sequence without an initial value, optionally inserting separators."
+fold_both = "Combine both branches of a nonempty structure using distinct mappings."
+query = "Compose lazy selection, filtering, grouping, joins, ordering, distinct values and aggregates."
+exactly_one = "Return the sole element or report empty or multiple matches."
+query_plan = "Compose filters, grouping, ordering and keyed lookups for local or provider-backed execution."
+pairwise = "Return adjacent pairs from a sequence."
+product = "Traverse combinations from multiple inputs without materializing the full result."

@@ -1,0 +1,363 @@
+use super::{Hit, Options, Source, manifest, symbols};
+use std::collections::BTreeMap;
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+
+fn project_root(root: Option<&Path>) -> Result<PathBuf, String> {
+    let start = root.unwrap_or(Path::new("."));
+    let current = start
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", start.display()))?;
+    if !current.is_dir() {
+        return Err(format!("Kein Projektordner: {}", current.display()));
+    }
+    if root.is_none() {
+        for dir in current.ancestors() {
+            if ["phos.toml", ".git"]
+                .iter()
+                .any(|name| dir.join(name).symlink_metadata().is_ok())
+            {
+                return Ok(dir.to_owned());
+            }
+        }
+    }
+    Ok(current)
+}
+
+fn same_file(a: &Metadata, b: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        a.len() == b.len() && a.modified().ok() == b.modified().ok()
+    }
+}
+
+fn read(path: &Path, info: &Metadata, max: u64) -> Result<String, String> {
+    let too_large = || format!("{}: größer als {max} Byte", path.display());
+    if info.len() > max {
+        return Err(too_large());
+    }
+    let error = |e: io::Error| format!("{}: {e}", path.display());
+    let file = File::open(path).map_err(error)?;
+    let opened = file.metadata().map_err(error)?;
+    if !opened.is_file() || !same_file(info, &opened) {
+        return Err(format!("Datei beim Öffnen ersetzt: {}", path.display()));
+    }
+    let mut data = String::new();
+    file.take(max + 1)
+        .read_to_string(&mut data)
+        .map_err(error)?;
+    if data.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(data)
+}
+
+// Check each component before processing '..', even for absolute paths.
+fn dependency_dir(root: &Path, base: &Path, path: &Path) -> Result<PathBuf, String> {
+    let mut dir = base.to_owned();
+    for part in path.components() {
+        match part {
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                dir.pop();
+                continue;
+            }
+            Component::Prefix(_) if !path.is_absolute() => {
+                return Err("Mehrdeutiger Abhängigkeitspfad".into());
+            }
+            _ => dir.push(part),
+        }
+        let info = dir
+            .symlink_metadata()
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        if info.is_symlink() {
+            return Err(format!(
+                "Symbolischer Link im Abhängigkeitspfad: {}",
+                dir.display()
+            ));
+        }
+        if !info.is_dir() {
+            return Err(format!("Kein Abhängigkeitsordner: {}", dir.display()));
+        }
+    }
+    let dir = dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    if root.starts_with(&dir) {
+        return Err(format!(
+            "Abhängigkeit darf nicht das Projekt enthalten: {}",
+            dir.display()
+        ));
+    }
+    Ok(dir)
+}
+
+type Libraries = BTreeMap<PathBuf, String>;
+
+fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
+    let mut libs = Libraries::new();
+    let path = root.join("phos.toml");
+    match path.symlink_metadata() {
+        Ok(info) if info.is_file() => {
+            let text = read(&path, &info, 1 << 20)?;
+            // Consult the lockfile only when a non-path dependency occurs.
+            let mut offline = None;
+            manifest::read(&text, |alias, value| {
+                let dir = if let Some(value) = value {
+                    dependency_dir(root, root, Path::new(value))?
+                } else {
+                    let entries = offline.get_or_insert_with(|| {
+                        phos::packages::offline_entries(&path).unwrap_or_default()
+                    });
+                    let parent = entries
+                        .get(&alias)
+                        .and_then(|p| p.parent())
+                        .ok_or_else(|| {
+                            format!("{alias} nicht lokal aufgelöst, ggf. --dep verwenden")
+                        })?;
+                    dependency_dir(root, root, parent)?
+                };
+                libs.entry(dir).or_insert(alias);
+                Ok(())
+            })?;
+        }
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            return Err(format!("{}: {e}", path.display()));
+        }
+        _ => {}
+    }
+    if !extra.is_empty() {
+        let cwd = project_root(Some(Path::new(".")))?;
+        for path in extra {
+            let dir = dependency_dir(root, &cwd, path)?;
+            let name = dir
+                .file_name()
+                .ok_or("Abhängigkeit ohne Namen")?
+                .to_string_lossy()
+                .into_owned();
+            libs.entry(dir).or_insert(name);
+        }
+    }
+    Ok(libs)
+}
+
+fn walk(
+    root: &Path,
+    source: Source,
+    alias: &str,
+    excluded: &Libraries,
+    add: &mut impl FnMut(Hit),
+) -> Result<(), String> {
+    let packages =
+        (source == Source::Stdlib).then(|| phos::stdlib_loader::available_std_packages(root));
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        let namespace = packages.as_ref().is_some_and(|packages| {
+            let name = dir
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "__");
+            dir.strip_prefix(root).unwrap().components().count() < 2 || !packages.contains(&name)
+        });
+        let error = |e: io::Error| format!("{}: {e}", dir.display());
+        let mut entries = fs::read_dir(&dir)
+            .map_err(error)?
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(error)?;
+        let mut public = BTreeMap::new();
+        if source == Source::Stdlib {
+            entries.sort_by_key(|e| !phos::source::is_init(&e.path()));
+        }
+        for item in entries {
+            let path = item.path();
+            let ty = item.file_type().map_err(error)?;
+            if ty.is_dir() {
+                let name = item.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.')
+                    && !matches!(&*name, "target" | "node_modules")
+                    && !path.ends_with("vendor/phos")
+                    && !excluded.contains_key(&path)
+                {
+                    dirs.push(path);
+                }
+                continue;
+            }
+            if namespace || !ty.is_file() || !phos::source::is_source(&path) {
+                continue;
+            }
+            let info = path.symlink_metadata().map_err(error)?;
+            if !info.is_file() {
+                continue;
+            }
+            let data = read(&path, &info, 4 << 20)?;
+            let rel = path.strip_prefix(root).unwrap();
+            let mut module = rel.with_extension("");
+            if source == Source::Stdlib || module.ends_with("module") {
+                module.pop();
+            }
+            let prefix = std::iter::once(alias)
+                .filter(|s| !s.is_empty())
+                .map(|alias| format!("{alias:?}"))
+                .chain(module.iter().map(|s| s.to_string_lossy().into_owned()))
+                .map(|s| format!("{s}:"))
+                .collect::<String>();
+            let relative = rel
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let file = match source {
+                Source::Deps => path.display().to_string(),
+                Source::Stdlib => format!("stdlib/{relative}"),
+                _ => relative,
+            };
+            if source == Source::Stdlib && phos::source::is_init(&path) {
+                public = super::super::sources::exports(&data);
+            }
+            let renames = path
+                .file_stem()
+                .and_then(|stem| public.get(stem.to_string_lossy().as_ref()));
+            for mut sym in symbols::scan(&data) {
+                let receiver = sym.name.split('.').next().unwrap_or_default();
+                if source == Source::Stdlib && !phos::source::is_init(&path) {
+                    let Some(alias) = renames.and_then(|m| m.get(receiver)) else {
+                        continue;
+                    };
+                    sym.name.replace_range(..receiver.len(), alias);
+                }
+                add(Hit {
+                    source,
+                    kind: sym.kind,
+                    name: format!("{prefix}{}", sym.name),
+                    description: sym.description,
+                    file: file.clone(),
+                    line: sym.line,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn search(opts: &Options<'_>, mut add: impl FnMut(Hit)) -> Result<(), String> {
+    if opts.wants(Source::Core) {
+        super::builtins::collect(&mut add);
+    }
+    let view = if opts.wants(Source::Stdlib)
+        && (!phos::embedded_stdlib::bundled_files().is_empty()
+            || std::env::var_os("PHOS_STDLIB").is_some_and(|s| !s.is_empty()))
+    {
+        let view = phos::embedded_stdlib::Inspection::open().map_err(|e| e.to_string())?;
+        walk(&view.root, Source::Stdlib, "", &Libraries::new(), &mut add)?;
+        Some(view)
+    } else {
+        None
+    };
+    if opts.wants(Source::Project) || opts.wants(Source::Deps) {
+        let root = project_root(opts.root)?;
+        let mut libs = dependencies(&root, &opts.deps)?;
+        if opts.wants(Source::Deps) {
+            for (dir, alias) in &libs {
+                walk(dir, Source::Deps, alias, &libs, &mut add)?;
+            }
+        }
+        if opts.wants(Source::Project) {
+            // Avoid listing the compiler's own stdlib a second time in its checkout.
+            if let Some(view) = view
+                && let Ok(dir) = view.root.canonicalize()
+            {
+                libs.insert(dir, String::new());
+            }
+            let manifest = root.join("phos.toml");
+            let project = manifest
+                .symlink_metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|_| phos::manifest::parse_manifest(&manifest).ok())
+                .map(|m| m.name)
+                .unwrap_or_default();
+            walk(&root, Source::Project, &project, &libs, &mut add)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn search_uses_manifest_aliases_and_excludes_namespace_files() {
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("phos-search-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let project = root.join("app");
+        let dependency = root.join("lib");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&dependency).unwrap();
+        fs::write(
+            project.join("phos.toml"),
+            r#"name = "myproj"
+[deps.wire]
+path = "../lib"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            project.join("main.phos"),
+            "def double(value Int) -> Int:\n    return value * 2",
+        )
+        .unwrap();
+        fs::write(dependency.join("module.phos"), "def connect():").unwrap();
+        let mut names = Vec::new();
+        let opts = Options {
+            root: Some(&project),
+            source: Some(Source::Project),
+            ..Default::default()
+        };
+        search(&opts, |h| names.push(h.name)).unwrap();
+        let opts = Options {
+            source: Some(Source::Deps),
+            ..opts
+        };
+        search(&opts, |h| names.push(h.name)).unwrap();
+        assert_eq!(names, [r#""myproj":main:double"#, r#""wire":connect"#]);
+
+        let stdlib = root.join("std");
+        let http = stdlib.join("web/http");
+        fs::create_dir_all(&http).unwrap();
+        fs::write(stdlib.join("web/module.phos"), "def unimportable():").unwrap();
+        fs::write(stdlib.join("web.phos"), "def hidden():").unwrap();
+        fs::write(stdlib.join("web/other.phos"), "def internal():").unwrap();
+        fs::write(
+            http.join("module.phos"),
+            "from .requests import send as get\n",
+        )
+        .unwrap();
+        fs::write(
+            http.join("requests.phos"),
+            "def send():\n    print(42)\ndef private():",
+        )
+        .unwrap();
+        let mut hits = vec![];
+        walk(&stdlib, Source::Stdlib, "", &Libraries::new(), &mut |h| {
+            hits.push(h.name)
+        })
+        .unwrap();
+        assert_eq!(hits, ["web:http:get"]);
+    }
+}

@@ -1,0 +1,39 @@
+import .model
+import .service
+import .mod_01
+import .mod_02
+import .mod_03
+import .mod_04
+import .mod_05
+import .mod_06
+import .mod_07
+import .mod_08
+import .mod_09
+import .mod_10
+
+def main():
+    user := model:User(name="Lukas", score=100)
+    print("Name:", model:owner_name(user))
+
+    wrapped := model:wrap(99)
+    print("Boxed:", wrapped.value)
+
+    ok_val := service:load_bonus(user) || 0
+    print("Safe ok:", ok_val)
+
+    bad_user := model:User(name="Gast", score=-5)
+    fallback_val := service:load_bonus(bad_user) || 7
+    print("Fallback:", fallback_val)
+
+    total := 0
+    total += mod_01:compute(1)
+    total += mod_02:compute(1)
+    total += mod_03:compute(1)
+    total += mod_04:compute(1)
+    total += mod_05:compute(1)
+    total += mod_06:compute(1)
+    total += mod_07:compute(1)
+    total += mod_08:compute(1)
+    total += mod_09:compute(1)
+    total += mod_10:compute(1)
+    print("Summe:", total)

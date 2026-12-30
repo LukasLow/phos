@@ -1,0 +1,6 @@
+description = "Async and await."
+
+[ideas.functions]
+spawn = "Start an asynchronous task in the current execution context."
+cancel = "Request cooperative termination and record its cause."
+timeout = "Bound a task by a deadline and release its resources."

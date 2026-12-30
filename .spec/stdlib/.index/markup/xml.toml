@@ -1,0 +1,18 @@
+description = "XML parsing and serialization."
+
+[types]
+Element = "A qualified name with attributes, text and child nodes."
+Document = "A mutable namespace-aware tree of elements, attributes, text, comments and processing instructions."
+
+[functions]
+parse = "Read a document with explicit namespace and external entity policies."
+events = "Iterate start, end and character-data events."
+find = "Select elements using a path expression."
+write = "Serialize elements with escaped attributes and namespace declarations."
+pull = "Consume selected parser events and expand chosen subtrees on demand."
+edit = "Import, clone, insert, replace, detach or normalize nodes under document rules."
+pretty = "Serialize a tree with selected indentation, encoding and declaration options."
+canonicalize = "Normalize XML under a declared canonicalization profile."
+signed_document = "Handle signed or encrypted XML elements with explicit reference, transform and key policies."
+feed = "Read and write Atom and RSS feeds with entries, authors, categories, links and extension elements."
+publishing_service = "Read and write Atom publishing workspaces, collection metadata and category documents."

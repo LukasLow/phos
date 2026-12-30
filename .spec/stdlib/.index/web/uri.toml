@@ -1,0 +1,15 @@
+description = "URI parsing and encoding."
+
+[types]
+URI = "A scheme, authority, path, query and fragment with generic URI semantics."
+
+[functions]
+origin = "Return the scheme, host and effective port."
+path_segments = "Split the path into individual segments."
+parse = "Parse a URI into components while preserving escaped data."
+resolve = "Resolve a relative reference against a base URI."
+encode_component = "Percent-encode bytes using a selected URI component ruleset."
+decode_component = "Percent-decode a component and report malformed escapes."
+encode_query = "Encode key/value pairs as a URI query string."
+decode_query = "Parse a URI query string into key/value pairs."
+to_string = "Serialize URI components with valid delimiters and escaping."

@@ -1,0 +1,9 @@
+description = "Fast seeded hashes for byte sequences."
+
+[functions]
+xxh32 = "Compute a 32-bit xxHash value."
+xxh64 = "Compute a 64-bit xxHash value."
+xxh3_64 = "Compute the 64-bit XXH3 variant."
+xxh3_128 = "Compute the 128-bit XXH3 variant."
+to_canonical = "Encode a result in portable byte order."
+from_canonical = "Read a canonical result of the expected width."

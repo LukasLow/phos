@@ -1,0 +1,9 @@
+description = "Quoted-printable transfer encoding for messages."
+
+[functions]
+encode = "Escape bytes, trailing whitespace and long lines."
+decode = "Restore escaped bytes and remove soft line breaks."
+encode_header = "Encode header text using underscores for spaces."
+decode_header = "Interpret underscores as spaces in header text."
+reader = "Decode a message incrementally from a byte stream."
+writer = "Encode a stream and flush the last line on close."

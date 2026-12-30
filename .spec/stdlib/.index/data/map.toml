@@ -1,0 +1,62 @@
+description = "Keyed collections and layered mappings."
+
+[types]
+Map = "Shared operations for keyed collections."
+HashMap = "Hash table with configurable hashing, equality, seed and load factor."
+ArrayHashMap = "Hash index over contiguous entries with positional access."
+TreeMap = "Entries ordered by key for sorted traversal and range queries."
+MultiMap = "Multiple bindings per key with access to the newest binding or all bindings."
+ChainMap = "A layered mapping that searches multiple maps and supports child scopes and parent access."
+Counter = "Multiset and frequency-map operations including element counts, subtraction, totals, and most-common ordering."
+StaticStringMap = "Build a fixed string index at compile time or runtime with configurable equality and longest-prefix lookup."
+MappedTable = "Build and verify a read-only table over bytes or mapped files with indexed and hashed lookup."
+SecureMap = "Use a keyed hash for byte or string keys and provide scoped access to borrowed or copied values."
+KeywordList = "An ordered sequence of named values supporting duplicate keys, validation, lazy defaults, merging and selection."
+
+[functions]
+new_string_table = "Create a string-keyed table."
+ordered = "Create an ordered map with a selected key comparator."
+intern = "Return a shared canonical handle for equivalent immutable values."
+
+[methods.Map]
+get = "Retrieve a value without inserting a missing key."
+insert = "Add a key or return its displaced value."
+remove = "Remove a key and return the previous value."
+contains = "Check membership without inserting a key."
+entry = "Access a stored key and value, including lookup by a compatible borrowed key."
+get_or_insert = "Return the existing entry or insert a default and report whether it was added."
+insert_new = "Insert only if the key is absent."
+insert_bounded = "Insert without growing storage, reporting insufficient capacity."
+extend = "Consume key-value pairs with explicit duplicate handling."
+entries = "Iterate over entries, keys or values."
+fold = "Accumulate a result across entries."
+filter_map = "Update or remove entries in place."
+count = "Return the number of stored entries."
+capacity = "Report how many entries fit before growth."
+reserve = "Ensure room for a total or additional number of entries."
+shrink = "Release unused storage while preserving entries."
+clear = "Remove all entries and optionally release storage."
+clone = "Copy the mapping into independent storage."
+
+[methods.HashMap]
+rehash = "Rebuild the index with the current seed or a fresh randomized seed."
+statistics = "Report bucket occupancy and collision distribution."
+is_randomized = "Check whether hashing uses a randomized seed."
+
+[methods.ArrayHashMap]
+index_of = "Find the current position of a key."
+at = "Read the key and value at a position."
+replace_key = "Change a key while preserving its position and uniqueness."
+ordered_remove = "Remove by key or position and preserve the order of remaining entries."
+swap_remove = "Fill the removed entry's position with the last entry."
+pop = "Remove and return the last entry."
+sort = "Sort entries with a stable or unstable ordering and update the index."
+reindex = "Rebuild key positions after reordering entries."
+
+[methods.TreeMap]
+range = "Iterate in key order between inclusive or exclusive bounds."
+
+[methods.MultiMap]
+add = "Add a binding without replacing previous bindings for the key."
+get_all = "Return every binding for a key, newest first."
+remove_latest = "Remove the newest binding and reveal any previous binding."
