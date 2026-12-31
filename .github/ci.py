@@ -1,10 +1,8 @@
 """Route CI by tracked paths. Run with Python 3.11+ from the repo root."""
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,12 +129,20 @@ def selected(root, files, changes):
     return affected
 
 
-def check_stdlib(binary, root, paths):
+def check_stdlib(root, paths):
     files = packages(root)
     targets = sorted(selected(root, files, paths))
     print("Selected modules:", [str(p) for p in targets], flush=True)
+    if not targets:
+        return
+
     env = dict(os.environ, PHOS_STDLIB=str(root.resolve()))
     with tempfile.TemporaryDirectory() as tmp:
+        build_env = dict(os.environ, PHOS_BUNDLE_DIR=str(Path(tmp) / "no-bundle"))
+        subprocess.run(["cargo", "build", "--locked", "--bin", "phos"],
+                       cwd="phos", env=build_env, check=True)
+        executable = "phos.exe" if os.name == "nt" else "phos"
+        binary = Path("phos/target/debug", executable).resolve()
         probe = Path(tmp) / "main.phos"
         for module in targets:
             name = ":".join(module.relative_to(root).parts)
@@ -158,7 +164,6 @@ def output(**values):
 
 def main(command):
     tmp = Path(os.environ["RUNNER_TEMP"])
-    compiler = tmp / "phos-ci" / ("phos.exe" if os.name == "nt" else "phos")
     plan = tmp / "phos-plan.json"
     if command == "plan":
         paths = changes(os.environ.get("BASE_SHA"))
@@ -168,23 +173,5 @@ def main(command):
         output(mode=mode, docs=str(docs).lower())
     elif command == "docs":
         check_docs()
-    elif command == "compiler-key":
-        # Hash paths and Git blob IDs, not just file contents or the PR SHA.
-        tree = git("ls-tree", "-r", "-z", "HEAD", "--", "phos/src", "phos/build",
-                   "phos/build.rs", "phos/Cargo.toml", "phos/Cargo.lock", "phos/.cargo",
-                   ".cargo", "rust-toolchain.toml", ".github/ci.py")
-        rust = subprocess.check_output(["rustc", "-Vv"])
-        output(key=hashlib.sha256(tree + rust).hexdigest())
-    elif command == "build":
-        env = dict(os.environ, PHOS_BUNDLE_DIR=str(tmp / "no-bundle"))
-        subprocess.run(["cargo", "build", "--locked", "--bin", "phos"], cwd="phos", env=env, check=True)
-        compiler.parent.mkdir(exist_ok=True)
-        shutil.copy2(Path("phos/target/debug") / compiler.name, compiler)
     elif command == "stdlib":
-        check_stdlib(compiler, Path("stdlib"), [Path(p) for p in json.loads(plan.read_text())])
-    else:
-        raise ValueError(command)
-
-
-if __name__ == "__main__":
-    main(sys.argv[1])
+        check_stdlib(Path("stdlib"), [Path(p) for p in json.loads(plan.read_text())])

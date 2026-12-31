@@ -9,17 +9,16 @@ public signatures before implementing them.
 ## Pull request stages
 
 Open new pull requests as **Draft** (`gh pr create --draft`) while you work
-on them. Drafts do not start PR CI, including when you push new commits.
-GitHub Actions converts PRs opened as ready to drafts after creation.
+on them. GitHub may show a check for a draft. The build and tests wait until
+you mark the PR ready, and the draft cannot pass the merge gate.
 
-Choose **Ready for review** (`gh pr ready`) when you want to start PR CI
-and ask the maintainer to review the change. GitHub may require a maintainer
-to approve the CI run for a fork.
+Choose **Ready for review** (`gh pr ready`) to start CI and request review.
+GitHub may require a maintainer to approve the CI run for a fork.
 
-If CI fails or times out for the current PR revision, GitHub Actions
-returns the PR to draft. When a PR needs more work, choose **Convert to
-draft** (`gh pr ready --undo`). After you push your changes, choose
-**Ready for review** again to start CI for the updated revision.
+New commits on a ready PR start CI again. If a check fails, the PR stays
+ready and the merge remains blocked. Read the failed check and push a fix,
+or retry a run that failed because of a transient problem. Choose
+**Convert to draft** (`gh pr ready --undo`) if you want to pause review.
 
 The [review view](https://github.com/LukasLow/phos/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse)
 shows open PRs awaiting a review or merge decision, including PRs you
