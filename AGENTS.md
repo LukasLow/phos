@@ -17,6 +17,11 @@ an Go und beim Sicherheitsmodell an Rust.
 
 - Verwende für den Compiler und die Phos-Stdlib keine externen Rust-Crates.
   Nutze für Rust-Code ausschließlich die Rust-Standardbibliothek.
+- Nenne den Rust-Moduleinstieg eines Ordners `_rust.rs` statt `mod.rs`.
+  So bleiben Rust-Module und Phos-Module klar unterscheidbar. Binde den
+  Einstieg im übergeordneten Rust-Modul mit `#[path = "ordner/_rust.rs"]`
+  ein. Für die Bibliothekswurzel legt `Cargo.toml` den Pfad fest.
+  Fachdateien behalten ihre Namen. Für Phos gilt weiterhin `__init__.phos`.
 - Gib jeder Datei eine klar abgegrenzte Aufgabe und benenne sie danach.
   Vermeide Sammeldateien wie `utils.rs`.
 - Registriere jede neue Rust-Integrationstestdatei in
