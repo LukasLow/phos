@@ -24,7 +24,7 @@ const EVENT_BYTES: u64 = 1024 * 1024;
 const FALLBACK: &str = "Änderungsumfang nicht eindeutig lokal bestimmbar";
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     mode: String,
     oid: String,
@@ -68,6 +68,7 @@ struct Snapshot {
     worktree: Vec<String>,
     changed: BTreeSet<PathBuf>,
     added: Option<PathBuf>,
+    deleted: Option<(PathBuf, Entry)>,
 }
 
 pub(super) struct Selection {
@@ -471,6 +472,54 @@ fn single_addition(base: &Tree, head: &Tree, index: &Tree) -> Result<PathBuf> {
     Ok(path.clone())
 }
 
+// Only one removed isolated ordinary root, with every surviving entry
+// identical across historical and current tracked trees. Rename is not a
+// deletion, even when the renamed blob is byte-identical.
+fn single_deletion(base: &Tree, head: &Tree, index: &Tree) -> Result<(PathBuf, Entry)> {
+    if index.len().checked_add(1) != Some(base.len())
+        || !(head.keys().eq(base.keys()) || head.keys().eq(index.keys()))
+        || index
+            .iter()
+            .any(|(path, entry)| base.get(path) != Some(entry) || head.get(path) != Some(entry))
+    {
+        return Err(FALLBACK);
+    }
+    let (path, entry) = base
+        .iter()
+        .find(|(path, _)| !index.contains_key(*path))
+        .ok_or(FALLBACK)?;
+    if entry.mode != "100644"
+        || !isolated_root(path)
+        || head.get(path).is_some_and(|committed| committed != entry)
+    {
+        return Err(FALLBACK);
+    }
+    Ok((path.clone(), entry.clone()))
+}
+
+// Inspect only the immutable removed blob by its validated object ID.
+// No checkout, filters, historical execution or source materialization.
+fn deleted_source(root: &Path, path: &Path, entry: &Entry) -> Result<u64> {
+    if !matches!(fs::symlink_metadata(root.join(path)), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(FALLBACK);
+    }
+    let object = oid(&entry.oid)?;
+    if one_line(&git(root, &["cat-file", "-t", object], &[])?)? != "blob" {
+        return Err(FALLBACK);
+    }
+    let raw_size = one_line(&git(root, &["cat-file", "-s", object], &[])?)?;
+    let size = raw_size.parse::<u64>().map_err(|_| FALLBACK)?;
+    if size > OUTPUT || size.to_string() != raw_size {
+        return Err(FALLBACK);
+    }
+    let content = git(root, &["cat-file", "blob", object], &[])?;
+    if content.len() as u64 != size || !ordinary_source(text(&content)?, path, true) {
+        return Err(FALLBACK);
+    }
+    Ok(size)
+}
+
 #[cfg(unix)]
 fn regular_file(path: &Path, entry: &Entry) -> Result<u64> {
     use std::os::unix::fs::MetadataExt;
@@ -560,11 +609,20 @@ impl Snapshot {
         if index.is_empty() {
             return Err(FALLBACK);
         }
-        let added = if base_tree.keys().eq(index.keys()) && head_tree.keys().eq(index.keys()) {
-            None
-        } else {
-            Some(single_addition(&base_tree, &head_tree, &index)?)
-        };
+        let (added, deleted) =
+            if base_tree.keys().eq(index.keys()) && head_tree.keys().eq(index.keys()) {
+                (None, None)
+            } else if index.len().checked_add(1) == Some(base_tree.len()) {
+                // Precise deletion is currently supported only for the full
+                // project scope, not an explicit narrower file or subdirectory.
+                if !target.is_dir() || target.canonicalize().map_err(|_| FALLBACK)? != root {
+                    return Err(FALLBACK);
+                }
+                (None, Some(single_deletion(&base_tree, &head_tree, &index)?))
+            } else {
+                (Some(single_addition(&base_tree, &head_tree, &index)?), None)
+            };
+        let isolated = added.is_some() || deleted.is_some();
         let flags = git(&root, &["ls-files", "-v", "-z"], &[])?;
         if records(&flags)?.len() != index.len()
             || !records(&flags)?.iter().all(|line| line.starts_with("H "))
@@ -592,10 +650,13 @@ impl Snapshot {
         {
             return Err(FALLBACK);
         }
-        let mut bytes = 0u64;
-        let mut path_bytes = 0usize;
+        let (mut bytes, mut path_bytes) = if let Some((path, entry)) = &deleted {
+            (deleted_source(&root, path, entry)?, path.as_os_str().len())
+        } else {
+            (0_u64, 0_usize)
+        };
         for (path, entry) in &index {
-            if added.is_none()
+            if !isolated
                 && (base_tree[path].mode != entry.mode || head_tree[path].mode != entry.mode)
             {
                 return Err(FALLBACK);
@@ -611,8 +672,8 @@ impl Snapshot {
             }
             if phos::source::is_source(path) {
                 let content = fs::read_to_string(root.join(path)).map_err(|_| FALLBACK)?;
-                if (added.is_some() && (!isolated_root(path) || entry.mode != "100644"))
-                    || !ordinary_source(&content, path, added.is_some())
+                if (isolated && (!isolated_root(path) || entry.mode != "100644"))
+                    || !ordinary_source(&content, path, isolated)
                 {
                     return Err(FALLBACK);
                 }
@@ -638,7 +699,16 @@ impl Snapshot {
             return Err(FALLBACK);
         }
         let mut changed = BTreeSet::new();
+        if let Some((path, _)) = &deleted {
+            changed.insert(path.clone());
+        }
         for ((path, entry), current) in index.iter().zip(&worktree) {
+            if deleted.is_some() {
+                if &entry.oid != current {
+                    return Err(FALLBACK);
+                }
+                continue;
+            }
             if let Some(added) = &added {
                 if &entry.oid != current {
                     return Err(FALLBACK);
@@ -671,6 +741,7 @@ impl Snapshot {
             worktree,
             changed,
             added,
+            deleted,
         })
     }
 }
@@ -726,9 +797,10 @@ pub(super) fn select(
         let mut affected = false;
         let mut bytes = 0u64;
         let mut input_count = 0usize;
+        let isolated = snapshot.added.is_some() || snapshot.deleted.is_some();
         for (input, content) in inputs {
             input_count += 1;
-            if snapshot.added.is_some() && (input_count != 1 || input != absolute) {
+            if isolated && (input_count != 1 || input != absolute) {
                 return Err(FALLBACK);
             }
             if input.canonicalize().map_err(|_| FALLBACK)? != input {
@@ -743,13 +815,14 @@ pub(super) fn select(
             affected |= snapshot.changed.contains(relative);
             bytes = bytes.checked_add(content.len() as u64).ok_or(FALLBACK)?;
         }
-        if let Some(added) = &snapshot.added {
-            if input_count != 1 {
-                return Err(FALLBACK);
-            }
-            if relative == added && !prepared.descriptors().is_empty() {
-                added_verified = true;
-            }
+        if isolated && input_count != 1 {
+            return Err(FALLBACK);
+        }
+        if let Some(added) = &snapshot.added
+            && relative == added
+            && !prepared.descriptors().is_empty()
+        {
+            added_verified = true;
         }
         let mut matched = false;
         for test in prepared.descriptors() {

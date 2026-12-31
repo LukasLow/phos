@@ -40,7 +40,10 @@ mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
 kleine lokale Quellgraphen werden eingeschränkt. Eine einzelne neu
 versionierte gewöhnliche Testdatei auf Projektebene kann bei unveränderten
 übrigen Dateien und eindeutig isolierten importfreien Graphen allein gewählt
-werden. Bei Unsicherheit bleibt
+werden. Eine einzelne entfernte gewöhnliche Testdatei auf Projektebene
+führt im vollständigen Projektumfang zu null betroffenen verbleibenden
+Tests, wenn alle früheren und aktuellen Quellen isoliert und die
+verbleibenden Dateien unverändert sind. Bei Unsicherheit bleibt
 der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
 vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch. In
 GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen

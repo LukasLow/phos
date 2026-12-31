@@ -928,3 +928,305 @@ fn affected_test_addition_never_hides_a_preexisting_import_consumer() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn affected_tests_select_zero_after_one_isolated_tracked_deletion() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+    let p = Project::new("test-since-deletion");
+    let local = Project::new("test-since-deletion-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let commit = |message: &str| {
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ]);
+        String::from_utf8(git(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    let invoke = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .arg("test")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    p.write("old_ok.phos", "test \"prior ok\":\n    assert true\n");
+    p.write(
+        "old_failed.phos",
+        "test \"prior failure\":\n    assert false\n",
+    );
+    let removed = "test \"removed example\":\n    assert true\n";
+    p.write("removed_root.phos", removed);
+    p.write("README.md", "unchanged\n");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    let base = commit("base");
+    let fallback = || {
+        for profile in ["dev", "prod"] {
+            let out = invoke(&["-p", profile, "--since", &base, "--list", "--explain"]);
+            assert!(out.status.success(), "{out:?}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stdout.contains("old_failed.phos::prior%20failure#1"),
+                "{out:?}"
+            );
+            assert!(stderr.contains("alle Tests im gewählten Umfang"), "{out:?}");
+        }
+    };
+    let isolated = || {
+        let before = (
+            git(&["status", "--porcelain"]),
+            git(&["ls-files", "--stage", "-z"]),
+            git(&["show-ref"]),
+        );
+        for profile in ["dev", "prod"] {
+            let out = invoke(&["-p", profile, "--since", &base, "--list", "--explain"]);
+            assert!(out.status.success(), "{out:?}");
+            assert!(out.stdout.is_empty(), "{out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains("1 geänderte Pfade; 0 von 2 Tests ausgewählt"),
+                "{out:?}"
+            );
+            assert!(
+                !stderr.contains("alle Tests im gewählten Umfang"),
+                "{out:?}"
+            );
+            let listing = invoke(&["-p", profile, "--since", &base, "--list"]);
+            assert!(
+                listing.status.success() && listing.stdout.is_empty() && listing.stderr.is_empty(),
+                "{listing:?}"
+            );
+            let ran = invoke(&[
+                "-p",
+                profile,
+                "--since",
+                &base,
+                "--filter",
+                "prior failure",
+                "--exact",
+                "--slowest",
+                "1",
+            ]);
+            assert!(ran.status.success(), "{ran:?}");
+            let stdout = String::from_utf8_lossy(&ran.stdout);
+            assert!(
+                stdout.contains("0 Tests, 0 fehlgeschlagen") && !stdout.contains("prior failure"),
+                "{ran:?}"
+            );
+            assert!(
+                !String::from_utf8_lossy(&ran.stderr).contains("old_failed.phos::"),
+                "{ran:?}"
+            );
+            let missing = invoke(&[
+                "-p",
+                profile,
+                "--since",
+                &base,
+                "--filter",
+                "removed example",
+                "--exact",
+            ]);
+            assert!(!missing.status.success(), "{missing:?}");
+            let explicit = invoke(&["old_failed.phos", "-p", profile, "--since", &base]);
+            assert!(!explicit.status.success(), "{explicit:?}");
+            assert!(
+                String::from_utf8_lossy(&explicit.stdout).contains("1 Tests, 1 fehlgeschlagen"),
+                "{explicit:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&explicit.stderr)
+                    .contains("alle Tests im gewählten Umfang"),
+                "{explicit:?}"
+            );
+        }
+        assert_eq!(
+            (
+                git(&["status", "--porcelain"]),
+                git(&["ls-files", "--stage", "-z"]),
+                git(&["show-ref"])
+            ),
+            before
+        );
+    };
+    // Missing but still tracked in index is not a trusted deletion.
+    fs::remove_file(p.0.join("removed_root.phos")).unwrap();
+    fallback();
+    p.write("removed_root.phos", removed);
+    git(&["rm", "removed_root.phos"]);
+    isolated();
+    p.write("removed_root.phos", removed);
+    fallback();
+    fs::remove_file(p.0.join("removed_root.phos")).unwrap();
+    p.write("README.md", "changed\n");
+    fallback();
+    p.write("README.md", "unchanged\n");
+    p.write("old_ok.phos", "test \"prior ok\":\n    assert false\n");
+    fallback();
+    p.write("old_ok.phos", "test \"prior ok\":\n    assert true\n");
+    p.write("other.phos", removed);
+    git(&["add", "other.phos"]);
+    fallback();
+    git(&["rm", "--cached", "other.phos"]);
+    fs::remove_file(p.0.join("other.phos")).unwrap();
+    commit("removed");
+    isolated();
+    p.write("old_ok.phos", "test \"prior ok\":\n    assert false\n");
+    fallback();
+    for profile in ["dev", "prod"] {
+        let ran = invoke(&["-p", profile, "--since", &base]);
+        assert!(!ran.status.success(), "{ran:?}");
+        assert!(
+            String::from_utf8_lossy(&ran.stdout).contains("2 Tests, 2 fehlgeschlagen"),
+            "{ran:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+    for case in [
+        "deleted importer",
+        "edited dependent",
+        "unresolved dependent",
+        "rename",
+    ] {
+        let p = Project::new("test-since-deletion-fallback");
+        let local = Project::new("test-since-deletion-fallback-cache");
+        fs::create_dir(local.0.join("lib")).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&p.0)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            out.stdout
+        };
+        let invoke = |args: &[&str]| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+            for (key, _) in std::env::vars_os() {
+                if key.to_string_lossy().starts_with("GIT_") {
+                    cmd.env_remove(key);
+                }
+            }
+            cmd.current_dir(&p.0)
+                .env("PHOS_HOME", &local.0)
+                .env("PHOS_STDLIB", local.0.join("lib"))
+                .arg("test")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        p.write(
+            "old_failed.phos",
+            "test \"prior failure\":\n    assert false\n",
+        );
+        if case == "deleted importer" {
+            p.write(
+                "removed_root.phos",
+                "import .old_failed\ntest \"removed\":\n    assert true\n",
+            );
+        } else {
+            p.write(
+                "removed_root.phos",
+                "NUMBER Int := 1\ntest \"removed\":\n    assert true\n",
+            );
+        }
+        if case.contains("dependent") {
+            p.write(
+                "consumer.phos",
+                "import .removed_root\ntest \"consumer\":\n    assert removed_root:NUMBER == 1\n",
+            );
+        }
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+        ]);
+        let base = String::from_utf8(git(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned();
+        if case == "rename" {
+            git(&["mv", "removed_root.phos", "renamed_root.phos"]);
+        } else {
+            git(&["rm", "removed_root.phos"]);
+        }
+        if case == "edited dependent" {
+            p.write("consumer.phos", "test \"consumer\":\n    assert false\n");
+            git(&["add", "consumer.phos"]);
+        }
+        for profile in ["dev", "prod"] {
+            let listing = invoke(&["-p", profile, "--since", &base, "--list", "--explain"]);
+            assert!(
+                String::from_utf8_lossy(&listing.stderr).contains("alle Tests im gewählten Umfang"),
+                "{case}: {listing:?}"
+            );
+            if case == "unresolved dependent" {
+                assert!(!listing.status.success(), "{listing:?}");
+                continue;
+            }
+            assert!(listing.status.success(), "{case}: {listing:?}");
+            let stdout = String::from_utf8_lossy(&listing.stdout);
+            assert!(
+                stdout.contains("old_failed.phos::prior%20failure#1")
+                    && !stdout.contains("removed_root.phos::"),
+                "{case}: {listing:?}"
+            );
+            if case == "rename" {
+                assert!(
+                    stdout.contains("renamed_root.phos::removed#1"),
+                    "{listing:?}"
+                );
+            }
+            if case == "edited dependent" {
+                assert!(stdout.contains("consumer.phos::consumer#1"), "{listing:?}");
+            }
+            let ran = invoke(&["-p", profile, "--since", &base]);
+            assert!(!ran.status.success(), "{case}: {ran:?}");
+            if case == "edited dependent" {
+                assert!(
+                    String::from_utf8_lossy(&ran.stdout).contains("2 Tests, 2 fehlgeschlagen"),
+                    "{ran:?}"
+                );
+            }
+        }
+    }
+}

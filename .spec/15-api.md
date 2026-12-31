@@ -126,7 +126,11 @@ Eine einzelne neu versionierte gewöhnliche Testdatei auf Projektebene kann
 ebenfalls allein gewählt werden, wenn alle bisherigen Dateien unverändert
 sind, sämtliche Phos-Dateien auf dieser Ebene ohne Imports auskommen und
 der tatsächliche Testgraph jedes gewählten Tests nur seine eigene Datei
-enthält. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
+enthält. Eine einzelne isolierte entfernte versionierte gewöhnliche
+Testdatei führt im vollständigen Projektumfang zu null betroffenen
+verbleibenden Tests; auch der unveränderliche entfernte Blob muss
+importfrei sein, alle verbleibenden Dateien unverändert und ihre
+Testgraphen isoliert. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
 bestimmbaren Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
 bleibt der vollständige gewählte Umfang
 erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen
