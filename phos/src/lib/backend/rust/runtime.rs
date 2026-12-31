@@ -112,6 +112,29 @@ pub mod prelude {
             self.0.iter().rev().cmp(other.0.iter().rev())
         }
 
+        fn checked_add(&self, other: &Self) -> Option<Self> {
+            let mut result = [0_u64; N];
+            let mut carry = 0_u128;
+            for (i, limb) in result.iter_mut().enumerate() {
+                let sum = u128::from(self.0[i]) + u128::from(other.0[i]) + carry;
+                *limb = sum as u64;
+                carry = sum >> 64;
+            }
+            (carry == 0).then_some(Self(result))
+        }
+
+        fn checked_sub(&self, other: &Self) -> Option<Self> {
+            let mut result = [0_u64; N];
+            let mut borrow = false;
+            for (i, limb) in result.iter_mut().enumerate() {
+                let (difference, first) = self.0[i].overflowing_sub(other.0[i]);
+                let (difference, second) = difference.overflowing_sub(u64::from(borrow));
+                *limb = difference;
+                borrow = first || second;
+            }
+            (!borrow).then_some(Self(result))
+        }
+
         fn fits_signed(&self, negative: bool) -> bool {
             let Some((&high, rest)) = self.0.split_last() else { return false };
             high < (1_u64 << 63)
@@ -167,6 +190,34 @@ pub mod prelude {
                         (true, true) => self.magnitude.compare(&other.magnitude).reverse(),
                     }
                 }
+
+                fn sum_with_sign(&self, other: &Self, subtract: bool) -> Option<Self> {
+                    // Do not materialize a negated operand: the signed minimum
+                    // itself cannot be negated, but e.g. min - min is valid.
+                    let other_negative = other.negative ^ subtract;
+                    let (magnitude, negative) = if self.negative == other_negative {
+                        (self.magnitude.checked_add(&other.magnitude)?, self.negative)
+                    } else {
+                        match self.magnitude.compare(&other.magnitude) {
+                            std::cmp::Ordering::Less =>
+                                (other.magnitude.checked_sub(&self.magnitude)?, other_negative),
+                            _ => (self.magnitude.checked_sub(&other.magnitude)?, self.negative),
+                        }
+                    };
+                    if !magnitude.fits_signed(negative) {
+                        return None;
+                    }
+                    let negative = negative && !magnitude.is_zero();
+                    Some(Self { magnitude, negative })
+                }
+
+                pub fn add_checked(&self, other: &Self) -> Self {
+                    checked(self.sum_with_sign(other, false))
+                }
+
+                pub fn sub_checked(&self, other: &Self) -> Self {
+                    checked(self.sum_with_sign(other, true))
+                }
             }
 
             impl fmt::Display for $signed {
@@ -188,6 +239,14 @@ pub mod prelude {
 
                 pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
                     self.0.compare(&other.0)
+                }
+
+                pub fn add_checked(&self, other: &Self) -> Self {
+                    Self(checked(self.0.checked_add(&other.0)))
+                }
+
+                pub fn sub_checked(&self, other: &Self) -> Self {
+                    Self(checked(self.0.checked_sub(&other.0)))
                 }
             }
 

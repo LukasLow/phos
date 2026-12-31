@@ -86,6 +86,7 @@ impl Parser<'_> {
         if matches!(self.peek().kind, TokenKind::Ident(_)) {
             let value = self.parse_stmt_expr()?;
             if !matches!(&value, Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(..)))
+                && value.direct_add_sub().is_none()
             {
                 return Err(self.wide_error(value.span()));
             }
@@ -191,6 +192,25 @@ impl Parser<'_> {
                 Stmt::Bind {
                     name,
                     name_span,
+                    ty: Some(ty),
+                    value,
+                    ..
+                } if WideIntKind::from_type(ty).is_some() && value.direct_add_sub().is_some() => {
+                    let kind = WideIntKind::from_type(ty).expect("checked above");
+                    if name == "print"
+                        || !crate::checker::is_lower_name(name)
+                        || scalar.contains(name)
+                        || wide.contains_key(name)
+                        || !wide_add_sub(kind, value, &wide)
+                    {
+                        return Err(self.wide_error(*name_span));
+                    }
+                    wide.insert(name.clone(), kind);
+                    count += 1;
+                }
+                Stmt::Bind {
+                    name,
+                    name_span,
                     ty: None,
                     value:
                         Expr::Attach {
@@ -271,6 +291,12 @@ fn statement_span(stmt: &Stmt) -> Span {
         | Stmt::Expr { span, .. } => *span,
     }
 }
+fn wide_add_sub(kind: WideIntKind, value: &Expr, wide: &HashMap<String, WideIntKind>) -> bool {
+    value.direct_add_sub().is_some_and(|(_, left, right)| {
+        wide.get(left) == Some(&kind) && wide.get(right) == Some(&kind)
+    })
+}
+
 fn wide_comparison(
     ty: Option<&TypeExpr>,
     value: &Expr,
@@ -519,6 +545,7 @@ fn validate_signature_body(
                         }
                         Expr::Call { .. }
                             if wide_call(value, signatures, &wide, file)? == Some(kind) => {}
+                        _ if wide_add_sub(kind, value, &wide) => {}
                         _ => return Err(error(value.span())),
                     }
                     wide.insert(name.clone(), kind);

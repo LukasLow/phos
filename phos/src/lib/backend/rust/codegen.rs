@@ -3831,6 +3831,26 @@ impl Codegen {
             Expr::Binary {
                 op, left, right, ..
             } => {
+                if let Some((operator, left_name, right_name)) = expr.direct_add_sub()
+                    && let Some(kind) = self
+                        .lookup_var_type(left_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                    && self
+                        .lookup_var_type(right_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                        == Some(kind)
+                {
+                    let method = match operator {
+                        BinaryOp::Add => "add_checked",
+                        BinaryOp::Sub => "sub_checked",
+                        _ => unreachable!("checked direct addition/subtraction"),
+                    };
+                    let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                    let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));
+                    return format!("{prelude}::{}::{method}({l}, {r})", kind.name());
+                }
                 if let Some((operator, left_name, right_name)) = expr.direct_comparison()
                     && let Some(kind) = self
                         .lookup_var_type(left_name)

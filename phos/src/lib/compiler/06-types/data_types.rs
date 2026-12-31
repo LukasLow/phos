@@ -471,6 +471,14 @@ impl State<'_> {
                         continue;
                     }
                     if let Some(kind) = ty.as_ref().and_then(WideIntKind::from_type) {
+                        if let Some((_, left, right)) = value.direct_add_sub()
+                            && self.wide_values.get(left) == Some(&kind)
+                            && self.wide_values.get(right) == Some(&kind)
+                        {
+                            self.bind(name, None, value);
+                            self.wide_values.insert(name.clone(), kind);
+                            continue;
+                        }
                         // Only the independently validated standalone signature
                         // module may materialize an explicitly typed call result.
                         if self.wide_signature_module && matches!(value, Expr::Call { .. }) {
@@ -481,7 +489,7 @@ impl State<'_> {
                         }
                         return Err(self.error(
                             value.span(),
-                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral.",
+                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral, eine geprüfte Funktionsrückgabe oder direkte gleichartige Operanden für +/-.",
                         ));
                     }
                     // Only the explicit Bool binding can consume a newly
@@ -745,7 +753,7 @@ impl State<'_> {
             })
         {
             return Err(self.error(span,
-                "I256/U256 bis I4096/U4096: Vergleich nur zwischen direkten gleichartigen Werten in expliziter Bool-Bindung."));
+                "I256/U256 bis I4096/U4096: Vergleiche nur in expliziter Bool-Bindung, +/- nur in expliziter gleichartiger Bindung mit direkten gleichartigen Operanden."));
         }
         if matches!(e, Expr::WideInt(..)) {
             return Err(self.error(

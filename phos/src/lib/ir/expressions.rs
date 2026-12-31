@@ -313,6 +313,23 @@ impl Expr {
         Some((*op, left, right))
     }
 
+    /// Direct identifier addition/subtraction; callers prove exact kinds and context.
+    pub(crate) fn direct_add_sub(&self) -> Option<(BinaryOp, &str, &str)> {
+        let Self::Binary {
+            op, left, right, ..
+        } = self
+        else {
+            return None;
+        };
+        if !matches!(op, BinaryOp::Add | BinaryOp::Sub) {
+            return None;
+        }
+        let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
+            return None;
+        };
+        Some((*op, left, right))
+    }
+
     /// Only a colon can select a member of an imported module.
     pub(crate) fn module_member(&self) -> Option<(&str, &str)> {
         match self {

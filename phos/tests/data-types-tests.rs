@@ -640,6 +640,183 @@ fn standalone_wide_literal_arguments_reject_adjacent_bounds_before_lowering() {
     );
 }
 
+const WIDE_ADD_SUB_VECTORS: &str = include_str!("wide-fixed-add-sub-vectors.tsv");
+
+fn wide_add_sub_vectors() -> impl Iterator<Item = [&'static str; 5]> {
+    WIDE_ADD_SUB_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            line.split('\t')
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("five independent vector fields")
+        })
+}
+
+#[test]
+fn fixed_wide_add_sub_returns_owned_results_without_moving_all_ten_types() {
+    let mut groups = std::collections::BTreeMap::<&str, Vec<[&str; 5]>>::new();
+    for row in wide_add_sub_vectors().filter(|row| row[4] != "overflow") {
+        groups.entry(row[0]).or_default().push(row);
+    }
+    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 130);
+    let p = Project::new();
+    for (kind, rows) in groups {
+        let mut local = "def main():\n".to_owned();
+        let mut signature = local.clone();
+        let mut expected = String::new();
+        let mut signature_expected = String::new();
+        for (index, [_, op, left, right, result]) in rows.iter().enumerate() {
+            let start = format!(
+                "    first_{index} {kind} := {left}\n    second_{index} {kind} := {right}\n    left_view_{index} := first_{index}!read\n    right_view_{index} := second_{index}!read\n"
+            );
+            local.push_str(&start);
+            signature.push_str(&start);
+            let operation = if *op == "+" {
+                format!("    result_{index} {kind} := first_{index} + right_view_{index}\n")
+            } else {
+                format!("    result_{index} {kind} := left_view_{index} - second_{index}\n")
+            };
+            let output = format!("    print(result_{index}, first_{index}, second_{index})\n");
+            for source in [&mut local, &mut signature] {
+                source.push_str(&operation);
+                source.push_str(&output);
+            }
+            let function = if *op == "+" { "add_pair" } else { "sub_pair" };
+            signature.push_str(&format!(
+                "    saved_{index} {kind} := {function}(left_view_{index}, second_{index})\n    print(saved_{index}, first_{index}, second_{index})\n"
+            ));
+            let value = format!("{result} {left} {right}\n");
+            expected.push_str(&value);
+            signature_expected.push_str(&value);
+            signature_expected.push_str(&value);
+        }
+        local.push_str(&format!(
+            "    zero {kind} := left_view_0 - left_view_0\n    print(zero)\n"
+        ));
+        signature.push_str(&format!(
+            "    zero {kind} := saved_0 - left_view_0\n    print(zero)\n"
+        ));
+        for (function, op) in [("add_pair", "+"), ("sub_pair", "-")] {
+            signature.push_str(&format!(
+                "\ndef {function}(first {kind}, second {kind}!read) -> {kind}:\n    result {kind} := first {op} second\n    return result\n"
+            ));
+        }
+        expected.push_str("0\n");
+        signature_expected.push_str("0\n");
+        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
+            p.both(source, output);
+            for prod in [false, true] {
+                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+                assert!(
+                    generated.contains(&format!("{kind}::add_checked(&first_0, &*right_view_0)"))
+                );
+                assert!(generated.contains(&format!("{kind}::sub_checked(")));
+                if source == &signature {
+                    assert!(generated.contains(&format!("{kind}::add_checked(&*first, &*second)")));
+                    assert!(generated.contains(&format!("{kind}::sub_checked(&*first, &*second)")));
+                    assert!(
+                        generated
+                            .contains(&format!("{kind}::sub_checked(&saved_0, &*left_view_0)"))
+                    );
+                }
+                assert!(!generated.contains("Arithmetic::"));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_add_sub_overflow_is_checked_at_runtime_in_both_profiles() {
+    let p = Project::new();
+    let mut count = 0;
+    for [kind, op, left, right, expected] in wide_add_sub_vectors() {
+        if expected != "overflow" {
+            continue;
+        }
+        count += 1;
+        let source = format!(
+            "def main():\n    first {kind} := {left}\n    second {kind} := {right}\n    view := second!read\n    result {kind} := first {op} view\n    print(result, first, second)\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{kind} {op} {left} {right}");
+            assert!(out.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stderr),
+                "Phos: Ganzzahl-Überlauf (overflow)\n"
+            );
+        }
+    }
+    assert_eq!(count, 50);
+}
+
+#[test]
+fn fixed_wide_add_sub_rejects_unproven_contexts_before_lowering() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for error in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend error: {profile} {source}")
+                };
+                assert!(
+                    text.contains("I256/U256") && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    for stmt in [
+        "result := first + second",
+        "result Int := first - second",
+        "result U512 := first + second",
+        "result I256 := first - second",
+        "result U256 := first + 1",
+        "result U256 := 1 + second",
+        "result U256 := 1 + 2",
+        "result U256 := first + larger",
+        "result U256 := first - signed",
+        "result U256 := first + scalar",
+        "result U256 := first + unknown",
+        "result U256 := first + second + first",
+        "result U256 := first!read - second",
+        "result U256 := first - second.value",
+        "result U256 := first + second[0]",
+        "result U256 := first * second",
+        "result U256 := first // second",
+        "result U256 := first % second",
+        "result U256 := first & second",
+        "first = first + second",
+        "first += second",
+        "print(first + second)",
+        "if true:\n        result U256 := first + second",
+        "first U256 := first - second",
+    ] {
+        reject(&format!(
+            "def main():\n    first U256 := 1\n    second U256 := 2\n    scalar Int := 1\n    signed I256 := 1\n    larger U512 := 1\n    {stmt}\n"
+        ));
+    }
+    for body in [
+        "return first + second",
+        "result U256 := first + 1\n    return result",
+    ] {
+        reject(&format!(
+            "def main():\n    print(0)\n\ndef rejected(first U256, second U256!read) -> U256:\n    {body}\n"
+        ));
+    }
+    p.both("def main():\n    first Int := 4\n    second Int := 2\n    print(first + second, first - second)\n", "6 2\n");
+}
+
 // Fixed reference values were independently generated using Python integers.
 // Column order: kind, input literals, six expected flags, canonical values.
 const WIDE_COMPARISON_VECTORS: &str = include_str!("wide-fixed-comparison-vectors.tsv");

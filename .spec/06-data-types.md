@@ -100,9 +100,26 @@ def main():
     print(lower, first, second)
 ```
 
+Addition und Subtraktion zweier gleichartiger, bereits typisierter direkter
+Bezeichner sind in beiden flachen Modi über eine neue explizit gleichartig
+typisierte Bindung verfügbar. Die Operanden werden unveränderlich gelesen
+und bleiben verfügbar; das Ergebnis ist ein eigenständiger Wert. Über- und
+Unterlauf dynamischer Operationen beenden das Programm in Dev und Prod
+mit einem Fehler. Literale als Operanden werden zunächst separat typisiert.
+
+```phos
+def main():
+    first U256 := 18446744073709551615
+    second U256 := 1
+    view := second!read
+    total U256 := first + view
+    difference U256 := total - second
+    print(total, difference, first, second)
+```
+
 Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,
-Arithmetik, Bitoperationen, variable Breiten und Fremd-ABI sind für diese Werte
-noch nicht verfügbar. Es gibt keine Zusage
+weitere Arithmetik, Bitoperationen, variable Breiten und Fremd-ABI sind für
+diese Werte noch nicht verfügbar. Es gibt keine Zusage
 über Speicherlayout oder automatische Skalarkonvertierung.
 
 ## Texte und Sammlungen
