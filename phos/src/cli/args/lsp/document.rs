@@ -24,7 +24,7 @@ pub(super) fn integer(value: &JsonValue) -> Option<i32> {
         .then_some(*n as i32)
 }
 
-fn uri(value: &JsonValue) -> Option<&str> {
+pub(super) fn uri(value: &JsonValue) -> Option<&str> {
     let uri = value.get("uri")?.as_str()?;
     // Treat as opaque identifier; it is never converted to a filesystem path.
     (!uri.is_empty() && uri.len() <= MAX_URI).then_some(uri)

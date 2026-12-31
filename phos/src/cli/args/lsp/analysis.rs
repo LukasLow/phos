@@ -1,6 +1,6 @@
 use super::quote;
 use phos::{
-    ast::ModulePath,
+    ast::{ModulePath, Program},
     lexer::{TokenKind, lex},
     parser::parse,
     span::Span,
@@ -86,7 +86,7 @@ fn limited(text: &str) -> Snapshot {
     )
 }
 
-fn run(text: &str) -> Snapshot {
+pub(super) fn bounded_syntax(text: &str) -> Result<Program, Snapshot> {
     // The full compiler expands templates/assets before lexing. Do not
     // diagnose unexpanded source or synthetic interpolation coordinates as
     // raw syntax errors in the provisional, file-free server.
@@ -97,19 +97,19 @@ fn run(text: &str) -> Snapshot {
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|word| word == "templ")
     {
-        return limited(text);
+        return Err(limited(text));
     }
     let tokens = match lex(text, "buffer.phos") {
         Ok(tokens) => tokens,
         Err(error) => {
-            return result(
+            return Err(result(
                 Status::Invalid,
                 vec![diagnostic(text, error.span, 1, &error.message)],
-            );
+            ));
         }
     };
     if tokens.len() > MAX_TOKENS {
-        return limited(text);
+        return Err(limited(text));
     }
     let mut depth = 0usize;
     let mut indentation = 0usize;
@@ -122,7 +122,7 @@ fn run(text: &str) -> Snapshot {
             TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
                 depth = depth.saturating_sub(1)
             }
-            TokenKind::Format(value, _) if value.len() > 512 => return limited(text),
+            TokenKind::Format(value, _) if value.len() > 512 => return Err(limited(text)),
             TokenKind::RawForeignBlock { .. }
             | TokenKind::Embed(_)
             | TokenKind::Comptime
@@ -132,20 +132,24 @@ fn run(text: &str) -> Snapshot {
             _ => {}
         }
         if depth > MAX_DEPTH || indentation > MAX_DEPTH {
-            return limited(text);
+            return Err(limited(text));
         }
     }
     if !ordinary {
-        return limited(text);
+        return Err(limited(text));
     }
-    let program = match parse(tokens, "buffer.phos") {
+    parse(tokens, "buffer.phos").map_err(|error| {
+        result(
+            Status::Invalid,
+            vec![diagnostic(text, error.span, 1, &error.message)],
+        )
+    })
+}
+
+fn run(text: &str) -> Snapshot {
+    let program = match bounded_syntax(text) {
         Ok(program) => program,
-        Err(error) => {
-            return result(
-                Status::Invalid,
-                vec![diagnostic(text, error.span, 1, &error.message)],
-            );
-        }
+        Err(snapshot) => return snapshot,
     };
     if !program.imports.is_empty() || !program.from_imports.is_empty() {
         let imports = program

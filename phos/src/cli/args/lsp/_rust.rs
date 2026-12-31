@@ -4,6 +4,7 @@ use std::io::{BufReader, Read, Write};
 mod analysis;
 mod document;
 mod frame;
+mod outline;
 mod workspace;
 
 pub const SKILL: &str = r#"phos lsp [--stdio]
@@ -25,7 +26,10 @@ sonst rootUri) berücksichtigt er relative Importe zwischen geöffneten
 unkohärente Abhängigkeiten bleiben vorläufig; keine vollständige Typprüfung
 importierter Module. Maximal 128 Wurzeln und 1024 Importkanten je Wurzel.
 Kein Dateizugriff auf Projektquellen, kein Backend, keine Downloads.
-Keine Navigation, keine Paketauflösung und keine dynamischen Projektwurzeln."#;
+documentSymbol liefert eine begrenzte flache Syntaxübersicht des aktuell
+kohärenten geöffneten Puffers: Funktionen, Methoden, all-/one-Typen und
+Konstanten mit exakten Namensbereichen und unterstützten Symbolarten. Keine semantische oder dokumentübergreifende
+Navigation, keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -154,6 +158,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut state = State::Start;
     let mut docs = document::Documents::default();
     let mut roots = workspace::Roots::default();
+    let mut symbol_kinds = outline::Kinds::default();
     while let Some(bytes) = frame::read(&mut input)? {
         let message = match std::str::from_utf8(&bytes)
             .ok()
@@ -191,12 +196,28 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         continue;
                     };
                     roots = workspace::Roots::from_initialize(params);
+                    symbol_kinds = outline::Kinds::from_initialize(params);
                     state = State::Ready;
                     send_result(
                         &mut output,
                         request_id,
-                        r#"{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2}}}"#,
+                        r#"{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2},"documentSymbolProvider":true}}"#,
                     )?;
+                }
+                ("textDocument/documentSymbol", State::Ready) => {
+                    let Some(uri) = message
+                        .get("params")
+                        .and_then(|params| params.get("textDocument"))
+                        .and_then(document::uri)
+                    else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let symbols = docs.view(uri).and_then(|view| view.2).map_or_else(
+                        || "[]".to_owned(),
+                        |text| outline::symbols(uri, text, symbol_kinds),
+                    );
+                    send_result(&mut output, request_id, &symbols)?;
                 }
                 ("shutdown", State::Ready) => {
                     state = State::Shutdown;

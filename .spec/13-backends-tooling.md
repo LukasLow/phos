@@ -107,8 +107,19 @@ werden noch nicht vollständig typgeprüft. Maximal 128 Wurzeln und 1024
 Importkanten je logischer Wurzel werden berücksichtigt.
 Geöffnete Puffer werden nicht auf Platte geschrieben; der Server liest
 keine Projektdateien oder ungeöffneten Importe und startet keine Builds.
-Die logische Wurzel ist keine Dateisystem-Sandbox. Paketauflösung,
-Navigation und weitergehende projektweite Analyse sind noch offen.
+Die logische Wurzel ist keine Dateisystem-Sandbox. `documentSymbol` gibt eine
+flache Syntaxübersicht ausschließlich des angefragten kohärenten geöffneten
+Puffers zurück. Funktionen, Methoden, all-/one-Typen und Konstanten verwenden
+ihren nachprüfbaren UTF-16-Namensbereich (keinen geratenen Rumpfbereich).
+Die Übersicht enthält höchstens 128 Symbole und 512 KiB JSON; bei ungültiger
+Syntax, fehlender Synchronisation, ungenauer Position oder Überschreiten
+der Analysegrenzen bleibt sie leer. Andere Deklarationsformen ohne sicheren
+Namensbereich werden ausgelassen. Der Server berücksichtigt die angegebenen
+Symbolarten des Clients; ohne Angabe erscheinen all-Typen als Class statt
+des neueren Struct-Symbols. Nicht unterstützte Arten ohne passende Alternative
+werden ausgelassen. Paketauflösung, semantische und
+dokumentübergreifende Navigation sowie weitergehende projektweite Analyse
+sind noch offen.
 
 ## Weitere Entwicklung
 

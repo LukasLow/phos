@@ -111,6 +111,12 @@ fn lsp_stdio_buffer_lifecycle_and_diagnostics_without_project_reads() {
         Some("utf-16")
     );
     assert!(capabilities.get("definitionProvider").is_none());
+    assert_eq!(
+        capabilities
+            .get("documentSymbolProvider")
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
     for (index, version, has_errors) in [
         (3, Some(1), false),
         (4, Some(2), true),
@@ -181,7 +187,20 @@ fn closed(uri: &str) -> String {
     )
 }
 
-fn graph_session(project: &Project, roots: &[&str], messages: Vec<String>) -> Vec<JsonValue> {
+fn graph_session_frames(
+    project: &Project,
+    roots: &[&str],
+    messages: Vec<String>,
+) -> Vec<JsonValue> {
+    graph_session_frames_with_caps(project, roots, messages, "{}")
+}
+
+fn graph_session_frames_with_caps(
+    project: &Project,
+    roots: &[&str],
+    messages: Vec<String>,
+    capabilities: &str,
+) -> Vec<JsonValue> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_phos"))
         .current_dir(&project.0)
         .env("PATH", project.0.join("no-tools"))
@@ -198,7 +217,7 @@ fn graph_session(project: &Project, roots: &[&str], messages: Vec<String>) -> Ve
         .collect::<Vec<_>>()
         .join(",");
     let initialize = format!(
-        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"workspaceFolders":[{folders}]}}}}"#
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"workspaceFolders":[{folders}],"capabilities":{capabilities}}}}}"#
     );
     let mut input = child.stdin.take().unwrap();
     let writer = std::thread::spawn(move || {
@@ -232,7 +251,16 @@ fn graph_session(project: &Project, roots: &[&str], messages: Vec<String>) -> Ve
         received.last().unwrap().get("result"),
         Some(JsonValue::Null)
     ));
+    assert_eq!(
+        caps.get("documentSymbolProvider")
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
     received
+}
+
+fn graph_session(project: &Project, roots: &[&str], messages: Vec<String>) -> Vec<JsonValue> {
+    graph_session_frames(project, roots, messages)
         .into_iter()
         .filter(|message| {
             message.get("method").and_then(JsonValue::as_str)
@@ -512,5 +540,206 @@ fn lsp_open_buffer_graph_reports_edge_limit() {
                 .unwrap()
                 .contains("Graphumfang")
         );
+    }
+}
+
+fn outline_request(id: u32, uri: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/documentSymbol","params":{{"textDocument":{{"uri":{}}}}}}}"#,
+        quoted(uri)
+    )
+}
+
+#[test]
+fn lsp_document_outline_uses_only_exact_coherent_buffer_syntax() {
+    let project = Project::new("lsp-outline");
+    project.write("main.phos", "def disk_only():\n    print(0)\n");
+    let root = file_uri(&project.0);
+    let uri = format!("{root}/main.phos");
+    let other = "untitled:second";
+    let original = concat!(
+        "# decoy ANSWER Record inspect calculate\n",
+        "import .missing\n",
+        "ANSWER := 7\n",
+        "type Alias Int\n",
+        "type Record all:\n",
+        "    value Int\n",
+        "type Choice one:\n",
+        "    Empty\n",
+        "def Record.inspect(self):\n",
+        "    print(\"inspect\")\n",
+        "def calculate():\n",
+        "    local := missing_name()\n",
+    );
+    let invalid_edit = r#"[{"range":{"start":{"line":1,"character":12},"end":{"line":1,"character":12}},"text":"X"}]"#;
+    let valid_crlf = "def recover():\r\n    print(\"😀\")\r\n";
+    let messages = vec![
+        outline_request(10, &uri),
+        opened(&uri, 1, original),
+        outline_request(11, &uri),
+        opened(other, 1, "def independent():\n    unknown_name()\n"),
+        outline_request(12, other),
+        outline_request(13, &uri),
+        replaced(&uri, 2, "def broken(\n"),
+        outline_request(14, &uri),
+        replaced(&uri, 1, original),
+        outline_request(15, &uri),
+        replaced(&uri, 3, valid_crlf),
+        outline_request(16, &uri),
+        changed(&uri, "4", invalid_edit),
+        outline_request(17, &uri),
+        replaced(&uri, 3, valid_crlf),
+        outline_request(18, &uri),
+        replaced(&uri, 5, "def next_name():\n    print(1)\n"),
+        outline_request(19, &uri),
+        changed(&uri, "\"malformed\"", "[]"),
+        outline_request(20, &uri),
+        replaced(&uri, 6, "def final_name():\n    print(1)\n"),
+        outline_request(21, &uri),
+        closed(&uri),
+        outline_request(22, &uri),
+        outline_request(23, other),
+        outline_request(24, ""),
+        r#"{"jsonrpc":"2.0","id":25,"method":"textDocument/documentSymbol","params":{}}"#
+            .to_owned(),
+        r#"{"jsonrpc":"2.0","id":26,"method":"textDocument/definition","params":{}}"#.to_owned(),
+        replaced(other, 2, "def limited():\n    print(f\"{value}\")\n"),
+        outline_request(27, other),
+    ];
+    let frames = graph_session_frames(&project, &[&root], messages);
+    let reply = |id| {
+        let matched: Vec<_> = frames
+            .iter()
+            .filter(|message| message.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matched.len(), 1, "{id}: {matched:?}");
+        matched[0]
+    };
+    let result = |id| reply(id).get("result").unwrap().as_array().unwrap();
+    for id in [10, 14, 15, 17, 18, 20, 22, 27] {
+        assert!(result(id).is_empty(), "{id}: {:?}", result(id));
+    }
+    type ExpectedSymbol<'a> = (&'a str, u64, u64, u64, u64, Option<&'a str>);
+    let check = |id, source_uri: &str, expected: &[ExpectedSymbol<'_>]| {
+        let results = result(id);
+        assert_eq!(results.len(), expected.len(), "{id}: {results:?}");
+        for (symbol, (name, kind, line, start, end, container)) in results.iter().zip(expected) {
+            assert_eq!(symbol.get("name").and_then(JsonValue::as_str), Some(*name));
+            assert_eq!(symbol.get("kind").and_then(JsonValue::as_u64), Some(*kind));
+            assert_eq!(
+                symbol.get("containerName").and_then(JsonValue::as_str),
+                *container
+            );
+            let location = symbol.get("location").unwrap();
+            assert_eq!(
+                location.get("uri").and_then(JsonValue::as_str),
+                Some(source_uri)
+            );
+            let range = location.get("range").unwrap();
+            for (key, character) in [("start", start), ("end", end)] {
+                let position = range.get(key).unwrap();
+                assert_eq!(
+                    position.get("line").and_then(JsonValue::as_u64),
+                    Some(*line)
+                );
+                assert_eq!(
+                    position.get("character").and_then(JsonValue::as_u64),
+                    Some(*character)
+                );
+            }
+        }
+    };
+    let original_expected = [
+        ("ANSWER", 14, 2, 0, 6, None),
+        ("Record", 5, 4, 5, 11, None),
+        ("Choice", 10, 6, 5, 11, None),
+        ("inspect", 6, 8, 11, 18, Some("Record")),
+        ("calculate", 12, 10, 4, 13, None),
+    ];
+    for id in [11, 13] {
+        check(id, &uri, &original_expected);
+    }
+    for id in [12, 23] {
+        check(id, other, &[("independent", 12, 0, 4, 15, None)]);
+    }
+    check(16, &uri, &[("recover", 12, 0, 4, 11, None)]);
+    check(19, &uri, &[("next_name", 12, 0, 4, 13, None)]);
+    check(21, &uri, &[("final_name", 12, 0, 4, 14, None)]);
+    for (id, code) in [(24, -32602.0), (25, -32602.0), (26, -32601.0)] {
+        assert!(
+            matches!(reply(id).get("error").unwrap().get("code"), Some(JsonValue::Number(n)) if *n == code)
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("main.phos")).unwrap(),
+        "def disk_only():\n    print(0)\n"
+    );
+    assert!(!project.0.join("no-cache").exists());
+}
+
+#[test]
+fn lsp_document_outline_honors_client_symbol_kind_set() {
+    let project = Project::new("lsp-outline-kinds");
+    let uri = "untitled:kinds";
+    for (capabilities, expected) in [
+        (
+            r#"{"textDocument":{"documentSymbol":{"symbolKind":{"valueSet":[5,6,10,12,14,23]}}}}"#,
+            vec![
+                ("Record", 23),
+                ("Choice", 10),
+                ("ANSWER", 14),
+                ("inspect", 6),
+                ("calculate", 12),
+            ],
+        ),
+        (
+            r#"{"textDocument":{"documentSymbol":{"symbolKind":{"valueSet":[5,12]}}}}"#,
+            vec![("Record", 5), ("inspect", 12), ("calculate", 12)],
+        ),
+        (
+            r#"{"textDocument":{"documentSymbol":{"symbolKind":{"valueSet":[]}}}}"#,
+            vec![],
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            &[],
+            vec![
+                opened(
+                    uri,
+                    1,
+                    "type Record all:\n    value Int\ntype Choice one:\n    Empty\nANSWER := 7\ndef Record.inspect(self):\n    print(0)\ndef calculate():\n    print(1)\n",
+                ),
+                outline_request(10, uri),
+            ],
+            capabilities,
+        );
+        let result = frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(10))
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        let actual: Vec<_> = result
+            .iter()
+            .map(|symbol| {
+                (
+                    symbol.get("name").and_then(JsonValue::as_str).unwrap(),
+                    symbol.get("kind").and_then(JsonValue::as_u64).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected);
+        for method in result
+            .iter()
+            .filter(|symbol| symbol.get("name").and_then(JsonValue::as_str) == Some("inspect"))
+        {
+            assert_eq!(
+                method.get("containerName").and_then(JsonValue::as_str),
+                Some("Record")
+            );
+        }
     }
 }
