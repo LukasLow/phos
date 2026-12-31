@@ -321,9 +321,10 @@ fn lsp_rooted_buffers_recheck_importers_and_never_read_disk() {
     let root = file_uri(&project.0);
     let main = format!("{root}/main.phos");
     let leaf = format!("{root}/leaf.phos");
+    let directory_uri = format!("{root}/");
     let result = graph_session(
         &project,
-        &[&root],
+        &[&directory_uri],
         vec![
             opened(&main, 10, CONSUMER),
             opened(&leaf, 1, LEAF),

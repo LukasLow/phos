@@ -66,6 +66,20 @@ fn logical_path(uri: &str) -> Option<LogicalPath> {
     Some(path)
 }
 
+// Editors may expose a directory URI with one final separator. Normalize
+// only workspace roots; document URI identity and the path grammar stay strict.
+fn logical_root(uri: &str) -> Option<LogicalPath> {
+    if uri.len() > MAX_URI {
+        return None;
+    }
+    let raw = uri.strip_prefix("file:///")?;
+    if !raw.starts_with('/') && !raw.ends_with("//") && raw.ends_with('/') {
+        logical_path(uri.strip_suffix('/')?)
+    } else {
+        logical_path(uri)
+    }
+}
+
 impl Roots {
     pub(super) fn from_initialize(params: &JsonValue) -> Self {
         let uris: Vec<_> = match params.get("workspaceFolders") {
@@ -80,7 +94,7 @@ impl Roots {
                 .collect(),
             _ => return Self::default(),
         };
-        let mut paths: Vec<_> = uris.into_iter().filter_map(logical_path).collect();
+        let mut paths: Vec<_> = uris.into_iter().filter_map(logical_root).collect();
         paths.sort();
         paths.dedup();
         Self { paths }
@@ -1983,6 +1997,34 @@ mod tests {
             Roots::from_initialize(&params).root_for_uri("file:///work/a.phos"),
             None
         );
+    }
+
+    #[test]
+    fn workspace_root_uri_accepts_one_trailing_separator() {
+        for params in [
+            r#"{"rootUri":"file:///work/"}"#,
+            r#"{"workspaceFolders":[{"uri":"file:///work/"}]}"#,
+            r#"{"workspaceFolders":[{"uri":"file:///work"},{"uri":"file:///work/"}]}"#,
+        ] {
+            let roots = Roots::from_initialize(&parse_json_strict(params).unwrap());
+            assert_eq!(roots.paths.len(), 1, "{params}");
+            assert_eq!(roots.root_for_uri("file:///work/a.phos"), Some(0));
+            assert_eq!(roots.root_for_uri("file:///work/a.phos/"), None);
+            assert_eq!(roots.root_for_uri("file:///work2/a.phos"), None);
+        }
+        for root in [
+            "file:////",
+            "file:///work//",
+            "file:///work//nested/",
+            "file:///work/%2f/",
+            "file:///work/../",
+        ] {
+            let params = parse_json_strict(&format!(r#"{{"rootUri":"{root}"}}"#)).unwrap();
+            assert!(!Roots::from_initialize(&params).has_roots(), "{root}");
+        }
+        let fs_root =
+            Roots::from_initialize(&parse_json_strict(r#"{"rootUri":"file:///"}"#).unwrap());
+        assert_eq!(fs_root.root_for_uri("file:///work/a.phos"), Some(0));
     }
 
     #[test]
