@@ -75,6 +75,24 @@ Der Compiler legt die wiederverwendbaren Artefakte in `cache/` ab.
 Installierte Programme liegen in `bin/`, falls `PHOS_BIN` keinen anderen
 Ort vorgibt. Das Projektverzeichnis allein ändert diese Vorgaben nicht.
 
+Unter `cache/caches/<Paket>/<Profil>/tree-<ID>/` liegen die verwendeten
+Quellen relativ zur jeweiligen `phos.toml`. Die ID berücksichtigt den
+Projektpfad und den Paketnamen. Für `src/json.phos` entsteht beispielsweise
+der Ordner `src/json.phos/`. Sonderzeichen und lange Namen erhalten einen
+Hashzusatz. Der Compiler legt nur die benötigten Ordner an.
+
+- `functions/<Name>/`, `types/<Name>/`, `constants/<Name>/` und `units/<Name>/`
+  enthalten Marker für Deklarationen.
+- `api/<Name>/` und `templates/<Name>/` enthalten Fingerprints der Verträge
+  und Template-Definitionen. Ein importiertes Template bleibt bei seiner Quelle.
+- `module/<Modul-ID>/` enthält den generierten Rust-Code und die
+  Modul-Artefakte. Programme liegen in `bin/`, Prod-Bundles in `bundle/`.
+- Bei `phos test` liegen die Ausgaben eines Falls unter
+  `tests/<Name>-<Vorkommen>/`. Die Zählung beginnt pro Name bei eins.
+
+Der Wechsel zum neuen Layout erfordert einen ersten Neuaufbau. Die
+Cache-Bereinigung erkennt auch zuvor erfasste Dateien im alten Layout.
+
 Der Compiler erfasst Signaturen und Implementierungen getrennt.
 Ein geänderter Funktionskörper kann einen neuen Build des Moduls erfordern,
 obwohl sich seine öffentliche Schnittstelle nicht ändert. Eine geänderte

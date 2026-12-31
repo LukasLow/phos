@@ -6,6 +6,11 @@ Zeigt Phos-Home, Cache-Verzeichnis, Compilerversion und belegten Speicher.
 PHOS_HOME wählt das Stammverzeichnis, standardmäßig ~/.phos. Der Cache
 liegt darunter in cache/. Verwende ein eigenes vertrauenswürdiges Verzeichnis.
 
+Unter cache/caches/<Paket>/<Profil>/tree-<ID>/ entsprechen die Pfade den
+Quellen relativ zur phos.toml. Eine Datei wie src/json.phos wird im Cache
+zum Ordner für Fingerprints und Build-Ausgaben. Tests haben darin unter
+tests/ eigene Ordner je Name und Vorkommen.
+
 phos --version und phos -V zeigen die gleiche Compilerkennung. Sie enthält
 den Git-Stand beim Bauen oder eine Quellkennung für ein Archiv ohne Git.
 Ein anderes Projektprofil ändert die Compilerkennung nicht."##;

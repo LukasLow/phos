@@ -226,62 +226,80 @@ pub(crate) fn sync_markers(
 ) -> std::io::Result<()> {
     fs::create_dir_all(fns_dir)?;
     for item in &fp.items {
-        for (kind, hash, phase, reason) in [
-            (
-                "head",
-                &item.head_hash,
-                "item-head",
-                "previous-head-fingerprint",
-            ),
-            (
-                "body",
-                &item.body_hash,
-                "item-body",
-                "previous-body-fingerprint",
-            ),
-        ] {
-            let name = format!("{}.{kind}.{hash}.pfand", item.name);
-            let path = fns_dir.join(name);
-            let present = crate::timings::measure("cache-validation", || path.exists());
-            let previous = if present {
-                false
-            } else {
-                remove_prefixed(fns_dir, &format!("{}.{kind}.", item.name), cache.as_deref())
-            };
-            if crate::timings::enabled() {
-                let module = fns_dir
-                    .parent()
-                    .and_then(Path::file_name)
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("module");
-                crate::timings::cache_event(
-                    phase,
-                    &format!("{module}:{}", item.name),
-                    if present {
-                        "hit"
-                    } else if previous {
-                        "invalidated"
-                    } else {
-                        "miss"
-                    },
-                    if present {
-                        "matching-fingerprint"
-                    } else if previous {
-                        reason
-                    } else {
-                        "matching-fingerprint-missing"
-                    },
-                );
-            }
-            if let Some(session) = cache.as_deref_mut() {
+        sync_item(fns_dir, item, cache.as_deref_mut(), "module")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn sync_content(
+    dir: &Path,
+    hash: &str,
+    cache: &mut crate::cache_gc::Session<'_>,
+) -> std::io::Result<()> {
+    let path = dir.join(format!("content.body.{hash}.pfand"));
+    if path.exists() {
+        return cache.touch_marker(&path);
+    }
+    remove_prefixed(dir, "content.body.", Some(cache));
+    cache.write_auxiliary(&path, hash.as_bytes())
+}
+
+pub(crate) fn sync_item(
+    fns_dir: &Path,
+    item: &ItemFingerprint,
+    mut cache: Option<&mut crate::cache_gc::Session<'_>>,
+    module: &str,
+) -> std::io::Result<()> {
+    for (kind, hash, phase, reason) in [
+        (
+            "head",
+            &item.head_hash,
+            "item-head",
+            "previous-head-fingerprint",
+        ),
+        (
+            "body",
+            &item.body_hash,
+            "item-body",
+            "previous-body-fingerprint",
+        ),
+    ] {
+        let name = format!("{}.{kind}.{hash}.pfand", item.name);
+        let path = fns_dir.join(name);
+        let present = crate::timings::measure("cache-validation", || path.exists());
+        let previous = if present {
+            false
+        } else {
+            remove_prefixed(fns_dir, &format!("{}.{kind}.", item.name), cache.as_deref())
+        };
+        if crate::timings::enabled() {
+            crate::timings::cache_event(
+                phase,
+                &format!("{module}:{}", item.name),
                 if present {
-                    session.touch_marker(&path)?;
+                    "hit"
+                } else if previous {
+                    "invalidated"
                 } else {
-                    session.write_auxiliary(&path, hash.as_bytes())?;
-                }
-            } else if !present {
-                fs::write(&path, hash)?;
+                    "miss"
+                },
+                if present {
+                    "matching-fingerprint"
+                } else if previous {
+                    reason
+                } else {
+                    "matching-fingerprint-missing"
+                },
+            );
+        }
+        if let Some(session) = cache.as_deref_mut() {
+            if present {
+                session.touch_marker(&path)?;
+            } else {
+                session.write_auxiliary(&path, hash.as_bytes())?;
             }
+        } else if !present {
+            fs::write(&path, hash)?;
         }
     }
     Ok(())

@@ -11,7 +11,7 @@ use crate::c_bridge::{
     CompiledCLib, apply_clib_rustc_flags, check_c_unit_with_cache, compile_c_unit,
     compile_c_unit_for_package,
 };
-use crate::cache::{ensure_package_layout, hash_hex, resolve_cache_dir};
+use crate::cache::{hash_hex, resolve_cache_dir};
 use crate::cache_gc::{Artifact, Session};
 use crate::codegen::{
     CUnit, EmitKind, ModuleApi, ResolvedFromImport, ResolvedImports, ResolvedModuleImport,
@@ -20,7 +20,7 @@ use crate::codegen::{
 use crate::comptime::{BuildContext, NativeLto, evaluate_program};
 use crate::diagnostics::{MappedDiagnostic, map_rustc_stderr};
 use crate::errors_opt::validate_program;
-use crate::fingerprint::{ModuleFingerprint, compute_module_fingerprint, sync_markers};
+use crate::fingerprint::{ModuleFingerprint, compute_module_fingerprint};
 use crate::manifest::{PackageManifest, discover_manifest};
 use crate::ownership::check_program;
 
@@ -32,6 +32,8 @@ use crate::types_check::{ModuleTypeInfo, check_module};
 mod artifact_output;
 #[path = "../module/graph/graph.rs"]
 pub mod graph;
+#[path = "../cache/mirror.rs"]
+mod mirror;
 #[path = "04-imports/target.rs"]
 mod module_target;
 #[path = "production.rs"]
@@ -92,6 +94,9 @@ impl CompileError {
 
 #[derive(Clone)]
 struct ParsedModule {
+    cache_project: mirror::Project,
+    test_case: Option<String>,
+    templates: Vec<crate::templ::TemplateSource>,
     name: String,
     is_entry: bool,
     hl_display: String,

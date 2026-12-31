@@ -198,6 +198,7 @@ impl Driver {
             total += 1;
             let mut graph = modules.clone();
             let module = graph.last_mut().unwrap();
+            module.test_case = Some(mirror::test_case(&descriptor.id));
             module
                 .program
                 .items

@@ -16,6 +16,7 @@ pub(super) struct Definition {
 type Scope = HashMap<String, Rc<Definition>>;
 #[derive(Default)]
 pub(super) struct Module {
+    pub(super) fingerprints: Vec<(String, String)>,
     pub(super) scope: Scope,
     pub(super) lines: Vec<String>,
 }
@@ -60,6 +61,8 @@ impl Loader {
                 let end = block_end(&lines, i + 1, 0);
                 let raw: Vec<_> = m.lines[i + 1..end].iter().map(String::as_str).collect();
                 let body = dedent(&raw);
+                m.fingerprints
+                    .push((name.into(), crate::cache::hash_hex(&[body.as_bytes()])));
                 let body = crate::interpreter::validate(&body)
                     .map_err(|e| format!("templ {name} [{}:{}]: {e}", path.display(), i + 1))?;
                 insert(

@@ -74,12 +74,8 @@ fn multi_module_dev_and_prod_builds_work_with_generics_auto_ok_and_fallback() {
     assert_eq!(dev_stats.mode, "dev");
 
     // Verify per-function head/body pfand files exist under namespace cache
-    let pfand_dir = cache
-        .join("caches")
-        .join("multi_pkg")
-        .join("dev")
-        .join("mod_05")
-        .join("fns");
+    let pfand_dir = crate::cache_tree(&cache.join("caches/multi_pkg/dev"))
+        .join("mod_05.phos/functions/compute");
     assert!(
         pfand_dir.exists(),
         "expected pfand dir: {}",
@@ -237,4 +233,108 @@ def fast_sum(count Int) -> Int:
         assert!(!cache.join("fs__file").exists());
         assert!(!cache.join("sync__thread").exists());
     }
+}
+
+#[test]
+fn cache_mirrors_sources_and_isolates_test_cases() {
+    let p = crate::cli_project::Project::new("source-mirror");
+    p.write(
+        "nested/json.phos",
+        r#"type Value all:
+    number Int
+
+def answer() -> Int:
+    return 42
+
+test "../a/b":
+    assert answer() == 42
+
+test "../a/b":
+    assert true
+
+test "Example":
+    assert true
+
+test "example":
+    assert true
+"#,
+    );
+    let run = |cmd, args: &[&str]| {
+        let out = p.invoke(cmd, args);
+        assert!(out.status.success(), "{out:?}");
+    };
+    run("build", &["nested/json.phos"]);
+    let root = crate::cache_tree(&p.0.join("cache/caches/meinproj/dev"));
+    let file = root.join("nested/json.phos");
+    assert!(file.join("types/Value").is_dir());
+    assert!(file.join("functions/answer").is_dir());
+    assert!(!file.join("tests").exists());
+    run("test", &["nested/json.phos"]);
+    let cases: Vec<_> = std::fs::read_dir(file.join("tests"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(cases.len(), 4);
+    for case in &cases {
+        assert_eq!(
+            std::fs::read_dir(case.path().join("bin")).unwrap().count(),
+            1
+        );
+    }
+    run("cache clean", &["--all"]);
+    for case in &cases {
+        assert_eq!(
+            std::fs::read_dir(case.path().join("bin")).unwrap().count(),
+            0
+        );
+    }
+    for folder in ["types/Value", "functions/answer"] {
+        assert_eq!(std::fs::read_dir(file.join(folder)).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn cache_mirrors_api_and_imported_templates_at_their_sources() {
+    let cache = unique_cache("mirror-contracts");
+    let driver = Driver::with_cache_dir(cache.clone()).unwrap();
+    let examples = fixture_root().join("examples");
+    for (project, package, marker) in [
+        ("api", "api_demo", "main.phos/api/double"),
+        ("registry", "registry", "tools.phos/templates/route"),
+    ] {
+        driver
+            .check(&examples.join(project).join("main.phos"))
+            .unwrap();
+        let tree = crate::cache_tree(&cache.join("caches").join(package).join("dev"));
+        let files = std::fs::read_dir(tree.join(marker))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(
+            files[0]
+                .file_name()
+                .to_string_lossy()
+                .starts_with("content.body.")
+        );
+    }
+    drop(driver);
+    std::fs::remove_dir_all(cache).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_mirror_rejects_redirected_source_directories() {
+    let p = crate::cli_project::Project::new("mirror-link");
+    p.write("main.phos", "def main():\n    print(42)\n");
+    assert!(p.invoke("check", &["main.phos"]).status.success());
+    let root = crate::cache_tree(&p.0.join("cache/caches/meinproj/dev"));
+    let outside = p.0.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("other.phos")).unwrap();
+    p.write("other.phos", "def number() -> Int:\n    return 42\n");
+    let out = p.invoke("check", &["other.phos"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Kein Cache-Ordner"));
+    assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0);
 }

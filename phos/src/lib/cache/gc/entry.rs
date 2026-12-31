@@ -27,11 +27,69 @@ fn module_component(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+fn mirror_component(s: &str) -> bool {
+    cache_component(s)
+        || s.split_once('~').is_some_and(|(label, key)| {
+            (label.is_empty() || cache_component(label)) && auxiliary::key(key)
+        })
+}
+
+// Keep the old artifact grammar for legacy caches and reuse it only after
+// validating the *entire* mirror prefix. The index still tracks the real path.
+fn mirrored(profile: &str, parts: &[&str], file: &str) -> bool {
+    let Some(index) = parts.iter().position(|part| part.ends_with(".phos")) else {
+        return false;
+    };
+    if !parts[..index].iter().all(|p| mirror_component(p))
+        || !mirror_component(parts[index].strip_suffix(".phos").unwrap())
+    {
+        return false;
+    }
+    let tail = match &parts[index + 1..] {
+        ["tests", case, tail @ ..]
+            if case.rsplit_once('-').is_some_and(|(s, n)| {
+                mirror_component(s) && n.parse::<usize>().is_ok_and(|v| v > 0)
+            }) =>
+        {
+            if tail.is_empty() {
+                return auxiliary::marker_key(file).is_some();
+            }
+            tail
+        }
+        tail => tail,
+    };
+    match tail {
+        [
+            "functions" | "types" | "units" | "constants" | "api" | "templates",
+            name,
+        ] => mirror_component(name) && auxiliary::marker_key(file).is_some(),
+        ["module", id] if module_component(id) => legacy(&["caches", "pkg", profile, id], file),
+        ["module", id, "c"] if module_component(id) => {
+            legacy(&["caches", "pkg", profile, id, "c"], file)
+        }
+        ["bin"] => legacy(&["caches", "pkg", profile, "bin"], file),
+        ["bundle"] if profile == "prod" => legacy(&["caches", "pkg", "prod"], file),
+        ["bundle", "c"] if profile == "prod" => legacy(&["caches", "pkg", "prod", "c"], file),
+        _ => false,
+    }
+}
+
 fn known(path: &str) -> bool {
     let parts: Vec<_> = path.split('/').collect();
     let Some((file, dirs)) = parts.split_last() else {
         return false;
     };
+    if let ["caches", pkg, profile, tree, rest @ ..] = dirs
+        && cache_component(pkg)
+        && module_profile(profile)
+        && tree.strip_prefix("tree-").is_some_and(auxiliary::key)
+    {
+        return mirrored(profile, rest, file);
+    }
+    legacy(dirs, file)
+}
+
+fn legacy(dirs: &[&str], file: &str) -> bool {
     if dirs.iter().any(|d| !cache_component(d)) {
         return false;
     }
