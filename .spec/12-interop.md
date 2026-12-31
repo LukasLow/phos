@@ -95,14 +95,19 @@ und mitgelieferte Runtime anschließend offline bauen.
 Der Export benötigt ein reguläres Projektmanifest ohne Symlink und eine
 Bibliothek ohne eigenen `def main()`. Standardmäßig umfasst er nur projektinterne
 Module. Mit `--local-library-root ../phos_libs` können ausdrücklich in
-`[deps]` deklarierte direkte lokale `path`-Pakete unter einer getrennten
+`[deps]` deklarierte lokale `path`-Pakete unter einer getrennten
 Bibliothekswurzel exportiert werden. Jedes benötigt ein eigenes reguläres
-`phos.toml` und `__init__.phos` und darf keine eigenen Paketabhängigkeiten
-haben. Ein und dasselbe lokale Paket kann mehrere Importaliasnamen haben;
-getrennte Pakete bleiben auch bei gleichem Manifestnamen getrennt.
-Transitive Pakete, Git-/Cache-/Vendor-Auflösung, externe Templates und
+`phos.toml` und `__init__.phos`. Eigene `path`-Abhängigkeiten müssen
+ebenfalls unter der gewählten Bibliothekswurzel liegen. Paketpfade sind
+relativ zum jeweiligen Besitzer und der deklarierte Graph muss azyklisch
+sein; Paketwurzeln dürfen sich nicht überlappen. Ein und dasselbe lokale
+Paket kann mehrere Importaliasnamen haben; getrennte Pakete bleiben auch
+bei gleichem Manifestnamen getrennt. Export-IDs werden nach Paketpfad
+unter der Bibliothekswurzel geordnet und sind keine stabilen Rust-APIs.
+Git-/Cache-/Vendor-Auflösung, externe Templates und
 Comptime, Stdlib-Abhängigkeiten, native Fremdfunktionen und eingebettete
-Dateien sind ausgeschlossen. Maximal 16 direkte Aliasnamen, 256 Module und
+Dateien sind ausgeschlossen. Maximal 32 externe Pakete, 16 Aliasnamen
+pro Besitzer, 128 Paketkanten, 16 Paketkanten Tiefe, 256 Module und
 1 MiB pro Eingabedatei; Template-Quellen sind pro Expansion auf 128 begrenzt.
 Jede Modulquelle bleibt unter ihrer eigenen Paketwurzel. Die gewählte
 Bibliothekswurzel ist keine Dateisystem-Sandbox.
@@ -115,7 +120,9 @@ des Exports nicht parallel.
 Importkanten mit Compiler-Quellpositionen, die Inline-Module im gemeinsamen
 Rust-Bundle und genau eine separate Runtime als Cargo-Pfadabhängigkeit.
 Bei lokalen Bibliotheken identifiziert Inventar-Schema 2 Quellpakete und
-deren Aliasnamen getrennt von den beiden Cargo-Paketen. Der Export enthält
+deren direkten Aliasnamen getrennt von den beiden Cargo-Paketen. Schema 3
+für transitive Paketgraphen führt außerdem die deklarierten Besitzer/Alias/
+Ziel-Kanten separat von den tatsächlichen Modulimporten auf. Der Export enthält
 die tatsächlich übersetzten externen Phos-Quellen unter `source-packages/`
 mit ihrer lokalen LICENSE (Paketdatei, sonst ausdrücklich gewählte
 Bibliothekswurzel) und vorhandenen NOTICE, NOTICE.txt und COPYRIGHT. Das

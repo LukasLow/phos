@@ -192,7 +192,14 @@ pub(super) fn render(
     edges.sort();
 
     let external = !graph.edges.is_empty();
-    let schema = if external { 2 } else { 1 };
+    let transitive = graph.edges.keys().any(|(owner, _)| !owner.is_empty());
+    let schema = if transitive {
+        3
+    } else if external {
+        2
+    } else {
+        1
+    };
     let compiler = quoted(&crate::version::display());
     let rustc = rustc_version_token(rustc_version)
         .map(quoted)
@@ -254,12 +261,13 @@ pub(super) fn render(
         )
         .unwrap();
         let mut packages = BTreeMap::new();
-        for ((_, alias), owner) in &graph.edges {
-            packages
+        for ((from, alias), owner) in &graph.edges {
+            let (_, root_aliases) = packages
                 .entry(owner.prefix.as_str())
-                .or_insert_with(|| (owner, Vec::new()))
-                .1
-                .push(alias);
+                .or_insert_with(|| (owner, Vec::new()));
+            if from.is_empty() {
+                root_aliases.push(alias);
+            }
         }
         for (id, (owner, aliases)) in packages {
             let compiled = modules.iter().any(|m| {
@@ -278,6 +286,24 @@ pub(super) fn render(
                 .collect::<Vec<_>>()
                 .join(",");
             write!(out, ",\n    {{\"id\":{},\"name\":{},\"entry\":\"__init__.phos\",\"aliases\":[{aliases}],\"compiled\":{compiled},\"license\":{license}}}", quoted(id), quoted(&owner.manifest.name)).unwrap();
+            check_size(&out)?;
+        }
+    }
+    if transitive {
+        out.push_str("\n  ],\n  \"declared_package_edges\": [");
+        for (index, ((from, alias), target)) in graph.edges.iter().enumerate() {
+            if index != 0 {
+                out.push(',');
+            }
+            let from = if from.is_empty() { "root" } else { from };
+            write!(
+                out,
+                "\n    {{\"from\":{},\"alias\":{},\"target\":{}}}",
+                quoted(from),
+                quoted(alias),
+                quoted(&target.prefix)
+            )
+            .unwrap();
             check_size(&out)?;
         }
     }

@@ -12,13 +12,15 @@ zur Veröffentlichung vorgesehen.
 Die Zieldatei darf keine def main() enthalten, das Projekt benötigt phos.toml.
 Das Manifest muss eine reguläre Datei ohne Symlink sein.
 Relative Module innerhalb desselben Projekts werden einbezogen. Mit
---local-library-root sind ausdrücklich deklarierte direkte lokale path-Pakete
+--local-library-root sind ausdrücklich deklarierte lokale path-Pakete
 unter dieser Bibliothekswurzel möglich. Jedes Paket braucht phos.toml und
-__init__.phos, ohne eigene Paketabhängigkeiten. Die Quelle und LICENSE (Paket
+__init__.phos; weitere path-Abhängigkeiten müssen ebenfalls unter der
+gewählten Bibliothekswurzel liegen. Begrenzter azyklischer Paketgraph mit
+eindeutigen Aliasnamen pro Besitzer. Die Quelle und LICENSE (Paket
 oder ausdrücklich gewählte Bibliothekswurzel) und bekannte NOTICE/COPYRIGHT-
 Dateien werden paketbezogen erhalten; keine Änderung der Lizenz.
 Nur vertrauenswürdige lokale Quellen; kein Git, Download, Cache- oder
-Vendor-Paketbezug. Transitive Pakete, externe Templates/Comptime,
+Vendor-Paketbezug. Externe Templates/Comptime,
 Stdlib-Abhängigkeiten, native Fremdfunktionen und eingebettete Dateien werden
 noch nicht unterstützt. Der neue Ausgabeordner darf nicht existieren.
 
@@ -26,7 +28,8 @@ Der Export erzeugt Rust-Code für den aktuellen Host im Prod-Profil. Der Compile
 prüft ihn mit rustc als Bibliothek. Der Rust-Aufrufer kann das Ergebnis offline
 mit Cargo bauen, ohne Phos oder die ursprünglichen Quelldateien zu benötigen.
 phos-export.json enthält die aufgelösten lokalen Importkanten, Inline-Module
-und genau eine Runtime-Abhängigkeit, mit projektbezogenen Quellpfaden. Die
+und genau eine Runtime-Abhängigkeit, mit paketbezogenen Quellpfaden und
+bei transitiven Paketen separat deren deklarierten Paketkanten. Die
 Fingerabdrücke sind keine Echtheitsprüfung. Das Wurzel-Cargo.toml wird erst
 zuletzt exklusiv per Hardlink veröffentlicht (unterstütztes Dateisystem nötig).
 Bei Fehlern darf ein unvollständiger Ordner ohne Wurzelmanifest verbleiben.
