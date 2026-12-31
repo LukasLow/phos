@@ -1,5 +1,6 @@
 use super::quote;
 use phos::{
+    ast::ModulePath,
     lexer::{TokenKind, lex},
     parser::parse,
     span::Span,
@@ -34,7 +35,7 @@ fn line_position(text: &str, line: usize, column: usize, end_bias: bool) -> (usi
     (row, value[..byte].encode_utf16().count())
 }
 
-fn diagnostic(text: &str, span: Span, severity: usize, message: &str) -> String {
+pub(super) fn diagnostic(text: &str, span: Span, severity: usize, message: &str) -> String {
     let (line, start) = line_position(text, span.line, span.col_start, false);
     let (_, end) = line_position(text, span.line, span.col_end.max(span.col_start), true);
     let message = if message.len() > 1024 {
@@ -52,16 +53,40 @@ fn diagnostic(text: &str, span: Span, severity: usize, message: &str) -> String 
     )
 }
 
-fn limited(text: &str) -> Vec<String> {
-    vec![diagnostic(
-        text,
-        Span::point(1, 1),
-        3,
-        "Vorläufige Analyse wegen Umfang oder Struktur begrenzt",
-    )]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Status {
+    Parsed,
+    Invalid,
+    Limited,
 }
 
-fn run(text: &str) -> Vec<String> {
+pub(super) struct Snapshot {
+    pub status: Status,
+    pub diagnostics: Vec<String>,
+    pub imports: Vec<ModulePath>,
+}
+
+fn result(status: Status, diagnostics: Vec<String>) -> Snapshot {
+    Snapshot {
+        status,
+        diagnostics,
+        imports: Vec::new(),
+    }
+}
+
+fn limited(text: &str) -> Snapshot {
+    result(
+        Status::Limited,
+        vec![diagnostic(
+            text,
+            Span::point(1, 1),
+            3,
+            "Vorläufige Analyse wegen Umfang oder Struktur begrenzt",
+        )],
+    )
+}
+
+fn run(text: &str) -> Snapshot {
     // The full compiler expands templates/assets before lexing. Do not
     // diagnose unexpanded source or synthetic interpolation coordinates as
     // raw syntax errors in the provisional, file-free server.
@@ -76,7 +101,12 @@ fn run(text: &str) -> Vec<String> {
     }
     let tokens = match lex(text, "buffer.phos") {
         Ok(tokens) => tokens,
-        Err(error) => return vec![diagnostic(text, error.span, 1, &error.message)],
+        Err(error) => {
+            return result(
+                Status::Invalid,
+                vec![diagnostic(text, error.span, 1, &error.message)],
+            );
+        }
     };
     if tokens.len() > MAX_TOKENS {
         return limited(text);
@@ -110,23 +140,45 @@ fn run(text: &str) -> Vec<String> {
     }
     let program = match parse(tokens, "buffer.phos") {
         Ok(program) => program,
-        Err(error) => return vec![diagnostic(text, error.span, 1, &error.message)],
+        Err(error) => {
+            return result(
+                Status::Invalid,
+                vec![diagnostic(text, error.span, 1, &error.message)],
+            );
+        }
     };
     if !program.imports.is_empty() || !program.from_imports.is_empty() {
-        return Vec::new();
+        let imports = program
+            .imports
+            .into_iter()
+            .map(|import| import.path)
+            .chain(program.from_imports.into_iter().map(|import| import.path))
+            .collect();
+        // Never feed an incomplete imported program to the binding checker.
+        return Snapshot {
+            status: Status::Parsed,
+            diagnostics: Vec::new(),
+            imports,
+        };
     }
     match phos::checker::check_program(&program, "buffer.phos") {
-        Ok(output) => output
-            .warnings
-            .iter()
-            .take(64)
-            .map(|warning| diagnostic(text, warning.span, 2, &warning.message))
-            .collect(),
-        Err(error) => vec![diagnostic(text, error.span, 1, &error.message)],
+        Ok(output) => result(
+            Status::Parsed,
+            output
+                .warnings
+                .iter()
+                .take(64)
+                .map(|warning| diagnostic(text, warning.span, 2, &warning.message))
+                .collect(),
+        ),
+        Err(error) => result(
+            Status::Invalid,
+            vec![diagnostic(text, error.span, 1, &error.message)],
+        ),
     }
 }
 
-pub(super) fn diagnostics(text: &str) -> Vec<String> {
+pub(super) fn snapshot(text: &str) -> Snapshot {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
@@ -135,6 +187,10 @@ pub(super) fn diagnostics(text: &str) -> Vec<String> {
             .and_then(|thread| thread.join().ok())
             .unwrap_or_else(|| limited(text))
     })
+}
+
+pub(super) fn diagnostics(text: &str) -> Vec<String> {
+    snapshot(text).diagnostics
 }
 
 #[cfg(test)]

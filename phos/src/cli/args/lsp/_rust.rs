@@ -4,6 +4,7 @@ use std::io::{BufReader, Read, Write};
 mod analysis;
 mod document;
 mod frame;
+mod workspace;
 
 pub const SKILL: &str = r#"phos lsp [--stdio]
 
@@ -18,8 +19,13 @@ Maximal 128 Dokumente mit je 64 KiB Text, 128 Änderungen je Nachricht,
 8 KiB Frame-Header und 1 MiB JSON-Nachricht.
 Ungültige neue Änderungen verwerfen die alte Textansicht; eine neuere
 vollständige Textfassung oder erneutes Öffnen stellt die Ansicht wieder her.
+Bei ausdrücklich angegebenen logischen Projektwurzeln (workspaceFolders,
+sonst rootUri) berücksichtigt er relative Importe zwischen geöffneten
+.phos-Textpuffern mit POSIX-file-URIs ohne Authority. Nicht geöffnete oder
+unkohärente Abhängigkeiten bleiben vorläufig; keine vollständige Typprüfung
+importierter Module. Maximal 128 Wurzeln und 1024 Importkanten je Wurzel.
 Kein Dateizugriff auf Projektquellen, kein Backend, keine Downloads.
-Navigation, Projektgraphen und weitere Editor-Funktionen sind noch offen."#;
+Keine Navigation, keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -84,6 +90,15 @@ fn publish(
     text: Option<&str>,
 ) -> std::io::Result<()> {
     let diagnostics = text.map(analysis::diagnostics).unwrap_or_default();
+    publish_diagnostics(output, uri, version, &diagnostics)
+}
+
+fn publish_diagnostics(
+    output: &mut impl Write,
+    uri: &str,
+    version: Option<i32>,
+    diagnostics: &[String],
+) -> std::io::Result<()> {
     let version = version
         .map(|v| format!(",\"version\":{v}"))
         .unwrap_or_default();
@@ -97,6 +112,37 @@ fn publish(
     )
 }
 
+fn refresh_root(
+    output: &mut impl Write,
+    roots: &workspace::Roots,
+    docs: &document::Documents,
+    root: usize,
+    changed: Option<(&str, Option<i32>)>,
+) -> std::io::Result<()> {
+    for publication in roots.analyze_root(root, docs) {
+        let version = match changed {
+            Some((uri, version)) if uri == publication.uri => version,
+            _ => Some(publication.version),
+        };
+        publish_diagnostics(output, publication.uri, version, &publication.diagnostics)?;
+    }
+    Ok(())
+}
+
+fn refresh(
+    output: &mut impl Write,
+    roots: &workspace::Roots,
+    docs: &document::Documents,
+    uri: &str,
+    version: Option<i32>,
+) -> std::io::Result<()> {
+    if let Some(root) = roots.root_for_uri(uri) {
+        refresh_root(output, roots, docs, root, Some((uri, version)))
+    } else {
+        publish(output, uri, version, docs.view(uri).and_then(|view| view.2))
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum State {
     Start,
@@ -107,6 +153,7 @@ enum State {
 fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut state = State::Start;
     let mut docs = document::Documents::default();
+    let mut roots = workspace::Roots::default();
     while let Some(bytes) = frame::read(&mut input)? {
         let message = match std::str::from_utf8(&bytes)
             .ok()
@@ -139,10 +186,11 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
         if let Some(request_id) = request_id.as_deref() {
             match (method, &state) {
                 ("initialize", State::Start) => {
-                    if !matches!(message.get("params"), Some(JsonValue::Object(_))) {
+                    let Some(params @ JsonValue::Object(_)) = message.get("params") else {
                         send_error(&mut output, request_id, -32602, "Invalid params")?;
                         continue;
-                    }
+                    };
+                    roots = workspace::Roots::from_initialize(params);
                     state = State::Ready;
                     send_result(
                         &mut output,
@@ -172,18 +220,23 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
         };
         match method {
             "textDocument/didOpen" => {
-                if let Some((uri, version, text)) = docs.open(params) {
-                    publish(&mut output, uri, Some(version), text)?;
+                if let Some((uri, version, _)) = docs.open(params) {
+                    let uri = uri.to_owned();
+                    refresh(&mut output, &roots, &docs, &uri, Some(version))?;
                 }
             }
             "textDocument/didChange" => {
-                if let Some((uri, version, text)) = docs.change(params) {
-                    publish(&mut output, uri, version, text)?;
+                if let Some((uri, version, _)) = docs.change(params) {
+                    let uri = uri.to_owned();
+                    refresh(&mut output, &roots, &docs, &uri, version)?;
                 }
             }
             "textDocument/didClose" => {
                 if let Some(uri) = docs.close(params) {
                     publish(&mut output, &uri, None, None)?;
+                    if let Some(root) = roots.root_for_uri(&uri) {
+                        refresh_root(&mut output, &roots, &docs, root, None)?;
+                    }
                 }
             }
             _ => {}

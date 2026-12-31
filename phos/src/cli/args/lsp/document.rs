@@ -149,7 +149,13 @@ impl Documents {
         self.items.remove(key).map(|_| key.to_owned())
     }
 
-    fn view(&self, key: &str) -> Option<(&str, i32, Option<&str>)> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&str, i32, Option<&str>)> {
+        self.items
+            .iter()
+            .map(|(key, doc)| (key.as_str(), doc.version, doc.text.as_deref()))
+    }
+
+    pub(super) fn view(&self, key: &str) -> Option<(&str, i32, Option<&str>)> {
         let (key, doc) = self.items.get_key_value(key)?;
         Some((key.as_str(), doc.version, doc.text.as_deref()))
     }

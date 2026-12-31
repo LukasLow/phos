@@ -140,3 +140,377 @@ fn lsp_stdio_buffer_lifecycle_and_diagnostics_without_project_reads() {
         "not valid source on disk\n"
     );
 }
+
+fn quoted(text: &str) -> String {
+    format!(
+        "\"{}\"",
+        text.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+    )
+}
+
+fn opened(uri: &str, version: u32, text: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":{},"version":{version},"text":{}}}}}}}"#,
+        quoted(uri),
+        quoted(text)
+    )
+}
+
+fn changed(uri: &str, version_json: &str, edits_json: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":{},"version":{version_json}}},"contentChanges":{edits_json}}}}}"#,
+        quoted(uri)
+    )
+}
+
+fn replaced(uri: &str, version: u32, text: &str) -> String {
+    changed(
+        uri,
+        &version.to_string(),
+        &format!(r#"[{{"text":{}}}]"#, quoted(text)),
+    )
+}
+
+fn closed(uri: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didClose","params":{{"textDocument":{{"uri":{}}}}}}}"#,
+        quoted(uri)
+    )
+}
+
+fn graph_session(project: &Project, roots: &[&str], messages: Vec<String>) -> Vec<JsonValue> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_phos"))
+        .current_dir(&project.0)
+        .env("PATH", project.0.join("no-tools"))
+        .env("PHOS_HOME", project.0.join("no-cache"))
+        .args(["lsp", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let folders = roots
+        .iter()
+        .map(|root| format!(r#"{{"uri":{}}}"#, quoted(root)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let initialize = format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"workspaceFolders":[{folders}]}}}}"#
+    );
+    let mut input = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        for message in std::iter::once(initialize).chain(messages).chain([
+            r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#.to_owned(),
+            r#"{"jsonrpc":"2.0","method":"exit"}"#.to_owned(),
+        ]) {
+            write!(input, "Content-Length: {}\r\n\r\n", message.len()).unwrap();
+            input.write_all(message.as_bytes()).unwrap();
+        }
+    });
+    let output = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert!(!project.0.join("no-cache").exists());
+    let received = frames(&output.stdout);
+    let caps = received[0]
+        .get("result")
+        .unwrap()
+        .get("capabilities")
+        .unwrap();
+    assert_eq!(
+        caps.get("positionEncoding").unwrap().as_str(),
+        Some("utf-16")
+    );
+    assert!(caps.get("definitionProvider").is_none());
+    assert!(matches!(
+        received.last().unwrap().get("result"),
+        Some(JsonValue::Null)
+    ));
+    received
+        .into_iter()
+        .filter(|message| {
+            message.get("method").and_then(JsonValue::as_str)
+                == Some("textDocument/publishDiagnostics")
+        })
+        .collect()
+}
+
+fn report(message: &JsonValue, uri: &str, version: Option<u64>, severities: &[u64]) {
+    let params = message.get("params").unwrap();
+    assert_eq!(
+        params.get("uri").unwrap().as_str(),
+        Some(uri),
+        "{message:?}"
+    );
+    assert_eq!(
+        params.get("version").and_then(JsonValue::as_u64),
+        version,
+        "{message:?}"
+    );
+    let diagnostics = params.get("diagnostics").unwrap().as_array().unwrap();
+    let actual: Vec<_> = diagnostics
+        .iter()
+        .map(|d| d.get("severity").unwrap().as_u64().unwrap())
+        .collect();
+    assert_eq!(actual, severities, "{message:?}");
+}
+
+fn reports(messages: &[JsonValue], expected: &[(&str, Option<u64>, &[u64])]) {
+    assert_eq!(messages.len(), expected.len(), "{messages:?}");
+    for (message, (uri, version, severity)) in messages.iter().zip(expected) {
+        report(message, uri, *version, severity);
+    }
+}
+
+const LEAF: &str = "def value() -> Int:\n    return 7\n";
+const CONSUMER: &str = "import .leaf\ndef main():\n    print(1)\n";
+
+#[cfg(unix)]
+#[test]
+fn lsp_rooted_buffers_recheck_importers_and_never_read_disk() {
+    let project = Project::new("lsp-rooted");
+    project.write("leaf.phos", "def broken(\n");
+    let root = file_uri(&project.0);
+    let main = format!("{root}/main.phos");
+    let leaf = format!("{root}/leaf.phos");
+    let result = graph_session(
+        &project,
+        &[&root],
+        vec![
+            opened(&main, 10, CONSUMER),
+            opened(&leaf, 1, LEAF),
+            replaced(&leaf, 2, "def broken(\n"),
+            replaced(
+                &leaf,
+                3,
+                "def value() -> Int:\n    count := 1\n    count := 2\n    return count\n",
+            ),
+            replaced(&leaf, 4, LEAF),
+            closed(&leaf),
+            opened(&leaf, 5, LEAF),
+        ],
+    );
+    reports(
+        &result,
+        &[
+            (&main, Some(10), &[3]),
+            (&leaf, Some(1), &[]),
+            (&main, Some(10), &[]),
+            (&leaf, Some(2), &[1]),
+            (&main, Some(10), &[1]),
+            (&leaf, Some(3), &[1]),
+            (&main, Some(10), &[1]),
+            (&leaf, Some(4), &[]),
+            (&main, Some(10), &[]),
+            (&leaf, None, &[]),
+            (&main, Some(10), &[3]),
+            (&leaf, Some(5), &[]),
+            (&main, Some(10), &[]),
+        ],
+    );
+    let range = result[0]
+        .get("params")
+        .unwrap()
+        .get("diagnostics")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]
+        .get("range")
+        .unwrap();
+    assert_eq!(
+        range.get("start").unwrap().get("line").unwrap().as_u64(),
+        Some(0)
+    );
+    assert_eq!(
+        range
+            .get("start")
+            .unwrap()
+            .get("character")
+            .unwrap()
+            .as_u64(),
+        Some(7)
+    );
+    assert_eq!(
+        range.get("end").unwrap().get("character").unwrap().as_u64(),
+        Some(12)
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("leaf.phos")).unwrap(),
+        "def broken(\n"
+    );
+}
+
+#[test]
+fn lsp_transitive_buffers_keep_own_versions_and_isolate_roots() {
+    let project = Project::new("lsp-transitive");
+    let a = "file:///virtual/work/a.phos";
+    let middle = "file:///virtual/work/middle.phos";
+    let leaf = "file:///virtual/work/leaf.phos";
+    let other = "file:///virtual/work2/a.phos";
+    let nested = "file:///virtual/work/nested/a.phos";
+    let result = graph_session(
+        &project,
+        &[
+            "file:///virtual/work",
+            "file:///virtual/work2",
+            "file:///virtual/work/nested",
+        ],
+        vec![
+            opened(other, 50, CONSUMER),
+            opened(nested, 100, "import ..leaf\n"),
+            opened(a, 10, "import .middle\n"),
+            opened(middle, 20, "from .leaf import value\n"),
+            opened(leaf, 1, LEAF),
+            changed(
+                leaf,
+                "2",
+                r#"[{"range":{"start":{"line":99,"character":0},"end":{"line":99,"character":0}},"text":"x"}]"#,
+            ),
+            replaced(leaf, 1, LEAF),
+            changed(
+                leaf,
+                "3",
+                r#"[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"x"}]"#,
+            ),
+            replaced(leaf, 4, LEAF),
+            changed(
+                leaf,
+                "\"bad\"",
+                r#"[{"text":"def bad():\n    print(1)\n"}]"#,
+            ),
+            replaced(leaf, 5, LEAF),
+            closed(leaf),
+        ],
+    );
+    reports(
+        &result,
+        &[
+            (other, Some(50), &[3]),
+            (nested, Some(100), &[1]),
+            (a, Some(10), &[3]),
+            (a, Some(10), &[3]),
+            (middle, Some(20), &[3]),
+            (a, Some(10), &[]),
+            (leaf, Some(1), &[]),
+            (middle, Some(20), &[]),
+            (a, Some(10), &[3]),
+            (leaf, Some(2), &[]),
+            (middle, Some(20), &[3]),
+            (a, Some(10), &[3]),
+            (leaf, Some(3), &[]),
+            (middle, Some(20), &[3]),
+            (a, Some(10), &[]),
+            (leaf, Some(4), &[]),
+            (middle, Some(20), &[]),
+            (a, Some(10), &[3]),
+            (leaf, None, &[]),
+            (middle, Some(20), &[3]),
+            (a, Some(10), &[]),
+            (leaf, Some(5), &[]),
+            (middle, Some(20), &[]),
+            (leaf, None, &[]),
+            (a, Some(10), &[3]),
+            (middle, Some(20), &[3]),
+        ],
+    );
+}
+
+#[test]
+fn lsp_open_buffer_ambiguity_cycles_and_unsupported_paths() {
+    let project = Project::new("lsp-ambiguous");
+    let a = "file:///virtual/work/a.phos";
+    let leaf = "file:///virtual/work/leaf.phos";
+    let init = "file:///virtual/work/leaf/__init__.phos";
+    let alias = "file:///virtual/work/%6ceaf.phos";
+    let b = "file:///virtual/work/b.phos";
+    let c = "file:///virtual/work/c.phos";
+    let foreign = "file://host/virtual/work/leaf.phos";
+    let result = graph_session(
+        &project,
+        &["file:///virtual/work"],
+        vec![
+            opened(a, 10, CONSUMER),
+            opened(leaf, 1, LEAF),
+            opened(init, 2, LEAF),
+            closed(init),
+            opened(alias, 3, LEAF),
+            closed(alias),
+            opened(foreign, 30, "def broken(\n"),
+            opened(b, 5, "import .b\n"),
+            replaced(b, 6, "import .c\n"),
+            opened(c, 9, "import .b\n"),
+            replaced(b, 7, "import web:http\n"),
+        ],
+    );
+    reports(
+        &result,
+        &[
+            (a, Some(10), &[3]),
+            (a, Some(10), &[]),
+            (leaf, Some(1), &[]),
+            (a, Some(10), &[1]),
+            (leaf, Some(1), &[]),
+            (init, Some(2), &[]),
+            (init, None, &[]),
+            (a, Some(10), &[]),
+            (leaf, Some(1), &[]),
+            (alias, Some(3), &[]),
+            (a, Some(10), &[1]),
+            (leaf, Some(1), &[]),
+            (alias, None, &[]),
+            (a, Some(10), &[]),
+            (leaf, Some(1), &[]),
+            (foreign, Some(30), &[1]),
+            (a, Some(10), &[]),
+            (b, Some(5), &[1]),
+            (leaf, Some(1), &[]),
+            (a, Some(10), &[]),
+            (b, Some(6), &[3]),
+            (leaf, Some(1), &[]),
+            (a, Some(10), &[]),
+            (b, Some(6), &[1]),
+            (c, Some(9), &[1]),
+            (leaf, Some(1), &[]),
+            (a, Some(10), &[]),
+            (b, Some(7), &[]),
+            (c, Some(9), &[3]),
+            (leaf, Some(1), &[]),
+        ],
+    );
+}
+
+#[test]
+fn lsp_open_buffer_graph_reports_edge_limit() {
+    let project = Project::new("lsp-graph-limit");
+    let imports = "import .missing\n".repeat(120);
+    let paths: Vec<_> = (0..9)
+        .map(|i| format!("file:///virtual/work/module{i}.phos"))
+        .collect();
+    let messages = paths.iter().map(|path| opened(path, 1, &imports)).collect();
+    let result = graph_session(&project, &["file:///virtual/work"], messages);
+    assert_eq!(result.len(), 45);
+    for (message, uri) in result[36..].iter().zip(&paths) {
+        report(message, uri, Some(1), &[3]);
+        let diagnostics = message
+            .get("params")
+            .unwrap()
+            .get("diagnostics")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert!(
+            diagnostics[0]
+                .get("message")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .contains("Graphumfang")
+        );
+    }
+}

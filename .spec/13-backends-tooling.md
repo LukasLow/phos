@@ -94,10 +94,21 @@ mit UTF-16-Positionen, versionierten geöffneten Dokumenten und atomaren
 Textänderungen. Die vorläufigen Diagnosen verwenden Lexer, Parser und
 lokale Prüfungen für gewöhnliche importfreie Module. Nicht sicher
 analysierbare Konstrukte wie Vorlagen und Formatstrings erhalten einen
-vorläufigen Hinweis statt geratenen Parserfehlern. Geöffnete Puffer
-werden nicht auf Platte geschrieben; der Server liest keine Projektdateien
-oder ungeöffneten Importe und startet keine Builds. Navigation und
-projektweite Analyse sind noch offen.
+vorläufigen Hinweis statt geratenen Parserfehlern. Aus den beim Start
+angegebenen `workspaceFolders` (sonst `rootUri`) bildet der Server einen
+begrenzten logischen Graphen relativer Importe zwischen geöffneten
+`.phos`-Textpuffern. Unterstützt sind lokale POSIX-Datei-URIs ohne Authority;
+Komponenten der längsten passenden Wurzel entscheiden, nicht Zeichenpräfixe.
+Ein nicht geöffneter oder nicht synchronisierter Puffer bleibt vorläufig,
+keine Aussage über die Datei auf Platte. Mehrdeutigkeiten, Zyklen und
+Fehler geöffneter Abhängigkeiten erscheinen am Import; die Diagnosen jedes
+neu geprüften Puffers tragen dessen eigene Version. Importierte Module
+werden noch nicht vollständig typgeprüft. Maximal 128 Wurzeln und 1024
+Importkanten je logischer Wurzel werden berücksichtigt.
+Geöffnete Puffer werden nicht auf Platte geschrieben; der Server liest
+keine Projektdateien oder ungeöffneten Importe und startet keine Builds.
+Die logische Wurzel ist keine Dateisystem-Sandbox. Paketauflösung,
+Navigation und weitergehende projektweite Analyse sind noch offen.
 
 ## Weitere Entwicklung
 
