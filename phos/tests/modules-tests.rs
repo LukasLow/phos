@@ -273,3 +273,91 @@ fn local_package_get_requires_an_explicit_folder_entry() {
     let out = p.invoke("run", &["main.phos"]);
     assert_eq!(out.stdout, b"200\n", "{out:?}");
 }
+
+#[test]
+fn migrated_folder_api_reexports_types_methods_and_nested_functions() {
+    let p = crate::cli_project::Project::new("api-nested");
+    p.write("phos.toml", "name = \"httpapi_demo\"\n");
+    p.write("lib/math/numbers.phos","def clamp(value Int, low Int, high Int) -> Int:\n    if value < low:\n        return low\n    if value > high:\n        return high\n    return value\n");
+    p.write(
+        "httpapi/__init__.phos",
+        r#"from .types:user import User, Role
+from .routes:greet import greet, boost_score, make_admin
+"#,
+    );
+    p.write(
+        "httpapi/routes/greet.phos",
+        r#"import math:numbers as m
+from ..types:user import User, Role
+
+def greet(account User) -> Str:
+    if account.is_admin():
+        return "Hallo Admin " + account.name
+    return "Hallo " + account.name
+
+def boost_score(account User!mut, delta Int) -> Int:
+    account.score = m:clamp(account.score + delta, 0, 100)
+    return account.score
+
+def make_admin(name Str) -> User:
+    return User(name=name!copy, score=90, role=Role.Admin)
+"#,
+    );
+    p.write(
+        "httpapi/types/user.phos",
+        r#"type Role one:
+    Member
+    Admin
+
+type User all:
+    name Str
+    score Int
+    role Role
+
+def User.is_admin(self) -> Bool:
+    return self.role == Role.Admin
+"#,
+    );
+    p.write(
+        "main.phos",
+        r#"import:
+    "httpapi_demo":httpapi
+    math:numbers as m
+from "httpapi_demo":httpapi import User, Role, greet as say_hi, boost_score
+
+def main():
+    account := User(name="Lukas", score=80, role=Role.Member)
+    print("greet:", say_hi(account))
+    new_score := boost_score(account!mut, 35)
+    print("boosted:", new_score)
+
+    admin := httpapi:make_admin("Ada")
+    print("admin:", httpapi:greet(admin))
+    print("clamped:", m:clamp(42, 0, 50))
+"#,
+    );
+    p.write(
+        "smoke.phos",
+        r#"import math:numbers as math
+import "httpapi_demo":httpapi:types:user
+from "httpapi_demo":httpapi:routes:greet import greet
+
+def main():
+    account := user:User(name="Smoke", score=math:clamp(120, 0, 100), role=user:Role.Admin)
+    print("smoke:", greet(account), account.score)
+"#,
+    );
+    for (entry, expected) in [
+        (
+            "main.phos",
+            "greet: Hallo Lukas\nboosted: 100\nadmin: Hallo Admin Ada\nclamped: 42\n",
+        ),
+        ("smoke.phos", "smoke: Hallo Admin Smoke 100\n"),
+    ] {
+        for profile in ["dev", "prod"] {
+            let out = p.invoke_with_lib("run", &[entry, "-p", profile]);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+}

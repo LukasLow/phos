@@ -461,3 +461,35 @@ fn template_docs_after_tests_preserve_the_multiline_end() {
             .ends_with("Ohne Ausführung\n        \"\"\"\n")
     );
 }
+
+#[test]
+fn migrated_namespaced_api_is_visible_to_docs_tests_and_imports() {
+    let p = Project::new("api-stdlib-selection");
+    p.write(
+        "lib/demo/numbers/__init__.phos",
+        "from .double import double\n",
+    );
+    p.write("lib/demo/numbers/double.phos", SOURCE);
+    p.write(
+        "lib/demo/numbers/other.phos",
+        "test \"andere\":\n    assert false\n",
+    );
+    let docs = p.invoke_with_lib("api docs", &["demo:numbers:double", "--errors"]);
+    assert!(docs.status.success(), "{docs:?}");
+    assert!(String::from_utf8_lossy(&docs.stdout).contains("None"));
+    let selected = p.invoke_with_lib(
+        "test",
+        &["lib/demo/numbers/double.phos", "--filter", "drei"],
+    );
+    assert!(selected.status.success(), "{selected:?}");
+    assert!(String::from_utf8_lossy(&selected.stdout).contains("ok drei"));
+    p.write(
+        "read.phos",
+        "from demo:numbers import double\ntest \"import\":\n    assert double(9) == 18\n",
+    );
+    for profile in ["dev", "prod"] {
+        let out = p.invoke_with_lib("test", &["read.phos", "-p", profile]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("ok import"));
+    }
+}

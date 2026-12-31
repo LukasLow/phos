@@ -879,3 +879,67 @@ test "profile":
         assert!(!p.invoke("test", &args).status.success());
     }
 }
+
+#[test]
+fn migrated_api_tests_filter_removed_contracts_and_keep_duplicate_ids() {
+    let p = Project::new("list-api-package");
+    p.write(
+        "lib/demo/double.phos",
+        r#"api def double:
+    version "0.0.1"
+    input:
+        value Int
+    output Int
+    errors None
+    test "same":
+        assert double(3) == 6
+
+def double(value Int) -> Int:
+    return value * 2
+
+test "same":
+    assert double(1) == 2
+"#,
+    );
+    p.write("lib/demo/other.phos", "test \"other\":\n    assert false\n");
+    p.write(
+        "lib/demo/removed.phos",
+        r#"api def obsolete:
+    version "0.0.1"
+    input:
+        value Int
+    output Int
+    errors None
+    removed "0.0.2"
+    migration "Use another function"
+    test "excluded":
+        assert false
+"#,
+    );
+    let list = |path: &str, filter: &str| {
+        Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(&p.0)
+            .env("PHOS_HOME", p.0.join("home"))
+            .env("PATH", p.0.join("no-tools"))
+            .args(["test", path, "--list", "--filter", filter, "--exact"])
+            .output()
+            .unwrap()
+    };
+    let expected = [
+        "test:v1:project:meinproj:lib/demo/double.phos::same#1\t\"same\"\t\"lib/demo/double.phos\":7",
+        "test:v1:project:meinproj:lib/demo/double.phos::same#2\t\"same\"\t\"lib/demo/double.phos\":13",
+    ];
+    for path in ["lib/demo", "lib/demo/double.phos"] {
+        assert_list(list(path, "same"), &expected);
+        let run = p.invoke("test", &[path, "--filter", "same", "--exact"]);
+        assert!(run.status.success(), "{run:?}");
+        assert!(String::from_utf8_lossy(&run.stdout).contains("2 Tests, 0 fehlgeschlagen"));
+    }
+    let removed = list("lib/demo", "excluded");
+    assert!(
+        !removed.status.success() && removed.stdout.is_empty(),
+        "{removed:?}"
+    );
+    assert!(String::from_utf8_lossy(&removed.stderr).contains("Keine Tests"));
+    assert!(!p.0.join("home/cache").exists());
+}

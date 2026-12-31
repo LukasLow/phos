@@ -189,3 +189,52 @@ fn interop_def_rs_def_c_link_into_single_binary_dev_and_prod() {
 
     let _ = std::fs::remove_dir_all(&cache);
 }
+
+#[test]
+fn migrated_native_interop_links_only_the_imported_stdlib_package() {
+    let p = crate::cli_project::Project::new("interop-stdlib");
+    let example = fixture_root().join("examples/interop");
+    for name in ["checksum.c", "text_helper.rs"] {
+        std::fs::copy(example.join(name), p.0.join(name)).unwrap();
+    }
+    let source = std::fs::read_to_string(example.join("main.phos")).unwrap();
+    let main = source.replace(
+        "def main():",
+        "def main():\n    print(math:clamp(150, 0, 100), math:fast_sum(10))",
+    );
+    p.write("main.phos", &format!("import math:numbers as math\n{main}"));
+    p.write(
+        "lib/math/numbers/__init__.phos",
+        "from .operations import clamp, fast_sum\n",
+    );
+    p.write(
+        "lib/math/numbers/operations.phos",
+        r#"def!rs clamp(value Int, low Int, high Int) -> Int:
+    return rs(value, low, high) -> Int { value.clamp(low, high) }
+
+def fast_sum(count Int) -> Int:
+    return count * (count + 1) // 2
+"#,
+    );
+    p.write("lib/fs/file.phos", "broken");
+    p.write("lib/sync/thread.phos", "broken");
+    let mut previous = None;
+    for profile in ["dev", "prod"] {
+        let out = p.invoke_with_lib("run", &["main.phos", "-p", profile]);
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.starts_with("100 55\n"), "{stdout}");
+        assert!(
+            stdout.contains("checksum(ABC): 198") && stdout.contains("reverse: sohP"),
+            "{stdout}"
+        );
+        if let Some(first) = previous {
+            assert_eq!(stdout, first);
+        }
+        previous = Some(stdout);
+        let cache = p.0.join("cache/std/pkgs");
+        assert!(cache.join("math__numbers").is_dir());
+        assert!(!cache.join("fs__file").exists());
+        assert!(!cache.join("sync__thread").exists());
+    }
+}

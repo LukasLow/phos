@@ -198,3 +198,34 @@ fn stdlib_bounds_are_checked_in_entries_and_reexported_files() {
         assert_eq!(out.stdout, b"11\n");
     }
 }
+
+#[test]
+fn migrated_offline_catalogue_matches_visible_modules_and_ignores_dev_fixtures() {
+    let p = Project::new("stdlib-catalogue");
+    p.write(
+        "lib/web/http/__init__.phos",
+        "def status() -> Int:\n    return 200\n",
+    );
+    p.write("lib/web/http/.dev/tests/__init__.phos", "broken");
+    p.write("lib/web/http/.dev/sample.phos", "broken");
+    p.write("lib/web/http/bench.phos", "broken");
+    p.write("lib/web/.dev/__init__.phos", "broken");
+    p.write("lib/web/planned/TODO.md", "planned");
+    p.write(
+        "lib/web/url.phos",
+        "def name() -> Str:\n    return \"url\"\n",
+    );
+    let names = phos::stdlib_loader::available_std_packages(&p.0.join("lib"));
+    assert_eq!(
+        names,
+        ["web__http".to_owned(), "web__url".to_owned()].into()
+    );
+    assert!(!p.0.join("cache").exists());
+    p.write(
+        "main.phos",
+        "import web:http\n\ndef main():\n    print(http:status())\n",
+    );
+    let out = p.invoke_with_lib("run", &["main.phos"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"200\n");
+}

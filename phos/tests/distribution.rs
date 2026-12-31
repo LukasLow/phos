@@ -74,3 +74,37 @@ fn runtime_is_independent_of_the_working_directory() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"42\n");
 }
+
+#[test]
+fn migrated_stdlib_override_is_explicit_and_never_uses_cwd_by_accident() {
+    let p = Project::new("override-cwd");
+    p.write(
+        "stdlib/demo/numbers.phos",
+        "def answer() -> Int:\n    return 42\n",
+    );
+    p.write(
+        "main.phos",
+        "import demo:numbers\n\ndef main():\n    print(numbers:answer())\n",
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_phos"));
+    command
+        .current_dir(&p.0)
+        .env_remove("PHOS_STDLIB")
+        .env("PHOS_HOME", p.0.join("home"))
+        .args(["run", "main.phos"]);
+    let no_override = command.output().unwrap();
+    assert!(!no_override.status.success(), "{no_override:?}");
+    assert!(String::from_utf8_lossy(&no_override.stderr).contains("demo:numbers"));
+    let out = command
+        .env("PHOS_STDLIB", p.0.join("stdlib"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+    let missing = command
+        .env("PHOS_STDLIB", p.0.join("missing"))
+        .output()
+        .unwrap();
+    assert!(!missing.status.success(), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("PHOS_STDLIB"));
+}

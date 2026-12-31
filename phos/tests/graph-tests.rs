@@ -197,22 +197,30 @@ fn import_origins_are_disjoint_in_graph_and_compiler() {
     p.write("lib/__init__.phos", "def answer() -> Int:\n    return 17\n");
     p.write("lib/client/__init__.phos", "from ..common import answer\n");
     p.write("lib/common.phos", "def answer() -> Int:\n    return 23\n");
+    p.write(
+        "lib/math/numbers.phos",
+        "def answer() -> Int:\n    return 5\n",
+    );
     p.write("math.phos", "def answer() -> Int:\n    return 31\n");
     p.write("api.phos", "def answer() -> Int:\n    return 47\n");
     p.write(
         "main.phos",
         r#"import:
+    math:numbers as numbers
     .math as local
     "math":api as project
     "http":client as db
 import "http" as package
 from "http":client import answer as read
 def main():
-    print(local:answer(), project:answer(), db:answer(), package:answer(), read())
+    print(numbers:answer(), local:answer(), project:answer(), db:answer(), package:answer(), read())
 "#,
     );
-    let data = graph(&p, &["main.phos", "--json"]);
+    let out = p.invoke_with_lib("mod graph", &["main.phos", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let data = String::from_utf8(out.stdout).unwrap();
     for expected in [
+        r#""kind":"stdlib","path":"math:numbers""#,
         "math.phos",
         "api.phos",
         "lib/client/__init__.phos",
@@ -221,11 +229,13 @@ def main():
     ] {
         assert!(data.contains(expected), "{data}");
     }
-    assert!(graph(&p, &["api.phos", "--reverse"]).contains("main.phos"));
+    let reverse = p.invoke_with_lib("mod graph", &["api.phos", "--reverse"]);
+    assert!(reverse.status.success(), "{reverse:?}");
+    assert!(String::from_utf8_lossy(&reverse.stdout).contains("main.phos"));
     for profile in ["dev", "prod"] {
-        let out = p.invoke("run", &["main.phos", "-p", profile]);
+        let out = p.invoke_with_lib("run", &["main.phos", "-p", profile]);
         assert!(out.status.success(), "{out:?}");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "31 47 23 17 23\n");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "5 31 47 23 17 23\n");
     }
 }
 
