@@ -175,3 +175,9 @@ def main(command):
         check_docs()
     elif command == "stdlib":
         check_stdlib(Path("stdlib"), [Path(p) for p in json.loads(plan.read_text())])
+    else:
+        raise SystemExit(f"unknown CI command {command}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
