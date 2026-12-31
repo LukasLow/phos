@@ -101,3 +101,66 @@ fn rejects_invalid_import_forms() {
         );
     }
 }
+
+#[test]
+fn direct_wide_header_prepass_uses_actual_forward_signature_and_validates_body() {
+    use phos::ast::{Expr, Item, Stmt, WideIntKind};
+    let src = concat!(
+        "def main():\n",
+        "    show(1, -2)\n",
+        "\n# comment before provider\n",
+        "def show(\n",
+        "    first I256,\n",
+        "    second I256!read\n",
+        "):\n",
+        "    print(first, second)\n",
+    );
+    let program = lex(src, "test.phos")
+        .and_then(|tokens| parse(tokens, "test.phos"))
+        .unwrap();
+    let Item::Fn(main) = &program.items[0] else {
+        panic!("main")
+    };
+    let Stmt::Expr {
+        expr: Expr::Call { args, .. },
+        ..
+    } = &main.body[0]
+    else {
+        panic!("call")
+    };
+    assert!(
+        matches!(&args[0].value, Expr::WideInt(WideIntKind::I256, decimal, _) if decimal == "1")
+    );
+    assert!(
+        matches!(&args[1].value, Expr::WideInt(WideIntKind::I256, decimal, _) if decimal == "-2")
+    );
+    for invalid in [
+        "def main():\n    show(1)\n\ndef show(value U256):\n    if true:\n        print(value)\n",
+        "def main():\n    show(1)\n\ndef show(value U256):\n    print(value\n",
+        "def main():\n    show(1)\n\ndef show(value U256):\n    print(value)\n\ndef show(value U256):\n    print(value)\n",
+        "def main():\n    show(1)\n\ndef show(value U256):\n    print(value)\n\nCOUNT := 1\n",
+        "def main():\n    show(1)\n\ndef show(value U256):\n    print(value)\n\ndef other():\n    print(f\"{show(1)}\")\n",
+    ] {
+        assert!(
+            lex(invalid, "test.phos")
+                .and_then(|tokens| parse(tokens, "test.phos"))
+                .is_err(),
+            "{invalid}"
+        );
+    }
+    let ordinary = "def main():\n    show(1)\n\ndef show(value Int):\n    print(value)\n";
+    let program = lex(ordinary, "test.phos")
+        .and_then(|tokens| parse(tokens, "test.phos"))
+        .unwrap();
+    let Item::Fn(main) = &program.items[0] else {
+        panic!("main")
+    };
+    let Stmt::Expr {
+        expr: Expr::Call { args, .. },
+        ..
+    } = &main.body[0]
+    else {
+        panic!("call")
+    };
+    assert!(matches!(args[0].value, Expr::Int(1, _)));
+}

@@ -903,6 +903,7 @@ impl Codegen {
     fn infer_expr_type_raw(&self, expr: &Expr) -> Option<TypeExpr> {
         let sp = expr.span();
         match expr {
+            Expr::WideInt(kind, _, span) => Some(kind.ty(*span)),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],
@@ -2561,6 +2562,18 @@ impl Codegen {
             return;
         };
 
+        // The standalone wide-signature validator proves an exact same-kind
+        // terminal identifier or direct owned decimal literal. Only a read-borrowed result needs an explicit
+        // independent owned materialization; no language-wide Copy/Clone rule.
+        if r.attach.is_none()
+            && WideIntKind::from_type(&r.ty).is_some()
+            && let Expr::Ident(name, _) = v
+            && self.lookup_var_mode(name) == VarMode::BorrowRead
+        {
+            self.emit_line(span, &format!("return (*{name}).clone();"));
+            return;
+        }
+
         if matches!(r.attach, Some(AttachKind::Read | AttachKind::Mut)) {
             if r.attach == Some(AttachKind::Read)
                 && let Expr::OrElse {
@@ -3473,6 +3486,9 @@ impl Codegen {
                         "U32" => "u32".to_string(),
                         "U64" => "u64".to_string(),
                         "U128" => "u128".to_string(),
+                        name if WideIntKind::from_name(name).is_some() => {
+                            format!("{}::{name}", self.prelude_path())
+                        }
                         "Usize" => "usize".to_string(),
                         "F32" => "f32".to_string(),
                         "List" | "list" => "Vec".to_string(),
@@ -3700,6 +3716,9 @@ impl Codegen {
             }
             Expr::Cast(e, t) => format!("{}::from({})", t, self.lower_expr(e)),
             Expr::Int(v, _) => v.to_string(),
+            Expr::WideInt(kind, decimal, _) => {
+                format!("{prelude}::{}::from_decimal({decimal:?})", kind.name())
+            }
             Expr::Float(v, _) => {
                 let s = format!("{v}");
                 if s.contains('.') { s } else { format!("{s}.0") }
@@ -3800,6 +3819,17 @@ impl Codegen {
                 }
             }
             Expr::Unary { op, expr, .. } => {
+                if *op == UnaryOp::Neg
+                    && let Expr::Ident(name, _) = expr.as_ref()
+                    && let Some(kind) = self
+                        .lookup_var_type(name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                    && kind.signed()
+                {
+                    let arg = self.lower_call_arg(expr, Some(ParamPass::BorrowRead));
+                    return format!("{prelude}::{}::neg_checked({arg})", kind.name());
+                }
                 let op_s = match op {
                     UnaryOp::Neg if matches!(expr.as_ref(), Expr::Int(..)) => "-",
                     UnaryOp::Neg => {
@@ -3812,6 +3842,74 @@ impl Codegen {
             Expr::Binary {
                 op, left, right, ..
             } => {
+                if let Some((operator, left_name, count)) = expr.direct_wide_shift()
+                    && let Some(kind) = self
+                        .lookup_var_type(left_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                {
+                    let distance = if let Some(value) = count.wide_shift_literal_distance() {
+                        format!("{value}u128")
+                    } else {
+                        self.lower_expr(count)
+                    };
+                    let operand = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                    return format!(
+                        "{prelude}::{}::shift_checked({operand}, {distance}, {})",
+                        kind.name(),
+                        operator == BinaryOp::Shl
+                    );
+                }
+                if let Some((operator, left_name, right_name)) = expr.direct_wide_binary()
+                    && let Some(kind) = self
+                        .lookup_var_type(left_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                    && self
+                        .lookup_var_type(right_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                        == Some(kind)
+                {
+                    let method = match operator {
+                        BinaryOp::Add => "add_checked",
+                        BinaryOp::Sub => "sub_checked",
+                        BinaryOp::Mul => "mul_checked",
+                        BinaryOp::FloorDiv => "quotient_checked",
+                        BinaryOp::Rem => "remainder_checked",
+                        BinaryOp::BitAnd => "bit_and",
+                        BinaryOp::BitOr => "bit_or",
+                        BinaryOp::BitXor => "bit_xor",
+                        _ => unreachable!("checked direct wide operation"),
+                    };
+                    let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                    let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));
+                    return format!("{prelude}::{}::{method}({l}, {r})", kind.name());
+                }
+                if let Some((operator, left_name, right_name)) = expr.direct_comparison()
+                    && let Some(kind) = self
+                        .lookup_var_type(left_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                    && self
+                        .lookup_var_type(right_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                        == Some(kind)
+                {
+                    let method = match operator {
+                        BinaryOp::Eq => "is_eq",
+                        BinaryOp::Ne => "is_ne",
+                        BinaryOp::Lt => "is_lt",
+                        BinaryOp::Le => "is_le",
+                        BinaryOp::Gt => "is_gt",
+                        BinaryOp::Ge => "is_ge",
+                        _ => unreachable!("checked direct comparison"),
+                    };
+                    let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                    let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));
+                    return format!("{prelude}::{}::compare({l}, {r}).{method}()", kind.name());
+                }
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
                     && (is_none_literal(left) || is_none_literal(right))
                 {

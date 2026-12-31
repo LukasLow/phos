@@ -144,15 +144,20 @@ type Signature = (Vec<Option<String>>, Option<String>);
 struct State<'a> {
     file: &'a str,
     functions: &'a HashMap<String, Signature>,
+    wide_functions: &'a HashMap<String, crate::parser::WideSignature>,
     types: HashMap<String, String>,
+    wide_values: HashMap<String, WideIntKind>,
+    wide_shift_counts: HashMap<String, &'static str>,
     constants: HashMap<String, Expr>,
     lengths: HashMap<String, usize>,
     guards: HashSet<Bound>,
     length_aliases: HashMap<String, String>,
     changed: HashSet<String>,
     ret: Option<String>,
+    wide_ret: Option<WideIntKind>,
     loops: usize,
     trial: bool,
+    wide_signature_module: bool,
 }
 pub fn check<'a>(
     program: &mut Program,
@@ -160,6 +165,9 @@ pub fn check<'a>(
     deps: impl Iterator<Item = (&'a str, &'a Program)>,
 ) -> Result<()> {
     let _timing = crate::timings::span("type-analysis");
+    crate::parser::validate_signature_module(program, file)?;
+    let wide_signature_module = crate::parser::has_wide_signature(program);
+    let wide_functions = crate::parser::wide_signatures(program, file)?;
     let mut functions = HashMap::new();
     let mut collect = |prefix: &str, p: &Program| {
         for item in &p.items {
@@ -194,10 +202,19 @@ pub fn check<'a>(
             let mut state = State {
                 file,
                 functions: &functions,
+                wide_functions: &wide_functions,
                 ret: f.ret.as_ref().and_then(|r| numeric(&r.ty)),
+                wide_ret: f
+                    .ret
+                    .as_ref()
+                    .filter(|r| r.attach.is_none())
+                    .and_then(|r| WideIntKind::from_type(&r.ty)),
                 types: HashMap::new(),
+                wide_values: HashMap::new(),
+                wide_shift_counts: HashMap::new(),
                 constants: program.constants.clone(),
                 trial: false,
+                wide_signature_module,
                 lengths: HashMap::new(),
                 guards: HashSet::new(),
                 length_aliases: HashMap::new(),
@@ -209,6 +226,11 @@ pub fn check<'a>(
                 if let Some(t) = p.ty.as_ref().and_then(numeric) {
                     state.types.insert(p.name.clone(), t);
                 }
+                if wide_signature_module
+                    && let Some(kind) = p.ty.as_ref().and_then(WideIntKind::from_type)
+                {
+                    state.wide_values.insert(p.name.clone(), kind);
+                }
             }
             state.block(&mut f.body)?;
         }
@@ -219,6 +241,7 @@ pub fn check<'a>(
 impl State<'_> {
     fn invalidate(&mut self, n: &str) {
         self.lengths.remove(n);
+        self.wide_shift_counts.remove(n);
         self.guards.retain(|proof| proof.survives(n));
         self.length_aliases
             .retain(|alias, list| alias != n && !affected(list, n));
@@ -233,6 +256,7 @@ impl State<'_> {
         }
         self.constants.remove(n);
         self.types.remove(n);
+        self.wide_values.remove(n);
         if let Some(t) = t {
             self.types.insert(n.into(), t);
         }
@@ -429,9 +453,128 @@ impl State<'_> {
                 Stmt::Bind {
                     name, ty, value, ..
                 } => {
+                    // Wide literals never enter the primitive numeric context
+                    // or its u128 arithmetic. Recheck the parser's exact type
+                    // and canonical decimal before ordinary lowering.
+                    if let Expr::WideInt(kind, decimal, span) = value {
+                        let (negative, digits) = decimal
+                            .strip_prefix('-')
+                            .map_or((false, decimal.as_str()), |s| (true, s));
+                        if !matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path == &[kind.name()] && args.is_empty())
+                            || kind.literal(digits, negative).as_ref() != Some(decimal)
+                        {
+                            return Err(self.error(
+                                *span,
+                                "Ungültige lokale I256/U256- bis I4096/U4096-Literalbindung.",
+                            ));
+                        }
+                        let kind = *kind;
+                        self.bind(name, None, value);
+                        self.wide_values.insert(name.clone(), kind);
+                        continue;
+                    }
+                    if let Some(kind) = ty.as_ref().and_then(WideIntKind::from_type) {
+                        if let Some((_, left, right)) = value.direct_wide_shift() {
+                            let count_ok = match right {
+                                Expr::Ident(name, _) => {
+                                    self.wide_shift_counts.get(name).is_some_and(|count_ty| {
+                                        self.types
+                                            .get(name)
+                                            .is_some_and(|actual| actual.as_str() == *count_ty)
+                                    })
+                                }
+                                _ => right
+                                    .wide_shift_literal_distance()
+                                    .is_some_and(|count| count < kind.width()),
+                            };
+                            if self.wide_values.get(left) != Some(&kind) || !count_ok {
+                                return Err(self.error(
+                                    right.span(),
+                                    &format!(
+                                        "Ungültiger Shift-Abstand oder Operand für {}.",
+                                        kind.name()
+                                    ),
+                                ));
+                            }
+                            self.bind(name, None, value);
+                            self.wide_values.insert(name.clone(), kind);
+                            continue;
+                        }
+                        if value.direct_wide_binary().is_some_and(|(_, left, right)| {
+                            self.wide_values.get(left) == Some(&kind)
+                                && self.wide_values.get(right) == Some(&kind)
+                        }) || (kind.signed()
+                            && value
+                                .direct_negated_identifier()
+                                .is_some_and(|name| self.wide_values.get(name) == Some(&kind)))
+                        {
+                            self.bind(name, None, value);
+                            self.wide_values.insert(name.clone(), kind);
+                            continue;
+                        }
+                        // Only the independently validated standalone signature
+                        // module may materialize an explicitly typed call result.
+                        if self.wide_signature_module && matches!(value, Expr::Call { .. }) {
+                            self.expr(value, None)?;
+                            self.bind(name, None, value);
+                            self.wide_values.insert(name.clone(), kind);
+                            continue;
+                        }
+                        return Err(self.error(
+                            value.span(),
+                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral, eine geprüfte Funktionsrückgabe oder direkte gleichartige Operanden für +, -, *, //, %, &, | oder ^, bzw. ein direktes vorzeichenbehaftetes Negationsargument.",
+                        ));
+                    }
+                    // Only the explicit Bool binding can consume a newly
+                    // established same-kind wide comparison. Do not feed
+                    // these values into scalar numeric context or coercion.
+                    if matches!(ty, Some(TypeExpr::Named { path, args, .. }) if path == &["Bool"] && args.is_empty())
+                        && let Some((_, left, right)) = value.direct_comparison()
+                        && self
+                            .wide_values
+                            .get(left)
+                            .is_some_and(|kind| self.wide_values.get(right) == Some(kind))
+                    {
+                        self.bind(name, None, value);
+                        continue;
+                    }
+                    let alias_kind = if ty.is_none()
+                        && let Expr::Attach {
+                            expr,
+                            kind: AttachKind::Read,
+                            ..
+                        } = value
+                    {
+                        ident(expr).and_then(|n| self.wide_values.get(n)).copied()
+                    } else {
+                        None
+                    };
+                    let count_type = ty
+                        .as_ref()
+                        .and_then(TypeExpr::wide_shift_count_type)
+                        .filter(|count_type| {
+                            value.wide_shift_count_initializer(&|prior| {
+                                self.wide_shift_counts.get(prior) == Some(count_type)
+                                    && self
+                                        .types
+                                        .get(prior)
+                                        .is_some_and(|actual| actual.as_str() == *count_type)
+                            })
+                        });
                     let expected = ty.as_ref().and_then(numeric);
                     let t = self.expr(value, expected.as_deref())?;
                     self.bind(name, expected.or(t), value);
+                    if let Some(count_type) = count_type
+                        && self
+                            .types
+                            .get(name)
+                            .is_some_and(|actual| actual.as_str() == count_type)
+                    {
+                        self.wide_shift_counts.insert(name.clone(), count_type);
+                    }
+                    if let Some(kind) = alias_kind {
+                        self.wide_values.insert(name.clone(), kind);
+                    }
                     if ty.is_none() && constant_name(name) && literal(value) {
                         self.constants.insert(name.clone(), value.clone());
                     }
@@ -472,7 +615,22 @@ impl State<'_> {
                     }
                 }
                 Stmt::Return { value: Some(e), .. } => {
-                    self.expr(e, self.ret.clone().as_deref())?;
+                    if let Expr::WideInt(kind, decimal, span) = e {
+                        let (negative, digits) = decimal
+                            .strip_prefix('-')
+                            .map_or((false, decimal.as_str()), |s| (true, s));
+                        if !self.wide_signature_module
+                            || self.wide_ret != Some(*kind)
+                            || kind.literal(digits, negative).as_ref() != Some(decimal)
+                        {
+                            return Err(self.error(
+                                *span,
+                                "Ungültige I256/U256- bis I4096/U4096-Literalrückgabe.",
+                            ));
+                        }
+                    } else {
+                        self.expr(e, self.ret.clone().as_deref())?;
+                    }
                 }
                 Stmt::ComptimeIf {
                     branches,
@@ -642,6 +800,26 @@ impl State<'_> {
     }
     fn expr(&mut self, e: &mut Expr, expected: Option<&str>) -> Result<Option<String>> {
         let span = e.span();
+        if let Expr::Binary { left, right, .. } = e
+            && [left.as_ref(), right.as_ref()].iter().any(|operand| {
+                ident(operand).is_some_and(|name| self.wide_values.contains_key(name))
+            })
+        {
+            return Err(self.error(span,
+                "I256/U256 bis I4096/U4096: Vergleiche nur in expliziter Bool-Bindung, +, -, *, //, %, &, |, ^ nur in expliziter gleichartiger Bindung mit direkten gleichartigen Operanden."));
+        }
+        if let Expr::Unary { expr, .. } = e
+            && ident(expr).is_some_and(|name| self.wide_values.contains_key(name))
+        {
+            return Err(self.error(span,
+                "I256/U256 bis I4096/U4096: Negation nur bei vorzeichenbehafteten Bezeichnern in expliziter gleichartiger Bindung."));
+        }
+        if matches!(e, Expr::WideInt(..)) {
+            return Err(self.error(
+                span,
+                "I256/U256 bis I4096/U4096 sind nur für direkte lokale Literalbindungen verfügbar.",
+            ));
+        }
         if let Expr::Ident(n, _) = e
             && let Some(v) = self.constants.get(n)
         {
@@ -758,7 +936,28 @@ impl State<'_> {
             Expr::Call { callee, args, .. } => {
                 self.expr(callee, None)?;
                 let sig = self.signature(callee).cloned();
+                let wide_sig = match callee.as_ref() {
+                    Expr::Ident(name, _) => self.wide_functions.get(name),
+                    _ => None,
+                }
+                .filter(|signature| signature.parameters.len() == args.len());
                 for (i, a) in args.iter_mut().enumerate() {
+                    if let Expr::WideInt(actual, decimal, literal_span) = &a.value {
+                        let (negative, digits) = decimal
+                            .strip_prefix('-')
+                            .map_or((false, decimal.as_str()), |s| (true, s));
+                        if a.name.is_some()
+                            || wide_sig.and_then(|signature| signature.parameters.get(i))
+                                != Some(actual)
+                            || actual.literal(digits, negative).as_ref() != Some(decimal)
+                        {
+                            return Err(self.error(
+                                *literal_span,
+                                "Ungültiges direktes I256/U256- bis I4096/U4096-Literalargument.",
+                            ));
+                        }
+                        continue;
+                    }
                     let dst = sig
                         .as_ref()
                         .and_then(|s| s.0.get(i))

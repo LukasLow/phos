@@ -2,6 +2,7 @@ use super::*;
 
 impl Parser<'_> {
     pub(super) fn parse_postfix(&mut self) -> Result<Expr, PhosError> {
+        let primary_start = self.pos;
         let mut expr = self.parse_primary()?;
         loop {
             if let Expr::Ident(ref mod_name, mspan) = expr
@@ -42,6 +43,19 @@ impl Parser<'_> {
                     span,
                 };
             } else if self.eat(&TokenKind::LParen) {
+                // A literal context belongs only to a syntactically direct,
+                // unqualified callee in a validated isolated header set.
+                let wide_callee = if self.pos == primary_start + 2 && self.wide_locals.is_some() {
+                    match &expr {
+                        Expr::Ident(name, _) => self
+                            .wide_call_signatures
+                            .get(name)
+                            .map(|signature| signature.parameters.clone()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 let mut args = Vec::new();
                 while !self.check(&TokenKind::RParen) && !self.check(&TokenKind::Eof) {
                     if let TokenKind::Ident(_) = &self.peek().kind
@@ -57,7 +71,16 @@ impl Parser<'_> {
                             span,
                         });
                     } else {
-                        let val = self.parse_expr()?;
+                        let val = if let Some(kind) = wide_callee
+                            .as_ref()
+                            .and_then(|params| params.get(args.len()))
+                            .copied()
+                            && let Some(literal) = self.try_wide_call_literal(kind)?
+                        {
+                            literal
+                        } else {
+                            self.parse_expr()?
+                        };
                         let span = val.span();
                         args.push(CallArg {
                             name: None,
@@ -172,14 +195,8 @@ impl Parser<'_> {
                             column(t.span.col_end),
                         );
                     }
-                    let mut parser = Parser {
-                        tokens,
-                        pos: 0,
-                        file: self.file,
-                        current_foreign: None,
-                        in_test: self.in_test,
-                        dotted_paths: Vec::new(),
-                    };
+                    let mut parser = Parser::new(tokens, self.file);
+                    parser.in_test = self.in_test;
                     parts.push(parser.parse_expr()?);
                     parser.expect(&TokenKind::Newline, "Ende der Interpolation")?;
                     rest = next;
@@ -187,6 +204,11 @@ impl Parser<'_> {
                 parts.push(Expr::Str(rest.into(), tok.span));
                 Ok(Expr::Format(parts, tok.span))
             }
+            TokenKind::WideDecimal(_) => Err(PhosError::new(
+                self.file,
+                tok.span,
+                "Ungültige Ganzzahl oberhalb U128: benötigt eine explizite lokale Literalbindung I256/U256 bis I4096/U4096.",
+            )),
             TokenKind::Int(v) => {
                 self.bump();
                 self.number(v.to_string(), tok.span)

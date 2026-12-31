@@ -29,6 +29,127 @@ Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auc
 
 Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
 
+### Lokale breite Ganzzahlwerte mit fester Bitbreite
+
+`I256`, `U256`, `I512`, `U512`, `I1024`, `U1024`, `I2048`, `U2048`,
+`I4096` und `U4096` sind eigenständige, nicht automatisch kopierende Werte. Der
+begrenzte lokale Umfang erlaubt explizit typisierte Dezimalliterale
+und direkte Ausgabe, einschließlich lokaler unveränderlicher `!read`-Aliase,
+in gewöhnlichen freien parameterlosen Funktionen ohne Rückgabewert. Die Bindungen stehen auf der direkten Anweisungsebene; einfache
+skalare Bindungen und Ausdrücke behalten dort die gewöhnliche Prüfung.
+
+```phos
+def main():
+    wide U256 := 340282366920938463463374607431768211456
+    signed I256 := -1
+    print(wide, signed)
+    view := wide!read
+    print(view, wide!read)
+```
+
+Bei Bitbreite N ist der vorzeichenbehaftete Bereich −2^(N−1) bis
+2^(N−1)−1, der vorzeichenlose Bereich 0 bis 2^N−1. Die Dezimaldarstellung
+ist exakt; negative vorzeichenlose Literale
+(auch −0) und Werte außerhalb des Bereichs sind Übersetzungsfehler. Ein
+vorzeichenbehaftetes −0 ergibt 0. Ungetypte Literale oberhalb U128 sind nicht
+zulässig. Im lokalen Literalmodus darf ein `!read`-Alias direkt ausgegeben,
+erneut unveränderlich gelesen oder für den unten beschriebenen Vergleich
+verwendet werden. In einem eigenständigen Modul mit ausschließlich flachen
+freien Funktionen sind direkte positionale Aufrufe mit exakt gleichem breitem
+Typ verfügbar. Sowohl `value U256` als auch `value U256!read` sind unveränderliche
+Ausleihen. Alle Parameter einer solchen Signatur haben denselben breiten Typ;
+weitere Funktionen im Modul sind parameterlos und ohne Rückgabewert. Eine
+Rückgabe eines bekannten Bezeichners desselben Typs oder eines unmittelbar
+typisierten Dezimalliterals als letzte Anweisung ist ein eigenständiger
+Wert, der direkt in einer explizit typisierten lokalen Bindung aufgenommen wird. Das Modul darf
+zunächst weder Importe enthalten noch selbst importiert werden, und enthält
+keine weiteren Deklarations-, API-, Test- oder Kompilierzeitblöcke. Der Aufruf
+verwendet bereits typisierte lokale Werte, unveränderliche Aliase oder direkte
+positionale Dezimalliterale. Bei einem direkt benannten Aufruf wird jedes
+Literal im exakten Parametertyp geprüft (auch bei einer später deklarierten
+Funktion); der temporäre Wert wird für den Aufruf unveränderlich ausgeliehen.
+Erlaubt sind ein einzelnes Literal mit optionalem Minus und keine benannten,
+angehängten, geklammerten oder zusammengesetzten Literalargumente. Indirekte
+Aufrufe und allgemeine Signaturen sind noch nicht verfügbar.
+
+```phos
+def identity(value U256!read) -> U256:
+    return value
+
+def main():
+    original U256 := 340282366920938463463374607431768211456
+    saved U256 := identity(original)
+    direct U256 := identity(340282366920938463463374607431768211456)
+    print(original, saved, direct)
+```
+
+Die sechs Vergleiche `==`, `!=`, `<`, `<=`, `>` und `>=` sind
+in beiden flachen Modi über eine explizite lokale `Bool`-Bindung zweier
+bereits typisierter gleichartiger Bezeichner verfügbar. Beide Werte werden
+unveränderlich gelesen; auch bestehende `!read`-Aliase und Parameter dürfen
+verglichen werden. Unterschiedliche Bitbreiten oder Vorzeichenarten,
+ungetypte Ergebnisse, Literale als Vergleichsoperanden und verschachtelte
+Vergleiche, Aufrufe oder Bedingungen sind hier nicht verfügbar.
+
+```phos
+def main():
+    first I256 := -18446744073709551616
+    second I256 := -18446744073709551615
+    view := second!read
+    lower Bool := first < view
+    print(lower, first, second)
+```
+
+Addition, Subtraktion, Multiplikation, Ganzzahldivision (//) und Rest (%) zweier gleichartiger, bereits typisierter direkter
+Bezeichner sind in beiden flachen Modi über eine neue explizit gleichartig
+typisierte Bindung verfügbar. Die Operanden werden unveränderlich gelesen
+und bleiben verfügbar; das Ergebnis ist ein eigenständiger Wert. Über- und
+Unterlauf dynamischer Operationen beenden das Programm in Dev und Prod
+mit einem Fehler. Die Negation eines direkten vorzeichenbehafteten Bezeichners
+ist ebenso in einer expliziten gleichartigen Bindung verfügbar; das Negieren
+des kleinsten vorzeichenbehafteten Wertes führt zum Überlauf. Vorzeichenlose
+Negation ist nicht verfügbar. Ganzzahldivision schneidet Richtung null ab;
+der Rest trägt das Vorzeichen des Dividenden. Nullteiler und der Fall
+kleinster vorzeichenbehafteter Wert mit -1 führen bei Division und Rest
+zu einem Laufzeitfehler. Literale als Operanden werden zunächst separat typisiert.
+
+```phos
+def main():
+    first U256 := 18446744073709551615
+    second U256 := 1
+    view := second!read
+    total U256 := first + view
+    difference U256 := total - second
+    print(total, difference, first, second)
+```
+
+Die bitweisen Operatoren &, | und ^ sind für direkte gleichartige
+Bezeichner in expliziten gleichartigen Bindungen verfügbar. Vorzeichenbehaftete
+Werte folgen dem logischen Zweierkomplement-Bitmuster der deklarierten Breite,
+ohne daraus ein Speicherlayout oder eine ABI abzuleiten.
+
+Direkte Verschiebungen << und >> verwenden einen vorher gebundenen
+gleichartigen breiten Bezeichner links und ein ganzzahliges Abstandsliteral
+oder eine vorher explizit mit Int, I8–I128, U8–U128 oder Usize typisierte
+und durch ein direktes Ganzzahlliteral oder einen gewöhnlich geprüften
+skalaren Ausdruck mit `+`, `-` oder `*` initialisierte lokale Variable rechts.
+Dessen Blätter sind Ganzzahlliterale oder frühere nachweisbare lokale
+Abstände desselben nativen Typs; ein direktes Übernehmen eines solchen
+Abstands ist ebenfalls möglich. Die gewöhnlichen skalaren Überlaufprüfungen
+bleiben bestehen.
+Der Abstand muss nichtnegativ und kleiner als die deklarierte Bitbreite
+sein; ungültige Literale werden früh abgelehnt, Variablen zur Laufzeit
+geprüft, auch beim Verschieben von null. Links wird auf die deklarierte
+Breite abgeschnitten, rechts wird bei vorzeichenbehafteten Werten das
+Vorzeichen erweitert, sonst mit null aufgefüllt. Der Ergebniswert muss
+direkt mit demselben breiten Typ gebunden werden. Aufruf-, inferierte oder
+zusammengesetzte Abstände und weitere Ausdruckskontexte bleiben ausgeschlossen.
+
+Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,
+weitere Arithmetik, variable Breiten und Fremd-ABI sind für
+diese Werte noch nicht verfügbar. Es gibt keine Zusage
+über Speicherlayout oder automatische Skalarkonvertierung.
+
 ## Texte und Sammlungen
 
 `Str` enthält UTF-8. `Char` bezeichnet ein einzelnes Zeichen. Ein mit `f` eingeleiteter Text setzt Ausdrücke in geschweiften Klammern ein. Dreifache Anführungszeichen erhalten Zeilenumbrüche und Einrückung.
