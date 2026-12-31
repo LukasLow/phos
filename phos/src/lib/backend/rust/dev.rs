@@ -139,7 +139,7 @@ impl Driver {
             let mut cmd = Command::new("rustc");
             cmd.arg("-Coverflow-checks=yes");
             if let Some(opt) = ctx.size_optimization {
-                cmd.arg(opt.rustc_flag());
+                cmd.arg(opt.rustc_flag()).arg("-Cdebug-assertions=yes");
             }
             cmd.arg("--edition=2024")
                 .arg("--error-format=json")

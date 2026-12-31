@@ -4,7 +4,7 @@ use phos::comptime::NativeLto;
 use phos::driver::{BuildStats, CompileError, Driver};
 use std::path::Path;
 
-pub const SKILL: &str = r##"phos build [datei.phos|--file PFAD|projekt[:modul]|.] [-p profil] [--lto off|thin] [-o pfad] [--timings]
+pub const SKILL: &str = r##"phos build [datei.phos|--file PFAD|projekt[:modul]|.] [-p profil] [--lto off|thin] [--opt s|z] [-o pfad] [--timings]
 Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
 Importierte Module behalten die Endung .phos.
 
@@ -27,7 +27,8 @@ Prod-Zielen verwenden build und run standardmäßig ThinLTO. --lto thin wählt
 denselben Cacheeintrag wie der Standard. --lto off deaktiviert die Optimierung
 zur Linkzeit. Ohne --opt bleibt die Prod-Optimierungsstufe 3.
 --opt s oder z setzt die native Rust-Größenoptimierung unabhängig vom Profil
-und von LTO; Überlaufprüfungen bleiben aktiv. Die Option garantiert keine
+und von LTO; Überlaufprüfungen und profilabhängige Rust-Debug-Assertions
+bleiben unverändert. Die Option garantiert keine
 kleinere Datei. Ausgaben für fremde Ziele oder WASM unterstützt sie nicht.
 Bibliotheksziele und andere Profile akzeptieren keine explizite --lto-Option.
 Zu den Phasenzeiten siehe phos skill check."##;

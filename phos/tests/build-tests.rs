@@ -262,6 +262,64 @@ PATH="$ORIGINAL_PATH" exec rustc "$@"
 }
 
 #[test]
+fn native_size_optimization_preserves_profile_debug_assertions() {
+    let p = Project::new("native-size-debug-assertions");
+    p.write(
+        "helper.phos",
+        "def!rs flag() -> Bool:\n    return rs() -> Bool { cfg!(debug_assertions) }\n",
+    );
+    p.write(
+        "main.phos",
+        r#"import .helper
+
+def!rs flag() -> Bool:
+    return rs() -> Bool { cfg!(debug_assertions) }
+
+def main():
+    print(flag(), helper:flag())
+"#,
+    );
+    for (profile, expected) in [
+        ("dev", "true true\n"),
+        ("staging", "true true\n"),
+        ("prod", "false false\n"),
+    ] {
+        let base = p.invoke("run", &["main.phos", "-p", profile]);
+        assert!(base.status.success(), "{profile}: {base:?}");
+        assert_eq!(base.stdout, expected.as_bytes(), "{profile}");
+        for opt in ["s", "z"] {
+            let out = p.invoke("run", &["main.phos", "-p", profile, "--opt", opt]);
+            assert!(out.status.success(), "{profile} {opt}: {out:?}");
+            assert_eq!(out.stdout, base.stdout, "{profile} {opt}");
+        }
+    }
+}
+
+#[test]
+fn native_size_options_build_libraries_and_keep_checked_overflow() {
+    let p = Project::new("native-size-library-overflow");
+    p.write("lib.phos", "def answer() -> Int:\n    return 42\n");
+    p.write(
+        "main.phos",
+        "def main():\n    value I8 := 127\n    print(value + 1)\n",
+    );
+    for profile in ["dev", "prod"] {
+        for opt in ["s", "z"] {
+            let args = ["lib.phos", "-p", profile, "--opt", opt];
+            let artifact = build(&p, &args, false);
+            assert_eq!(artifact.extension().unwrap(), "rlib");
+            assert_eq!(artifact, build(&p, &args, true));
+            let out = p.invoke("run", &["main.phos", "-p", profile, "--opt", opt]);
+            assert_eq!(out.status.code(), Some(1), "{profile} {opt}: {out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Überlauf"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_size_options_reject_invalid_unsupported_and_external_targets() {
     let p = Project::new("native-size-invalid");
     p.write("main.phos", "def main():\n    print(1)\n");
@@ -392,7 +450,8 @@ fn native_size_flags_and_lto_are_independent_with_warm_artifact_reuse() {
             }
             let level = opt.unwrap_or(if profile == "prod" { "3" } else { "0" });
             let thin = effective_lto == Some("thin");
-            let runtime_cold = runtime_flags.insert((level, thin));
+            let debug_explicit = opt.is_some() && profile != "prod";
+            let runtime_cold = runtime_flags.insert((level, thin, debug_explicit));
             let runtime = commands
                 .lines()
                 .find(|line| line.contains("--crate-name=phos_runtime"));
@@ -408,6 +467,11 @@ fn native_size_flags_and_lto_are_independent_with_warm_artifact_reuse() {
                     "{line}"
                 );
                 assert_eq!(line.contains("-Cembed-bitcode=yes"), thin, "{line}");
+                assert_eq!(
+                    line.contains("-Cdebug-assertions=yes"),
+                    debug_explicit,
+                    "{line}"
+                );
                 assert!(!line.contains("-Clto="), "{line}");
             }
             let app: Vec<_> = commands
@@ -430,6 +494,11 @@ fn native_size_flags_and_lto_are_independent_with_warm_artifact_reuse() {
                 } else {
                     assert!(!line.contains("opt-level="), "{line}");
                 }
+                assert_eq!(
+                    line.contains("-Cdebug-assertions=yes"),
+                    debug_explicit,
+                    "{line}"
+                );
                 assert_eq!(line.contains("-Clto=thin"), thin, "{line}");
                 assert_eq!(
                     line.contains("-Clto=off"),

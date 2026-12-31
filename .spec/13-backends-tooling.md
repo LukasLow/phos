@@ -70,7 +70,8 @@ Programm zur Verfügung. Der Name `prod` wählt den optimierten Build.
 
 `--opt s` oder `--opt z` wählt bei lokalen nativen `build`- und `run`-Zielen
 Rusts Größenoptimierung, unabhängig von Profil und LTO. Die Einstellungen
-für die Sprache, Überlaufprüfungen, C-Code und Standardwerte bleiben gleich.
+für die Sprache, Überlaufprüfungen, profilabhängige Rust-Debug-Assertions,
+C-Code und Standardwerte bleiben gleich.
 Größenmodi und LTO verwenden passende getrennte Artefaktidentitäten; ohne
 Größenoption bleiben die bisherigen Schlüssel erhalten. Die Optionen sind
 keine Garantie für kleinere Dateien. Fremde Ziele, WASM und externe
