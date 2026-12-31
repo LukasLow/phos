@@ -122,8 +122,12 @@ keine Tests. Entfernte Verträge steuern keine aktiven Tests mehr bei.
 Git-Vorfahren, der lokalen Änderungen und der tatsächlich geladenen
 Quellgraphen einschränken. Der erste begrenzte Modus prüft nur kleine,
 reguläre lokale Projekte mit bereits versionierten Phos-Dateien.
-Bei strukturellen Änderungen, externen oder nicht eindeutig bestimmbaren
-Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
+Eine einzelne neu versionierte gewöhnliche Testdatei auf Projektebene kann
+ebenfalls allein gewählt werden, wenn alle bisherigen Dateien unverändert
+sind, sämtliche Phos-Dateien auf dieser Ebene ohne Imports auskommen und
+der tatsächliche Testgraph jedes gewählten Tests nur seine eigene Datei
+enthält. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
+bestimmbaren Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
 bleibt der vollständige gewählte Umfang
 erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen
 Remote-Tracking-Verweis `refs/remotes/origin/HEAD`. Bei vertrauenswürdig

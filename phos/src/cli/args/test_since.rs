@@ -67,6 +67,7 @@ struct Snapshot {
     index: Tree,
     worktree: Vec<String>,
     changed: BTreeSet<PathBuf>,
+    added: Option<PathBuf>,
 }
 
 pub(super) struct Selection {
@@ -411,7 +412,7 @@ fn plain_manifest(content: &str) -> bool {
     names == 1 && profiles <= 1
 }
 
-fn ordinary_source(source: &str, path: &Path) -> bool {
+fn ordinary_source(source: &str, path: &Path, isolated: bool) -> bool {
     !source.contains('@')
         && lex(source, &path.to_string_lossy()).is_ok_and(|tokens| {
             tokens.iter().all(|token| {
@@ -425,8 +426,49 @@ fn ordinary_source(source: &str, path: &Path) -> bool {
                         | TokenKind::Bang
                         | TokenKind::Format(..)
                 ) && !matches!(&token.kind, TokenKind::Ident(name) if name == "templ")
+                    && (!isolated || !matches!(&token.kind, TokenKind::Import | TokenKind::From))
             })
         })
+}
+
+// A single independent top-level test addition cannot change an old
+// import-free root's resolution. Do not infer this from today's graph alone.
+fn isolated_root(path: &Path) -> bool {
+    if path.components().count() != 1
+        || path.extension().and_then(|ext| ext.to_str()) != Some("phos")
+    {
+        return false;
+    }
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    stem != "main"
+        && stem.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && stem
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn single_addition(base: &Tree, head: &Tree, index: &Tree) -> Result<PathBuf> {
+    if base.len().checked_add(1) != Some(index.len())
+        || !(head.keys().eq(base.keys()) || head.keys().eq(index.keys()))
+        || base
+            .iter()
+            .any(|(path, old)| head.get(path) != Some(old) || index.get(path) != Some(old))
+    {
+        return Err(FALLBACK);
+    }
+    let (path, entry) = index
+        .iter()
+        .find(|(path, _)| !base.contains_key(*path))
+        .ok_or(FALLBACK)?;
+    if entry.mode != "100644"
+        || !isolated_root(path)
+        || head.get(path).is_some_and(|committed| committed != entry)
+    {
+        return Err(FALLBACK);
+    }
+    Ok(path.clone())
 }
 
 #[cfg(unix)]
@@ -515,12 +557,14 @@ impl Snapshot {
         let base_tree = tree(&git(&root, &["ls-tree", "-r", "-z", &base], &[])?, false)?;
         let head_tree = tree(&git(&root, &["ls-tree", "-r", "-z", &head], &[])?, false)?;
         let index = tree(&git(&root, &["ls-files", "--stage", "-z"], &[])?, true)?;
-        if index.is_empty()
-            || base_tree.keys().ne(index.keys())
-            || head_tree.keys().ne(index.keys())
-        {
+        if index.is_empty() {
             return Err(FALLBACK);
         }
+        let added = if base_tree.keys().eq(index.keys()) && head_tree.keys().eq(index.keys()) {
+            None
+        } else {
+            Some(single_addition(&base_tree, &head_tree, &index)?)
+        };
         let flags = git(&root, &["ls-files", "-v", "-z"], &[])?;
         if records(&flags)?.len() != index.len()
             || !records(&flags)?.iter().all(|line| line.starts_with("H "))
@@ -551,7 +595,9 @@ impl Snapshot {
         let mut bytes = 0u64;
         let mut path_bytes = 0usize;
         for (path, entry) in &index {
-            if base_tree[path].mode != entry.mode || head_tree[path].mode != entry.mode {
+            if added.is_none()
+                && (base_tree[path].mode != entry.mode || head_tree[path].mode != entry.mode)
+            {
                 return Err(FALLBACK);
             }
             path_bytes = path_bytes
@@ -565,7 +611,9 @@ impl Snapshot {
             }
             if phos::source::is_source(path) {
                 let content = fs::read_to_string(root.join(path)).map_err(|_| FALLBACK)?;
-                if !ordinary_source(&content, path) {
+                if (added.is_some() && (!isolated_root(path) || entry.mode != "100644"))
+                    || !ordinary_source(&content, path, added.is_some())
+                {
                     return Err(FALLBACK);
                 }
             } else if (path.file_name().is_some_and(|name| name == "phos.toml")
@@ -591,6 +639,15 @@ impl Snapshot {
         }
         let mut changed = BTreeSet::new();
         for ((path, entry), current) in index.iter().zip(&worktree) {
+            if let Some(added) = &added {
+                if &entry.oid != current {
+                    return Err(FALLBACK);
+                }
+                if path == added {
+                    changed.insert(path.clone());
+                }
+                continue;
+            }
             if base_tree[path].oid != head_tree[path].oid
                 || head_tree[path].oid != entry.oid
                 || &entry.oid != current
@@ -613,6 +670,7 @@ impl Snapshot {
             index,
             worktree,
             changed,
+            added,
         })
     }
 }
@@ -643,6 +701,7 @@ pub(super) fn select(
     };
     let mut seen = HashSet::<TestId>::new();
     let mut retained = 0u64;
+    let mut added_verified = false;
     for path in paths {
         let absolute = std::path::absolute(path).map_err(|_| FALLBACK)?;
         if absolute.canonicalize().map_err(|_| FALLBACK)? != absolute {
@@ -666,7 +725,12 @@ pub(super) fn select(
         }
         let mut affected = false;
         let mut bytes = 0u64;
+        let mut input_count = 0usize;
         for (input, content) in inputs {
+            input_count += 1;
+            if snapshot.added.is_some() && (input_count != 1 || input != absolute) {
+                return Err(FALLBACK);
+            }
             if input.canonicalize().map_err(|_| FALLBACK)? != input {
                 return Err(FALLBACK);
             }
@@ -678,6 +742,14 @@ pub(super) fn select(
             }
             affected |= snapshot.changed.contains(relative);
             bytes = bytes.checked_add(content.len() as u64).ok_or(FALLBACK)?;
+        }
+        if let Some(added) = &snapshot.added {
+            if input_count != 1 {
+                return Err(FALLBACK);
+            }
+            if relative == added && !prepared.descriptors().is_empty() {
+                added_verified = true;
+            }
         }
         let mut matched = false;
         for test in prepared.descriptors() {
@@ -703,7 +775,9 @@ pub(super) fn select(
             result.graphs.push((path.clone(), prepared));
         }
     }
-    if Snapshot::observe(root, revision)? != snapshot || files(root).map_err(|_| FALLBACK)? != paths
+    if (snapshot.added.is_some() && !added_verified)
+        || Snapshot::observe(root, revision)? != snapshot
+        || files(root).map_err(|_| FALLBACK)? != paths
     {
         return Err(FALLBACK);
     }

@@ -37,7 +37,10 @@ Exit-Code 1, auch zusammen mit --list.
 
 --since REF prüft betroffene Tests seit dem gemeinsamen Git-Vorfahren
 mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
-kleine lokale Quellgraphen werden eingeschränkt. Bei Unsicherheit bleibt
+kleine lokale Quellgraphen werden eingeschränkt. Eine einzelne neu
+versionierte gewöhnliche Testdatei auf Projektebene kann bei unveränderten
+übrigen Dateien und eindeutig isolierten importfreien Graphen allein gewählt
+werden. Bei Unsicherheit bleibt
 der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
 vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch. In
 GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen

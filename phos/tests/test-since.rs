@@ -680,3 +680,248 @@ fn automatic_affected_tests_verify_github_pr_event_and_checkout() {
     assert_eq!(git(&["status", "--porcelain"]), before);
     assert_eq!(git(&["show-ref"]), refs_before);
 }
+
+#[cfg(unix)]
+#[test]
+fn affected_tests_select_one_isolated_tracked_addition_only() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+
+    let p = Project::new("test-since-addition");
+    let local = Project::new("test-since-addition-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let commit = |message: &str| {
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ]);
+        String::from_utf8(git(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    let invoke = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .arg("test")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let fallback = |base: &str| {
+        for profile in ["dev", "prod"] {
+            let out = invoke(&["-p", profile, "--since", base, "--list", "--explain"]);
+            assert!(out.status.success(), "{out:?}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stdout.contains("old_failed.phos::prior failure#1"),
+                "{out:?}"
+            );
+            assert!(stderr.contains("alle Tests im gewählten Umfang"), "{out:?}");
+        }
+    };
+    let isolated = |base: &str| {
+        let before = (
+            git(&["status", "--porcelain"]),
+            git(&["ls-files", "--stage", "-z"]),
+            git(&["show-ref"]),
+        );
+        for profile in ["dev", "prod"] {
+            let out = invoke(&["-p", profile, "--since", base, "--list", "--explain"]);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(stdout.trim(), "fresh_root.phos::new passing#1");
+            assert!(
+                stderr.contains("1 geänderte Pfade; 1 von 3 Tests ausgewählt"),
+                "{out:?}"
+            );
+            assert!(
+                !stderr.contains("alle Tests im gewählten Umfang"),
+                "{out:?}"
+            );
+            let run = invoke(&["-p", profile, "--since", base, "--slowest", "1"]);
+            assert!(run.status.success(), "{run:?}");
+            assert!(
+                String::from_utf8_lossy(&run.stdout).contains("1 Tests, 0 fehlgeschlagen"),
+                "{run:?}"
+            );
+            let filter = invoke(&[
+                "-p",
+                profile,
+                "--since",
+                base,
+                "--filter",
+                "prior failure",
+                "--exact",
+            ]);
+            assert!(filter.status.success(), "{filter:?}");
+            assert!(
+                String::from_utf8_lossy(&filter.stdout).contains("0 Tests, 0 fehlgeschlagen"),
+                "{filter:?}"
+            );
+            let missing = invoke(&[
+                "-p", profile, "--since", base, "--filter", "missing", "--exact",
+            ]);
+            assert!(!missing.status.success(), "{missing:?}");
+            let explicit = invoke(&[
+                "fresh_root.phos",
+                "-p",
+                profile,
+                "--since",
+                base,
+                "--list",
+                "--explain",
+            ]);
+            assert!(explicit.status.success(), "{explicit:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&explicit.stdout).trim(),
+                "fresh_root.phos::new passing#1"
+            );
+            assert!(
+                !String::from_utf8_lossy(&explicit.stderr)
+                    .contains("alle Tests im gewählten Umfang")
+            );
+            let outside = invoke(&["old_failed.phos", "-p", profile, "--since", base, "--list"]);
+            assert!(outside.status.success(), "{outside:?}");
+            assert!(String::from_utf8_lossy(&outside.stdout).contains("prior failure"));
+            assert!(
+                String::from_utf8_lossy(&outside.stderr).contains("alle Tests im gewählten Umfang")
+            );
+        }
+        assert_eq!(
+            (
+                git(&["status", "--porcelain"]),
+                git(&["ls-files", "--stage", "-z"]),
+                git(&["show-ref"])
+            ),
+            before
+        );
+    };
+    p.write("old_ok.phos", "test \"prior ok\":\n    assert true\n");
+    p.write(
+        "old_failed.phos",
+        "test \"prior failure\":\n    assert false\n",
+    );
+    p.write("README.md", "unchanged\n");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    let base = commit("base");
+    let fresh = "test \"new passing\":\n    assert true\n";
+    p.write("fresh_root.phos", fresh);
+    fallback(&base);
+    git(&["add", "fresh_root.phos"]);
+    isolated(&base);
+    p.write(
+        "fresh_root.phos",
+        "test \"new passing\":\n    assert false\n",
+    );
+    fallback(&base);
+    p.write("fresh_root.phos", fresh);
+    p.write("README.md", "changed\n");
+    fallback(&base);
+    p.write("README.md", "unchanged\n");
+    p.write("other.phos", "test \"other\":\n    assert true\n");
+    git(&["add", "other.phos"]);
+    fallback(&base);
+    git(&["rm", "--cached", "other.phos"]);
+    fs::remove_file(p.0.join("other.phos")).unwrap();
+    commit("new test");
+    isolated(&base);
+    p.write("old_ok.phos", "test \"prior ok\":\n    assert false\n");
+    fallback(&base);
+    for profile in ["dev", "prod"] {
+        let run = invoke(&["-p", profile, "--since", &base]);
+        assert!(!run.status.success(), "{run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stdout).contains("3 Tests, 2 fehlgeschlagen"),
+            "{run:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn affected_test_addition_never_hides_a_preexisting_import_consumer() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+
+    let p = Project::new("test-since-addition-import");
+    let local = Project::new("test-since-addition-import-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    p.write(
+        "consumer.phos",
+        "from .fresh_root import number\ntest \"consumer\":\n    assert number() == 1\n",
+    );
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    p.write(
+        "fresh_root.phos",
+        "def number() -> Int:\n    return 2\ntest \"new passing\":\n    assert true\n",
+    );
+    git(&["add", "fresh_root.phos"]);
+    for profile in ["dev", "prod"] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        let out = cmd
+            .current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .args(["test", "-p", profile, "--since", "HEAD"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("alle Tests im gewählten Umfang"),
+            "{out:?}"
+        );
+        // The newly resolvable predecessor consumer is actually executed and fails.
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("2 Tests, 1 fehlgeschlagen"),
+            "{out:?}"
+        );
+    }
+}
