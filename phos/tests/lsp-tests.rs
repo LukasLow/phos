@@ -1827,3 +1827,136 @@ fn lsp_relative_import_definition_uses_virtual_posix_uris() {
     assert!(matches!(reply(12), JsonValue::Null));
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_direct_imported_symbol_definition_uses_exact_original_name_and_ready_graph() {
+    let project = Project::new("lsp-direct-imported-symbols");
+    let root = "file:///virtual/project";
+    let source = "file:///virtual/project/main.phos";
+    let target = "file:///virtual/project/leaf.phos";
+    let alias = "file:///virtual/project/%6ceaf.phos";
+    let helper = "file:///virtual/project/helper.phos";
+    let original = concat!(
+        "from .leaf import helper as alias, ANSWER, Record, Choice\r\n",
+        "# helper ANSWER Record Choice 😀\r\n",
+        "def main():\r\n    print(0)\r\n"
+    );
+    let declarations = concat!(
+        "# helper decoy\r\n",
+        "def helper() -> Int:\r\n    return 17\r\n",
+        "ANSWER Int := 42\r\n",
+        "type Record all:\r\n    value Int\r\n",
+        "type Choice one:\r\n    Empty\r\n",
+        "INFERRED := 5\r\n"
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(source, 1, original),
+            definition_request(10, source, 0, 18),
+            opened(target, 1, declarations),
+            definition_request(11, source, 0, 18), // original helper
+            definition_request(12, source, 0, 28), // alias
+            definition_request(13, source, 0, 35), // ANSWER
+            definition_request(14, source, 0, 43), // Record
+            definition_request(15, source, 0, 51), // Choice
+            definition_request(16, source, 1, 4),  // comment
+            opened(alias, 1, declarations),
+            definition_request(17, source, 0, 18),
+            changed(alias, "2", "[]"),
+            definition_request(18, source, 0, 18),
+            closed(alias),
+            definition_request(19, source, 0, 18),
+            replaced(source, 2, &format!("import .missing\r\n{original}")),
+            definition_request(20, source, 1, 18), // source graph not complete
+            definition_request(21, source, 1, 6),  // selected module path still ready
+            replaced(
+                source,
+                3,
+                "from .leaf import INFERRED\ndef main():\n    print(0)\n",
+            ),
+            definition_request(22, source, 0, 18),
+            replaced(
+                source,
+                4,
+                "from .leaf import helper\ndef main():\n    print(0)\n",
+            ),
+            replaced(
+                target,
+                2,
+                "from .helper import helper\ndef direct() -> Int:\n    return 1\n",
+            ),
+            opened(helper, 1, "def helper() -> Int:\n    return 42\n"),
+            definition_request(23, source, 0, 18), // no reexport traversal
+            replaced(target, 3, "def helper() -> Int:\n    return 42\n"),
+            definition_request(24, source, 0, 18),
+            replaced(target, 4, "def helper(\n"),
+            definition_request(25, source, 0, 18),
+            replaced(
+                target,
+                5,
+                "import .main\ndef helper() -> Int:\n    return 17\n",
+            ),
+            definition_request(26, source, 0, 18),
+            replaced(target, 6, "def helper() -> Int:\n    return 17\n"),
+            definition_request(27, source, 0, 18),
+            changed(target, "7", "[]"),
+            definition_request(28, source, 0, 18),
+            replaced(target, 6, declarations),
+            definition_request(29, source, 0, 18),
+            replaced(target, 8, declarations),
+            definition_request(30, source, 0, 18),
+            closed(target),
+            definition_request(31, source, 0, 18),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    // Exact target names, not comment or surrounding declaration.
+    for (id, line, start, end) in [
+        (11, 1, 4, 10),
+        (13, 3, 0, 6),
+        (14, 4, 5, 11),
+        (15, 6, 5, 11),
+        (19, 1, 4, 10),
+        (21, 0, 0, 0),
+        (24, 0, 4, 10),
+        (27, 0, 4, 10),
+        (30, 1, 4, 10),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(target),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for (key, col) in [("start", start), ("end", end)] {
+            let point = range.get(key).unwrap();
+            assert_eq!(
+                point.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                point.get("character").and_then(JsonValue::as_u64),
+                Some(col),
+                "{id}"
+            );
+        }
+    }
+    for id in [10, 12, 16, 17, 18, 20, 22, 23, 25, 26, 28, 29, 31] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+}

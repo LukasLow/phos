@@ -49,6 +49,9 @@ Bindungen, Zuweisungen, Rückgaben und gewöhnlichen if-Zweigen; keine Aufruf-, 
 Parameterzuweisungsziele oder allgemeine dokumentübergreifende Symbole,
 keine vollständige Typprüfung. Relative Importpfade öffnen nur eindeutig
 beobachtete, vorläufig analysierbare Zielmodule, ohne Dateizugriff.
+Direkte from-Importnamen navigieren zudem zu eindeutigen gewöhnlichen
+Funktions-, expliziten Konstanten- und einfachen Typdeklarationen, wenn der
+gesamte beobachtete Quellgraph bereit ist. Keine Reexportverfolgung.
 Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {

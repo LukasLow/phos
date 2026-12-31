@@ -5,7 +5,7 @@ use super::{
     document::{self, Documents},
 };
 use phos::{
-    ast::ModulePath,
+    ast::{ImportedSymbol, Item, ModulePath, Program},
     json_mini::JsonValue,
     source::{INIT_FILE, ModuleCandidate, choose_module_candidate},
     span::Span,
@@ -357,6 +357,161 @@ struct CorpusSource<'a> {
     text: &'a str,
 }
 
+fn symbol_navigation_allowed(program: &Program) -> bool {
+    program.comptime_ifs.is_empty()
+        && program.contracts.is_empty()
+        && program.apis.is_empty()
+        && !program
+            .from_imports
+            .iter()
+            .flat_map(|import| &import.symbols)
+            .any(|symbol| symbol.name == "main" || symbol.local_name() == "main")
+}
+
+fn binding_count(program: &Program, name: &str) -> usize {
+    let imports = program
+        .imports
+        .iter()
+        .filter(|import| import.local_name() == name)
+        .count();
+    let symbols = program
+        .from_imports
+        .iter()
+        .flat_map(|import| &import.symbols)
+        .filter(|symbol| symbol.local_name() == name)
+        .count();
+    imports
+        + symbols
+        + program
+            .items
+            .iter()
+            .filter(|item| {
+                let candidate = match item {
+                    Item::Const(c) => c.name.as_str(),
+                    Item::Alias(name, _) => name,
+                    Item::Unit(unit) => &unit.name,
+                    Item::TypeAll(t) => &t.name,
+                    Item::TypeOne(t) => &t.name,
+                    Item::TypeAny(t) => &t.name,
+                    Item::TypeNewtype(t) => &t.name,
+                    Item::Fn(f) if f.receiver.is_none() => &f.name,
+                    Item::Fn(_) => return false,
+                };
+                candidate == name
+            })
+            .count()
+}
+
+fn ordinary_function_name(name: &str) -> bool {
+    name != "main" && !name.starts_with('_') && phos::checker::is_lower_name(name)
+}
+
+fn ordinary_constant_name(name: &str) -> bool {
+    !name.starts_with('_') && phos::checker::is_const_name(name)
+}
+
+fn ordinary_type_name(name: &str) -> bool {
+    !name.starts_with('_') && phos::checker::is_type_name(name)
+}
+
+fn supported_imported_symbol(symbol: &ImportedSymbol) -> bool {
+    ordinary_function_name(&symbol.name)
+        || (ordinary_constant_name(&symbol.name) && ordinary_constant_name(symbol.local_name()))
+        || (ordinary_type_name(&symbol.name) && ordinary_type_name(symbol.local_name()))
+}
+
+fn imported_symbol_request(
+    text: &str,
+    position: (usize, usize),
+) -> Option<(usize, ModulePath, String)> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    if !symbol_navigation_allowed(&program) {
+        return None;
+    }
+    // This is the ordinary pure binding check, not imported type checking.
+    phos::checker::check_program(&program, "buffer.phos").ok()?;
+    let mut selected = None;
+    for (index, import) in program.from_imports.iter().enumerate() {
+        if import.path.root.is_some() || import.path.relative_dots == 0 {
+            continue;
+        }
+        for symbol in &import.symbols {
+            if !supported_imported_symbol(symbol)
+                || binding_count(&program, symbol.local_name()) != 1
+            {
+                continue;
+            }
+            // Parser span begins at the original symbol token and may
+            // extend through its alias. Only the exact original name counts.
+            let end = symbol.span.col_start.checked_add(symbol.name.len())?;
+            if end > symbol.span.col_end {
+                continue;
+            }
+            let name_span = Span::new(symbol.span.line, symbol.span.col_start, end);
+            let Some((row, start, end)) = super::outline::name_range(text, &symbol.name, name_span)
+            else {
+                continue;
+            };
+            if row == position.0
+                && (start..end).contains(&position.1)
+                && selected
+                    .replace((
+                        program.imports.len() + index,
+                        import.path.clone(),
+                        symbol.name.clone(),
+                    ))
+                    .is_some()
+            {
+                return None;
+            }
+        }
+    }
+    selected
+}
+
+fn direct_symbol_range(text: &str, name: &str) -> Option<(usize, usize, usize)> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    if !symbol_navigation_allowed(&program) || binding_count(&program, name) != 1 {
+        return None;
+    }
+    phos::checker::check_program(&program, "buffer.phos").ok()?;
+    let mut declarations = program.items.iter().filter_map(|item| {
+        let (candidate, span) = match item {
+            Item::Fn(f)
+                if f.receiver.is_none()
+                    && f.foreign.is_none()
+                    && ordinary_function_name(&f.name) =>
+            {
+                (&f.name, f.name_span)
+            }
+            Item::Const(c) if c.ty.is_some() && ordinary_constant_name(&c.name) => {
+                (&c.name, c.name_span)
+            }
+            Item::TypeAll(t)
+                if ordinary_type_name(&t.name)
+                    && t.generics.is_empty()
+                    && t.where_clauses.is_empty() =>
+            {
+                (&t.name, t.name_span)
+            }
+            Item::TypeOne(t)
+                if ordinary_type_name(&t.name)
+                    && t.generics.is_empty()
+                    && t.from_errors.is_empty() =>
+            {
+                (&t.name, t.name_span)
+            }
+            _ => return None,
+        };
+        (candidate == name).then_some(span)
+    });
+    let span = declarations.next()?;
+    if declarations.next().is_some() {
+        return None;
+    }
+    super::outline::name_range(text, name, span)
+}
+
 impl Roots {
     fn observed_nodes<'a>(&self, root: usize, docs: &'a Documents) -> Vec<Node<'a>> {
         docs.iter()
@@ -441,8 +596,32 @@ impl Roots {
                 return None;
             }
         }
+        // Imported member names are selected only after exact parsing of
+        // the original source token. Reprove the AST's path/index identity
+        // against the same snapshot used for graph construction.
+        let (index, member) = if let Some(index) = selected {
+            (index, None)
+        } else {
+            let (index, path, name) = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(scope, || imported_symbol_request(text, position))
+                    .ok()
+                    .and_then(|thread| thread.join().ok())
+                    .flatten()
+            })?;
+            let observed = source_analysis.imports.get(index)?;
+            if observed.span != path.span
+                || observed.root != path.root
+                || observed.relative_dots != path.relative_dots
+                || observed.segments != path.segments
+            {
+                return None;
+            }
+            (index, Some(name))
+        };
         let edges = self.graph_edges(root, &nodes)?;
-        let Destination::Open(target) = edges[source].get(selected?)?.destination else {
+        let Destination::Open(target) = edges[source].get(index)?.destination else {
             return None;
         };
         if target == source {
@@ -456,6 +635,26 @@ impl Roots {
             return None;
         }
         let (target_uri, _) = nodes[target].editor?;
+        if let Some(name) = member {
+            // Direct symbol selection needs the entire observed source
+            // dependency graph, not just the selected module edge.
+            if statuses[source] != DependencyStatus::Parsed {
+                return None;
+            }
+            let target_text = nodes[target].text?;
+            let (row, start, end) = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(scope, || direct_symbol_range(target_text, &name))
+                    .ok()
+                    .and_then(|thread| thread.join().ok())
+                    .flatten()
+            })?;
+            return Some(format!(
+                r#"{{"uri":{},"range":{{"start":{{"line":{row},"character":{start}}},"end":{{"line":{row},"character":{end}}}}}}}"#,
+                super::quote(target_uri)
+            ));
+        }
         Some(format!(
             r#"{{"uri":{},"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":0}}}}}}"#,
             super::quote(target_uri)
