@@ -98,11 +98,7 @@ impl Driver {
         // Only the final expansion may enter the cache. Work across modules
         // or inside one large module, never both at the same time.
         // A module is one job regardless of the number of declarations.
-        // Tiny graphs cost less to hash inline than to start a thread for.
-        if ordered.len() > 1
-            && !crate::timings::enabled()
-            && ordered.iter().map(|m| m.hl_source.len()).sum::<usize>() >= 64 * 1024
-        {
+        if parallel_module_work(&ordered) {
             let hashes = crate::greenthreads::map(ordered.len(), |index| {
                 crate::fingerprint::with_workers(&ordered[index].program, 1)
             });

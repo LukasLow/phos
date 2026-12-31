@@ -16,7 +16,7 @@ Mit -p prod prüfst du die in diesem Profil aktiven comptime-Zweige.
 
 Bei check, build und test schreibt --timings die Compilerzeiten und
 Cacheentscheidungen auf stderr. Für vollständige Messwerte berechnet Phos
-Fingerprints dabei seriell. Inklusive Phasenzeiten enthalten die Laufzeit
+Fingerprints und erzeugt den Rust-Code dabei seriell. Inklusive Phasenzeiten enthalten die Laufzeit
 ihrer Unterphasen. Addiere sie daher nicht. Die rustc-Zähler unterscheiden
 Versionsabfragen, Übersetzungen ohne Programm-Link und Übersetzungen mit Link.
 Eine eigene Linkzeit wird nicht geschätzt. Für die Laufzeit des fertigen

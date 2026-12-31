@@ -104,6 +104,14 @@ struct ParsedModule {
     warnings: Vec<String>,
 }
 
+// Timing captures are thread-local. Keep small graphs and instrumented
+// invocations on the caller, including all nested phase counters.
+fn parallel_module_work(modules: &[ParsedModule]) -> bool {
+    modules.len() > 1
+        && !crate::timings::enabled()
+        && modules.iter().map(|m| m.hl_source.len()).sum::<usize>() >= 64 * 1024
+}
+
 struct LoadedStd {
     runtime: BuiltRuntime,
     packages: HashMap<String, BuiltStdPackage>,

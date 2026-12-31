@@ -47,13 +47,20 @@ Template-Expansion stehen die verwendeten Module fest. Für die Berechnung
 der Fingerprints kann er je Modul eine Aufgabe einplanen. Bei einem großen
 Einzelmodul kann er Gruppen von Deklarationen verteilen.
 
+Im Prod-Profil kann der Compiler auch die Rust-Codegenerierung auf die
+verwendeten Module verteilen, sobald deren Typen und APIs feststehen.
+Er setzt den Rust-Code, die C-Anteile und die Zuordnung zu Phos-Quellzeilen
+in der bisherigen Modulreihenfolge zusammen. Für das fertige Bundle bleibt
+es bei einem Aufruf von `rustc` zur Übersetzung.
+
 Die verfügbare CPU-Parallelität und die Zahl der Aufgaben begrenzen die
-Zahl der Threads. Während des Starts prüft der Scheduler, ob noch Arbeit
+Zahl der Threads. Gleichzeitige Aufträge im selben Prozess teilen sich die
+Hilfsthreads. Während des Starts prüft der Scheduler, ob noch Arbeit
 für weitere Threads ansteht. Freie Threads übernehmen Aufgaben anderer
 Threads. Kleine Eingaben verarbeitet der Aufrufer selbst. Die Ergebnisse
 fließen in Quellreihenfolge in den Modulschlüssel ein. Mit `--timings`
-läuft dieser Schritt seriell, damit die Messung auf dem aufrufenden Thread
-alle Hash-Berechnungen erfasst.
+laufen beide Schritte seriell, damit die Messung auf dem aufrufenden
+Thread alle Phasen erfasst.
 
 ## Profile und bedingte Kompilierung
 
