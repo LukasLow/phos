@@ -956,3 +956,59 @@ def main():
         assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
     }
 }
+
+#[test]
+fn literal_shifts_respect_explicit_local_map_literal_keys_and_values() {
+    let p = Project::new();
+    for (ty, value, token) in [
+        ("Map[U8, U128]", "{1 << 8: 1}", "8"),
+        ("Map[U128, U8]", "{1: 1 >> 8}", "8"),
+        ("Map[U128, U8]", "{1: (1 << 8) | 1}", "8"),
+        ("Map[U128, U8]", "{1: 1 >> -1}", "-1"),
+        ("Map[U128, U8]", "{1 << 128: 1}", "128"),
+        ("Map[Str, List[U8]]", "{\"key\": [1 << 8]}", "8"),
+        ("List[Map[U8, U128]]", "[{1 << 8: 1}]", "8"),
+        ("Map[Str, Map[U128, U8]]", "{\"key\": {1: 1 << 8}}", "8"),
+    ] {
+        rejects_literal_shift(
+            &p,
+            &format!(
+                "def unused():\n    values {ty} := {value}\n    print(len(values))\n\ndef main():\n    print(0)\n"
+            ),
+            2,
+            token,
+        );
+    }
+    p.both(
+        r#"def main():
+    narrow Map[U8, U128] := {1 << 7: 1 << 127}
+    wide Map[U128, U8] := {1 << 127: 128 >> 7}
+    nested Map[Str, List[U8]] := {"key": [1 << 7]}
+    empty Map[U8, U128] := {}
+    for key, value in narrow:
+        print(key, value)
+    for key, value in wide:
+        print(key, value)
+    for key, value in nested:
+        print(key, value)
+    print(len(empty))
+"#,
+        "128 170141183460469231731687303715884105728\n170141183460469231731687303715884105728 1\nkey [128]\n0\n",
+    );
+}
+
+#[test]
+fn explicit_map_opaque_value_retains_dynamic_shift_guard() {
+    let p = Project::new();
+    for entries in ["small_value() << 128: 1", "1: small_value() << 128"] {
+        let source = format!(
+            "def small_value() -> U8:\n    print(\"left\")\n    return 1\n\ndef main():\n    values Map[U8, U8] := {{{entries}}}\n    print(len(values))\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "left\n");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
+        }
+    }
+}
