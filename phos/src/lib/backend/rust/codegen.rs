@@ -3831,6 +3831,30 @@ impl Codegen {
             Expr::Binary {
                 op, left, right, ..
             } => {
+                if let Some((operator, left_name, right_name)) = expr.direct_comparison()
+                    && let Some(kind) = self
+                        .lookup_var_type(left_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                    && self
+                        .lookup_var_type(right_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                        == Some(kind)
+                {
+                    let method = match operator {
+                        BinaryOp::Eq => "is_eq",
+                        BinaryOp::Ne => "is_ne",
+                        BinaryOp::Lt => "is_lt",
+                        BinaryOp::Le => "is_le",
+                        BinaryOp::Gt => "is_gt",
+                        BinaryOp::Ge => "is_ge",
+                        _ => unreachable!("checked direct comparison"),
+                    };
+                    let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                    let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));
+                    return format!("{prelude}::{}::compare({l}, {r}).{method}()", kind.name());
+                }
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
                     && (is_none_literal(left) || is_none_literal(right))
                 {

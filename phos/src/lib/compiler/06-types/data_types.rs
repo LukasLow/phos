@@ -146,6 +146,7 @@ struct State<'a> {
     functions: &'a HashMap<String, Signature>,
     wide_functions: &'a HashMap<String, crate::parser::WideSignature>,
     types: HashMap<String, String>,
+    wide_values: HashMap<String, WideIntKind>,
     constants: HashMap<String, Expr>,
     lengths: HashMap<String, usize>,
     guards: HashSet<Bound>,
@@ -208,6 +209,7 @@ pub fn check<'a>(
                     .filter(|r| r.attach.is_none())
                     .and_then(|r| WideIntKind::from_type(&r.ty)),
                 types: HashMap::new(),
+                wide_values: HashMap::new(),
                 constants: program.constants.clone(),
                 trial: false,
                 wide_signature_module,
@@ -221,6 +223,11 @@ pub fn check<'a>(
                 state.constants.remove(&p.name);
                 if let Some(t) = p.ty.as_ref().and_then(numeric) {
                     state.types.insert(p.name.clone(), t);
+                }
+                if wide_signature_module
+                    && let Some(kind) = p.ty.as_ref().and_then(WideIntKind::from_type)
+                {
+                    state.wide_values.insert(p.name.clone(), kind);
                 }
             }
             state.block(&mut f.body)?;
@@ -246,6 +253,7 @@ impl State<'_> {
         }
         self.constants.remove(n);
         self.types.remove(n);
+        self.wide_values.remove(n);
         if let Some(t) = t {
             self.types.insert(n.into(), t);
         }
@@ -457,15 +465,18 @@ impl State<'_> {
                                 "Ungültige lokale I256/U256- bis I4096/U4096-Literalbindung.",
                             ));
                         }
+                        let kind = *kind;
                         self.bind(name, None, value);
+                        self.wide_values.insert(name.clone(), kind);
                         continue;
                     }
-                    if ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                    if let Some(kind) = ty.as_ref().and_then(WideIntKind::from_type) {
                         // Only the independently validated standalone signature
                         // module may materialize an explicitly typed call result.
                         if self.wide_signature_module && matches!(value, Expr::Call { .. }) {
                             self.expr(value, None)?;
                             self.bind(name, None, value);
+                            self.wide_values.insert(name.clone(), kind);
                             continue;
                         }
                         return Err(self.error(
@@ -473,9 +484,36 @@ impl State<'_> {
                             "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral.",
                         ));
                     }
+                    // Only the explicit Bool binding can consume a newly
+                    // established same-kind wide comparison. Do not feed
+                    // these values into scalar numeric context or coercion.
+                    if matches!(ty, Some(TypeExpr::Named { path, args, .. }) if path == &["Bool"] && args.is_empty())
+                        && let Some((_, left, right)) = value.direct_comparison()
+                        && self
+                            .wide_values
+                            .get(left)
+                            .is_some_and(|kind| self.wide_values.get(right) == Some(kind))
+                    {
+                        self.bind(name, None, value);
+                        continue;
+                    }
+                    let alias_kind = if ty.is_none()
+                        && let Expr::Attach {
+                            expr,
+                            kind: AttachKind::Read,
+                            ..
+                        } = value
+                    {
+                        ident(expr).and_then(|n| self.wide_values.get(n)).copied()
+                    } else {
+                        None
+                    };
                     let expected = ty.as_ref().and_then(numeric);
                     let t = self.expr(value, expected.as_deref())?;
                     self.bind(name, expected.or(t), value);
+                    if let Some(kind) = alias_kind {
+                        self.wide_values.insert(name.clone(), kind);
+                    }
                     if ty.is_none() && constant_name(name) && literal(value) {
                         self.constants.insert(name.clone(), value.clone());
                     }
@@ -701,6 +739,14 @@ impl State<'_> {
     }
     fn expr(&mut self, e: &mut Expr, expected: Option<&str>) -> Result<Option<String>> {
         let span = e.span();
+        if let Expr::Binary { left, right, .. } = e
+            && [left.as_ref(), right.as_ref()].iter().any(|operand| {
+                ident(operand).is_some_and(|name| self.wide_values.contains_key(name))
+            })
+        {
+            return Err(self.error(span,
+                "I256/U256 bis I4096/U4096: Vergleich nur zwischen direkten gleichartigen Werten in expliziter Bool-Bindung."));
+        }
         if matches!(e, Expr::WideInt(..)) {
             return Err(self.error(
                 span,

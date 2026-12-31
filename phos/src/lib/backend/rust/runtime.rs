@@ -107,6 +107,11 @@ pub mod prelude {
             self.0.iter().all(|&limb| limb == 0)
         }
 
+        // The array is little-endian; compare the highest limb first.
+        fn compare(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.iter().rev().cmp(other.0.iter().rev())
+        }
+
         fn fits_signed(&self, negative: bool) -> bool {
             let Some((&high, rest)) = self.0.split_last() else { return false };
             high < (1_u64 << 63)
@@ -153,6 +158,15 @@ pub mod prelude {
                     let negative = negative && !magnitude.is_zero();
                     Self { magnitude, negative }
                 }
+
+                pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+                    match (self.negative, other.negative) {
+                        (true, false) => std::cmp::Ordering::Less,
+                        (false, true) => std::cmp::Ordering::Greater,
+                        (false, false) => self.magnitude.compare(&other.magnitude),
+                        (true, true) => self.magnitude.compare(&other.magnitude).reverse(),
+                    }
+                }
             }
 
             impl fmt::Display for $signed {
@@ -170,6 +184,10 @@ pub mod prelude {
             impl $unsigned {
                 pub fn from_decimal(decimal: &str) -> Self {
                     Self(Magnitude::parse(decimal).unwrap_or_else(|| fail(concat!("Ganzzahl außerhalb des ", stringify!($unsigned), "-Bereichs"))))
+                }
+
+                pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+                    self.0.compare(&other.0)
                 }
             }
 

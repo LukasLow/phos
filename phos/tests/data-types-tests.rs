@@ -640,6 +640,204 @@ fn standalone_wide_literal_arguments_reject_adjacent_bounds_before_lowering() {
     );
 }
 
+// Fixed reference values were independently generated using Python integers.
+// Column order: kind, input literals, six expected flags, canonical values.
+const WIDE_COMPARISON_VECTORS: &str = include_str!("wide-fixed-comparison-vectors.tsv");
+
+#[test]
+fn same_kind_fixed_wide_comparisons_borrow_without_moving_all_ten_types() {
+    let p = Project::new();
+    let mut groups = std::collections::BTreeMap::<&str, Vec<(&str, &str, &str, &str, &str)>>::new();
+    for line in WIDE_COMPARISON_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [kind, left, right, flags, canonical_left, canonical_right] = fields.as_slice() else {
+            panic!("Invalid independent comparison fixture")
+        };
+        groups
+            .entry(kind)
+            .or_default()
+            .push((left, right, flags, canonical_left, canonical_right));
+    }
+    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 95);
+    for (kind, pairs) in groups {
+        let mut local = "def main():\n".to_owned();
+        let mut signature = "def main():\n".to_owned();
+        let mut expected = String::new();
+        let mut signature_expected = String::new();
+        for (index, (left, right, flags, canonical_left, canonical_right)) in
+            pairs.iter().enumerate()
+        {
+            let binds = format!(
+                "    first_{index} {kind} := {left}\n    second_{index} {kind} := {right}\n    left_view_{index} := first_{index}!read\n    right_view_{index} := second_{index}!read\n"
+            );
+            local.push_str(&binds);
+            signature.push_str(&binds);
+            for (name, op, lhs, rhs) in [
+                (
+                    "eq",
+                    "==",
+                    format!("first_{index}"),
+                    format!("right_view_{index}"),
+                ),
+                (
+                    "ne",
+                    "!=",
+                    format!("left_view_{index}"),
+                    format!("second_{index}"),
+                ),
+                (
+                    "lt",
+                    "<",
+                    format!("left_view_{index}"),
+                    format!("right_view_{index}"),
+                ),
+                (
+                    "le",
+                    "<=",
+                    format!("first_{index}"),
+                    format!("second_{index}"),
+                ),
+                (
+                    "gt",
+                    ">",
+                    format!("first_{index}"),
+                    format!("right_view_{index}"),
+                ),
+                (
+                    "ge",
+                    ">=",
+                    format!("left_view_{index}"),
+                    format!("second_{index}"),
+                ),
+            ] {
+                let operation = format!("    {name}_{index} Bool := {lhs} {op} {rhs}\n");
+                local.push_str(&operation);
+                signature.push_str(&operation);
+            }
+            let print = format!(
+                "    print(eq_{index}, ne_{index}, lt_{index}, le_{index}, gt_{index}, ge_{index})\n    print(first_{index}, second_{index})\n"
+            );
+            local.push_str(&print);
+            signature.push_str(&print);
+            signature.push_str(&format!(
+                "    compare_pair(first_{index}, right_view_{index})\n"
+            ));
+            let row = format!("{flags}\n{canonical_left} {canonical_right}\n");
+            expected.push_str(&row);
+            signature_expected.push_str(&row);
+            signature_expected.push_str(&row);
+        }
+        local.push_str("    same Bool := left_view_0 == left_view_0\n    print(same)\n");
+        signature.push_str(&format!("    saved {kind} := identity(first_0)\n    same Bool := saved == left_view_0\n    print(same)\n\ndef compare_pair(first {kind}, second {kind}!read):\n"));
+        signature.push_str("    eq Bool := first == second\n    ne Bool := first != second\n    lt Bool := first < second\n    le Bool := first <= second\n    gt Bool := first > second\n    ge Bool := first >= second\n    print(eq, ne, lt, le, gt, ge)\n    print(first, second)\n");
+        signature.push_str(&format!(
+            "\ndef identity(value {kind}!read) -> {kind}:\n    return value\n"
+        ));
+        expected.push_str("true\n");
+        signature_expected.push_str("true\n");
+        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
+            p.both(source, output);
+            for prod in [false, true] {
+                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+                for (left, right, method) in [
+                    ("&first_0", "&*right_view_0", "is_eq"),
+                    ("&*left_view_0", "&second_0", "is_ne"),
+                    ("&*left_view_0", "&*right_view_0", "is_lt"),
+                    ("&first_0", "&second_0", "is_le"),
+                    ("&first_0", "&*right_view_0", "is_gt"),
+                    ("&*left_view_0", "&second_0", "is_ge"),
+                ] {
+                    assert!(
+                        generated.contains(&format!(
+                            "phos_runtime::prelude::{kind}::compare({left}, {right}).{method}()"
+                        )),
+                        "{kind} {left} {right} {method}\n{generated}"
+                    );
+                }
+                if source == &signature {
+                    assert!(
+                        generated.contains(&format!("{kind}::compare(&*first, &*second).is_lt()"))
+                    );
+                    assert!(
+                        generated
+                            .contains(&format!("{kind}::compare(&saved, &*left_view_0).is_eq()"))
+                    );
+                } else {
+                    assert!(generated.contains(&format!(
+                        "{kind}::compare(&*left_view_0, &*left_view_0).is_eq()"
+                    )));
+                }
+                assert!(!generated.contains("Arithmetic::"));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_comparisons_reject_unproven_contexts_before_lowering() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for error in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend error: {profile} {source}")
+                };
+                assert!(
+                    text.contains("I256/U256") && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    for stmt in [
+        "result := first < second",
+        "result Int := first < second",
+        "result Bool := first < 1",
+        "result Bool := first!read < second",
+        "result Bool := first < second!read",
+        "result Bool := first + second",
+        "result Bool := first & second",
+        "result Bool := first == scalar",
+        "result Bool := first == signed",
+        "result Bool := first == larger",
+        "result Bool := first < second.value",
+        "result Bool := first < second[0]",
+        "result Bool := first < missing()",
+        "result Bool := (first < second) and true",
+        "print(first < second)",
+        "if first < second:\n        print(1)",
+        "first < second",
+        "result Bool := first == unknown",
+        "first Bool := first == second",
+    ] {
+        reject(&format!(
+            "def main():\n    first U256 := 1\n    second U256 := 2\n    scalar Int := 1\n    signed I256 := 1\n    larger U512 := 1\n    {stmt}\n"
+        ));
+    }
+    for body in [
+        "print(first == second)",
+        "result := first < second",
+        "result Bool := first + second",
+        "if first < second:\n        print(1)",
+    ] {
+        reject(&format!(
+            "def main():\n    print(0)\n\ndef unused(first U256, second U256!read):\n    {body}\n"
+        ));
+    }
+    p.both("def main():\n    first Int := 1\n    second Int := 2\n    print(first < second, first == second, \"a\" == \"a\")\n", "true false true\n");
+}
+
 #[test]
 fn standalone_wide_signatures_reject_unproven_callers_and_unsupported_contexts() {
     use phos::comptime::BuildContext;

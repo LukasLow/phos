@@ -292,6 +292,27 @@ impl ModuleDot {
 }
 
 impl Expr {
+    /// A narrow source shape for comparisons of two direct local names.
+    /// The caller must independently prove their types and context.
+    pub(crate) fn direct_comparison(&self) -> Option<(BinaryOp, &str, &str)> {
+        let Self::Binary {
+            op, left, right, ..
+        } = self
+        else {
+            return None;
+        };
+        if !matches!(
+            op,
+            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        ) {
+            return None;
+        }
+        let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
+            return None;
+        };
+        Some((*op, left, right))
+    }
+
     /// Only a colon can select a member of an imported module.
     pub(crate) fn module_member(&self) -> Option<(&str, &str)> {
         match self {

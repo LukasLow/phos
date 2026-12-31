@@ -52,8 +52,9 @@ Bei Bitbreite N ist der vorzeichenbehaftete Bereich −2^(N−1) bis
 ist exakt; negative vorzeichenlose Literale
 (auch −0) und Werte außerhalb des Bereichs sind Übersetzungsfehler. Ein
 vorzeichenbehaftetes −0 ergibt 0. Ungetypte Literale oberhalb U128 sind nicht
-zulässig. Im lokalen Literalmodus darf ein `!read`-Alias nur direkt ausgegeben
-oder erneut unveränderlich gelesen werden. In einem eigenständigen Modul mit ausschließlich flachen
+zulässig. Im lokalen Literalmodus darf ein `!read`-Alias direkt ausgegeben,
+erneut unveränderlich gelesen oder für den unten beschriebenen Vergleich
+verwendet werden. In einem eigenständigen Modul mit ausschließlich flachen
 freien Funktionen sind direkte positionale Aufrufe mit exakt gleichem breitem
 Typ verfügbar. Sowohl `value U256` als auch `value U256!read` sind unveränderliche
 Ausleihen. Alle Parameter einer solchen Signatur haben denselben breiten Typ;
@@ -80,6 +81,23 @@ def main():
     saved U256 := identity(original)
     direct U256 := identity(340282366920938463463374607431768211456)
     print(original, saved, direct)
+```
+
+Die sechs Vergleiche `==`, `!=`, `<`, `<=`, `>` und `>=` sind
+in beiden flachen Modi über eine explizite lokale `Bool`-Bindung zweier
+bereits typisierter gleichartiger Bezeichner verfügbar. Beide Werte werden
+unveränderlich gelesen; auch bestehende `!read`-Aliase und Parameter dürfen
+verglichen werden. Unterschiedliche Bitbreiten oder Vorzeichenarten,
+ungetypte Ergebnisse, Literale als Vergleichsoperanden und verschachtelte
+Vergleiche, Aufrufe oder Bedingungen sind hier nicht verfügbar.
+
+```phos
+def main():
+    first I256 := -18446744073709551616
+    second I256 := -18446744073709551615
+    view := second!read
+    lower Bool := first < view
+    print(lower, first, second)
 ```
 
 Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,

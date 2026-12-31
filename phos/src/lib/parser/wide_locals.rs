@@ -166,7 +166,7 @@ impl Parser<'_> {
         expected: usize,
         function_span: Span,
     ) -> Result<(), PhosError> {
-        let mut wide = HashSet::new();
+        let mut wide = HashMap::new();
         let mut scalar = HashSet::new();
         let mut count = 0;
         for statement in body {
@@ -181,7 +181,7 @@ impl Parser<'_> {
                     if name == "print"
                         || !crate::checker::is_lower_name(name)
                         || scalar.contains(name)
-                        || !wide.insert(name.clone())
+                        || wide.insert(name.clone(), *kind).is_some()
                         || !matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path == &[kind.name()] && args.is_empty())
                     {
                         return Err(self.wide_error(*name_span));
@@ -199,11 +199,16 @@ impl Parser<'_> {
                             ..
                         },
                     ..
-                } if matches!(expr.as_ref(), Expr::Ident(source, _) if wide.contains(source)) => {
+                } if matches!(expr.as_ref(), Expr::Ident(source, _) if wide.contains_key(source)) =>
+                {
+                    let Expr::Ident(source, _) = expr.as_ref() else {
+                        unreachable!("checked above")
+                    };
+                    let kind = wide[source];
                     if name == "print"
                         || !crate::checker::is_lower_name(name)
                         || scalar.contains(name)
-                        || !wide.insert(name.clone())
+                        || wide.insert(name.clone(), kind).is_some()
                     {
                         return Err(self.wide_error(*name_span));
                     }
@@ -215,7 +220,8 @@ impl Parser<'_> {
                     value,
                     ..
                 } => {
-                    if name == "print" || wide.contains(name) || scalar.contains(name) || !scalar_expr(value, &scalar)
+                    if name == "print" || wide.contains_key(name) || scalar.contains(name)
+                        || !(scalar_expr(value, &scalar) || wide_comparison(ty.as_ref(), value, &wide))
                         || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named {path, args, ..} if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str"))) {
                         return Err(self.wide_error(*name_span));
                     }
@@ -227,8 +233,8 @@ impl Parser<'_> {
                 } if matches!(callee.as_ref(), Expr::Ident(n, _) if n == "print") => {
                     for arg in args {
                         if arg.name.is_some()
-                            || !(matches!(&arg.value, Expr::Ident(name, _) if wide.contains(name))
-                                || matches!(&arg.value, Expr::Attach { expr, kind: AttachKind::Read, .. } if matches!(expr.as_ref(), Expr::Ident(name, _) if wide.contains(name)))
+                            || !(matches!(&arg.value, Expr::Ident(name, _) if wide.contains_key(name))
+                                || matches!(&arg.value, Expr::Attach { expr, kind: AttachKind::Read, .. } if matches!(expr.as_ref(), Expr::Ident(name, _) if wide.contains_key(name)))
                                 || scalar_expr(&arg.value, &scalar))
                         {
                             return Err(self.wide_error(arg.span));
@@ -265,6 +271,21 @@ fn statement_span(stmt: &Stmt) -> Span {
         | Stmt::Expr { span, .. } => *span,
     }
 }
+fn wide_comparison(
+    ty: Option<&TypeExpr>,
+    value: &Expr,
+    wide: &HashMap<String, WideIntKind>,
+) -> bool {
+    if !matches!(ty, Some(TypeExpr::Named { path, args, .. }) if path == &["Bool"] && args.is_empty())
+    {
+        return false;
+    }
+    value.direct_comparison().is_some_and(|(_, left, right)| {
+        wide.get(left)
+            .is_some_and(|kind| wide.get(right) == Some(kind))
+    })
+}
+
 fn scalar_expr(expr: &Expr, locals: &HashSet<String>) -> bool {
     match expr {
         Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::Str(..) => true,
@@ -515,7 +536,7 @@ fn validate_signature_body(
                     }
                     wide.insert(name.clone(), kind);
                 } else {
-                    if !scalar_expr(value, &scalar)
+                    if !(scalar_expr(value, &scalar) || wide_comparison(ty.as_ref(), value, &wide))
                         || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named { path, args, .. } if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str")))
                     { return Err(error(*name_span)); }
                     scalar.insert(name.clone());
