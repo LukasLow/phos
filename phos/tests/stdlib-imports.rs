@@ -229,3 +229,27 @@ fn migrated_offline_catalogue_matches_visible_modules_and_ignores_dev_fixtures()
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out.stdout, b"200\n");
 }
+
+#[test]
+fn stdlib_entry_resolves_direct_imports() {
+    let mut failures = Vec::new();
+    for entry in ["lib/web/http.phos", "lib/web/http/__init__.phos"] {
+        let p = Project::new("stdlib-entry-import");
+        p.write(
+            "main.phos",
+            "import web:http\n\ndef main():\n    print(http:answer())\n",
+        );
+        p.write("lib/net/ip.phos", "def answer() -> Int:\n    return 42\n");
+        p.write(
+            entry,
+            "import net:ip\n\ndef answer() -> Int:\n    return ip:answer()\n",
+        );
+        for profile in ["dev", "prod"] {
+            let out = p.invoke_with_lib("run", &["main.phos", "-p", profile]);
+            if !out.status.success() || out.stdout != b"42\n" {
+                failures.push(format!("{entry} ({profile}): {out:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
