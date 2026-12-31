@@ -12,12 +12,13 @@ Open new pull requests as **Draft** (`gh pr create --draft`) while you work
 on them. GitHub Actions converts PRs opened as ready to drafts after
 creation.
 
-Choose **Ready for review** (`gh pr ready`) when you want the maintainer to
+Set the PR to **want-merge** (`gh pr ready`) when you want the maintainer to
 review the change and decide whether to merge it. When a PR needs more
-work, choose **Convert to draft** until it is ready again.
+work, choose **Convert to draft**.
 
-The [list of pull requests ready for review](https://github.com/LukasLow/phos/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse)
-shows open PRs marked ready for review, including PRs you opened yourself.
+The [want-merge view](https://github.com/LukasLow/phos/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse)
+shows open PRs awaiting a review or merge decision, including PRs you
+opened yourself.
 
 ## Build and check a change
 
