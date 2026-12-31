@@ -86,12 +86,41 @@ impl Parser<'_> {
         let negated_identifier = matches!(self.peek().kind, TokenKind::Minus)
             && matches!(self.peek_n(1).kind, TokenKind::Ident(_));
         if matches!(self.peek().kind, TokenKind::Ident(_)) || negated_identifier {
+            if matches!(self.peek().kind, TokenKind::Ident(_))
+                && matches!(self.peek_n(1).kind, TokenKind::Shl | TokenKind::Shr)
+            {
+                let offset = if matches!(self.peek_n(2).kind, TokenKind::Minus) {
+                    3
+                } else {
+                    2
+                };
+                if matches!(self.peek_n(offset).kind, TokenKind::WideDecimal(_))
+                    && matches!(
+                        self.peek_n(offset + 1).kind,
+                        TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+                    )
+                {
+                    return Err(self.wide_shift_error(
+                        self.peek_n(2).span.merge(self.peek_n(offset).span),
+                        kind,
+                    ));
+                }
+            }
             let value = self.parse_stmt_expr()?;
+            if let Some((_, _, right)) = value.direct_wide_shift()
+                && right.direct_integer_literal()
+                && !right
+                    .wide_shift_literal_distance()
+                    .is_some_and(|count| count < kind.width())
+            {
+                return Err(self.wide_shift_error(right.span(), kind));
+            }
             let supported = if negated_identifier {
                 kind.signed() && value.direct_negated_identifier().is_some()
             } else {
                 matches!(&value, Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(..)))
                     || value.direct_wide_binary().is_some()
+                    || value.direct_wide_shift().is_some()
             };
             if !supported {
                 return Err(self.wide_error(value.span()));
@@ -138,6 +167,14 @@ impl Parser<'_> {
             span: name_span.merge(span),
         })
     }
+    fn wide_shift_error(&self, span: Span, kind: WideIntKind) -> PhosError {
+        PhosError::new(
+            self.file,
+            span,
+            format!("Ungültiger Shift-Abstand für {}.", kind.name()),
+        )
+    }
+
     fn wide_error(&self, span: Span) -> PhosError {
         PhosError::new(
             self.file,
@@ -175,6 +212,7 @@ impl Parser<'_> {
     ) -> Result<(), PhosError> {
         let mut wide = HashMap::new();
         let mut scalar = HashSet::new();
+        let mut shift_counts = HashSet::new();
         let mut count = 0;
         for statement in body {
             match statement {
@@ -203,14 +241,15 @@ impl Parser<'_> {
                     ..
                 } if WideIntKind::from_type(ty).is_some()
                     && (value.direct_wide_binary().is_some()
-                        || value.direct_negated_identifier().is_some()) =>
+                        || value.direct_negated_identifier().is_some()
+                        || value.direct_wide_shift().is_some()) =>
                 {
                     let kind = WideIntKind::from_type(ty).expect("checked above");
                     if name == "print"
                         || !crate::checker::is_lower_name(name)
                         || scalar.contains(name)
                         || wide.contains_key(name)
-                        || !wide_arithmetic(kind, value, &wide)
+                        || !wide_arithmetic(kind, value, &wide, &shift_counts)
                     {
                         return Err(self.wide_error(*name_span));
                     }
@@ -253,6 +292,14 @@ impl Parser<'_> {
                         || !(scalar_expr(value, &scalar) || wide_comparison(ty.as_ref(), value, &wide))
                         || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named {path, args, ..} if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str"))) {
                         return Err(self.wide_error(*name_span));
+                    }
+                    if ty
+                        .as_ref()
+                        .and_then(TypeExpr::wide_shift_count_type)
+                        .is_some()
+                        && value.direct_integer_literal()
+                    {
+                        shift_counts.insert(name.clone());
                     }
                     scalar.insert(name.clone());
                 }
@@ -300,7 +347,21 @@ fn statement_span(stmt: &Stmt) -> Span {
         | Stmt::Expr { span, .. } => *span,
     }
 }
-fn wide_arithmetic(kind: WideIntKind, value: &Expr, wide: &HashMap<String, WideIntKind>) -> bool {
+fn wide_arithmetic(
+    kind: WideIntKind,
+    value: &Expr,
+    wide: &HashMap<String, WideIntKind>,
+    shift_counts: &HashSet<String>,
+) -> bool {
+    if let Some((_, left, right)) = value.direct_wide_shift() {
+        return wide.get(left) == Some(&kind)
+            && match right {
+                Expr::Ident(n, _) => shift_counts.contains(n),
+                _ => right
+                    .wide_shift_literal_distance()
+                    .is_some_and(|count| count < kind.width()),
+            };
+    }
     value.direct_wide_binary().is_some_and(|(_, left, right)| {
         wide.get(left) == Some(&kind) && wide.get(right) == Some(&kind)
     }) || (kind.signed()
@@ -506,6 +567,7 @@ fn validate_signature_body(
     let error = |span| signature_error(file, span);
     let mut wide = HashMap::new();
     let mut scalar = HashSet::new();
+    let mut shift_counts = HashSet::new();
     let acceptable_name = |name: &str| {
         name != "print"
             && name != "len"
@@ -557,7 +619,7 @@ fn validate_signature_body(
                         }
                         Expr::Call { .. }
                             if wide_call(value, signatures, &wide, file)? == Some(kind) => {}
-                        _ if wide_arithmetic(kind, value, &wide) => {}
+                        _ if wide_arithmetic(kind, value, &wide, &shift_counts) => {}
                         _ => return Err(error(value.span())),
                     }
                     wide.insert(name.clone(), kind);
@@ -578,6 +640,14 @@ fn validate_signature_body(
                     if !(scalar_expr(value, &scalar) || wide_comparison(ty.as_ref(), value, &wide))
                         || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named { path, args, .. } if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str")))
                     { return Err(error(*name_span)); }
+                    if ty
+                        .as_ref()
+                        .and_then(TypeExpr::wide_shift_count_type)
+                        .is_some()
+                        && value.direct_integer_literal()
+                    {
+                        shift_counts.insert(name.clone());
+                    }
                     scalar.insert(name.clone());
                 }
             }

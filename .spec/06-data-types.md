@@ -128,8 +128,20 @@ Bezeichner in expliziten gleichartigen Bindungen verfügbar. Vorzeichenbehaftete
 Werte folgen dem logischen Zweierkomplement-Bitmuster der deklarierten Breite,
 ohne daraus ein Speicherlayout oder eine ABI abzuleiten.
 
+Direkte Verschiebungen << und >> verwenden einen vorher gebundenen
+gleichartigen breiten Bezeichner links und ein ganzzahliges Abstandsliteral
+oder eine vorher explizit mit Int, I8–I128, U8–U128 oder Usize typisierte
+und durch ein direktes Ganzzahlliteral initialisierte lokale Variable rechts.
+Der Abstand muss nichtnegativ und kleiner als die deklarierte Bitbreite
+sein; ungültige Literale werden früh abgelehnt, Variablen zur Laufzeit
+geprüft, auch beim Verschieben von null. Links wird auf die deklarierte
+Breite abgeschnitten, rechts wird bei vorzeichenbehafteten Werten das
+Vorzeichen erweitert, sonst mit null aufgefüllt. Der Ergebniswert muss
+direkt mit demselben breiten Typ gebunden werden. Aufruf-, inferierte oder
+zusammengesetzte Abstände und weitere Ausdruckskontexte bleiben ausgeschlossen.
+
 Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,
-weitere Arithmetik, Verschiebungen, variable Breiten und Fremd-ABI sind für
+weitere Arithmetik, variable Breiten und Fremd-ABI sind für
 diese Werte noch nicht verfügbar. Es gibt keine Zusage
 über Speicherlayout oder automatische Skalarkonvertierung.
 

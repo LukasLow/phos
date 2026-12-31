@@ -3842,6 +3842,24 @@ impl Codegen {
             Expr::Binary {
                 op, left, right, ..
             } => {
+                if let Some((operator, left_name, count)) = expr.direct_wide_shift()
+                    && let Some(kind) = self
+                        .lookup_var_type(left_name)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                {
+                    let distance = if let Some(value) = count.wide_shift_literal_distance() {
+                        format!("{value}u128")
+                    } else {
+                        self.lower_expr(count)
+                    };
+                    let operand = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                    return format!(
+                        "{prelude}::{}::shift_checked({operand}, {distance}, {})",
+                        kind.name(),
+                        operator == BinaryOp::Shl
+                    );
+                }
                 if let Some((operator, left_name, right_name)) = expr.direct_wide_binary()
                     && let Some(kind) = self
                         .lookup_var_type(left_name)

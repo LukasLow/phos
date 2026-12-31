@@ -83,6 +83,10 @@ impl WideIntKind {
         }
     }
 
+    pub(crate) fn width(self) -> u128 {
+        (self.limbs() * 64) as u128
+    }
+
     pub(crate) fn signed(self) -> bool {
         matches!(
             self,
@@ -337,6 +341,42 @@ impl Expr {
         let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
             return None;
         };
+        Some((*op, left, right))
+    }
+
+    pub(crate) fn direct_integer_literal(&self) -> bool {
+        matches!(self, Self::Int(..))
+            || matches!(self, Self::Unary { op: UnaryOp::Neg, expr, .. } if matches!(expr.as_ref(), Self::Int(..)))
+    }
+
+    pub(crate) fn wide_shift_literal_distance(&self) -> Option<u128> {
+        match self {
+            Self::Int(value, _) => Some(*value),
+            Self::Unary {
+                op: UnaryOp::Neg,
+                expr,
+                ..
+            } if matches!(expr.as_ref(), Self::Int(0, _)) => Some(0),
+            _ => None,
+        }
+    }
+
+    /// The left has a wide kind; the count is a separate native integer.
+    pub(crate) fn direct_wide_shift(&self) -> Option<(BinaryOp, &str, &Expr)> {
+        let Self::Binary {
+            op, left, right, ..
+        } = self
+        else {
+            return None;
+        };
+        let Self::Ident(left, _) = left.as_ref() else {
+            return None;
+        };
+        if !matches!(op, BinaryOp::Shl | BinaryOp::Shr)
+            || !(matches!(right.as_ref(), Self::Ident(..)) || right.direct_integer_literal())
+        {
+            return None;
+        }
         Some((*op, left, right))
     }
 

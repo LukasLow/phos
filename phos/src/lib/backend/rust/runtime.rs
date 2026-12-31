@@ -22,6 +22,11 @@ pub mod prelude {
     fn checked<T>(value: Option<T>) -> T {
         value.unwrap_or_else(|| fail("Ganzzahl-Überlauf (overflow)"))
     }
+    fn wide_shift_distance<C: TryInto<u128>>(count: C, width: usize) -> usize {
+        let distance = count.try_into().ok().filter(|n| *n < width as u128)
+            .unwrap_or_else(|| fail("Ungültiger Shift-Abstand"));
+        distance as usize
+    }
     pub fn divide(x: f64, y: f64) -> f64 {
         if y == 0.0 {
             fail("Division durch 0")
@@ -205,6 +210,31 @@ pub mod prelude {
             Self(result)
         }
 
+        // Shift a logical fixed-width bit pattern, discarding bits beyond N.
+        fn shift_bits(&self, distance: usize, left: bool, fill: u64) -> Self {
+            let words = distance / 64;
+            let bits = distance % 64;
+            let mut result = [0_u64; N];
+            for (i, limb) in result.iter_mut().enumerate() {
+                if left {
+                    if i < words { continue; }
+                    let source = i - words;
+                    *limb = self.0[source] << bits;
+                    if bits != 0 && source > 0 {
+                        *limb |= self.0[source - 1] >> (64 - bits);
+                    }
+                } else {
+                    let source = i + words;
+                    let low = self.0.get(source).copied().unwrap_or(fill);
+                    *limb = low >> bits;
+                    if bits != 0 {
+                        *limb |= self.0.get(source + 1).copied().unwrap_or(fill) << (64 - bits);
+                    }
+                }
+            }
+            Self(result)
+        }
+
         fn fits_signed(&self, negative: bool) -> bool {
             let Some((&high, rest)) = self.0.split_last() else { return false };
             high < (1_u64 << 63)
@@ -356,6 +386,12 @@ pub mod prelude {
                     self.bitwise(other, |left, right| left ^ right)
                 }
 
+                pub fn shift_checked<C: TryInto<u128>>(&self, count: C, left: bool) -> Self {
+                    let distance = wide_shift_distance(count, $limbs * 64);
+                    let fill = if !left && self.negative { u64::MAX } else { 0 };
+                    Self::from_bits(self.bits().shift_bits(distance, left, fill))
+                }
+
                 pub fn neg_checked(&self) -> Self {
                     let negative = !self.negative && !self.magnitude.is_zero();
                     checked(self.magnitude.fits_signed(negative).then(|| Self {
@@ -422,6 +458,11 @@ pub mod prelude {
 
                 pub fn bit_xor(&self, other: &Self) -> Self {
                     Self(self.0.bitwise(&other.0, |left, right| left ^ right))
+                }
+
+                pub fn shift_checked<C: TryInto<u128>>(&self, count: C, left: bool) -> Self {
+                    let distance = wide_shift_distance(count, $limbs * 64);
+                    Self(self.0.shift_bits(distance, left, 0))
                 }
             }
 

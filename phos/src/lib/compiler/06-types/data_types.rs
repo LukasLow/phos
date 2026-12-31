@@ -147,6 +147,7 @@ struct State<'a> {
     wide_functions: &'a HashMap<String, crate::parser::WideSignature>,
     types: HashMap<String, String>,
     wide_values: HashMap<String, WideIntKind>,
+    wide_shift_counts: HashMap<String, &'static str>,
     constants: HashMap<String, Expr>,
     lengths: HashMap<String, usize>,
     guards: HashSet<Bound>,
@@ -210,6 +211,7 @@ pub fn check<'a>(
                     .and_then(|r| WideIntKind::from_type(&r.ty)),
                 types: HashMap::new(),
                 wide_values: HashMap::new(),
+                wide_shift_counts: HashMap::new(),
                 constants: program.constants.clone(),
                 trial: false,
                 wide_signature_module,
@@ -239,6 +241,7 @@ pub fn check<'a>(
 impl State<'_> {
     fn invalidate(&mut self, n: &str) {
         self.lengths.remove(n);
+        self.wide_shift_counts.remove(n);
         self.guards.retain(|proof| proof.survives(n));
         self.length_aliases
             .retain(|alias, list| alias != n && !affected(list, n));
@@ -471,6 +474,32 @@ impl State<'_> {
                         continue;
                     }
                     if let Some(kind) = ty.as_ref().and_then(WideIntKind::from_type) {
+                        if let Some((_, left, right)) = value.direct_wide_shift() {
+                            let count_ok = match right {
+                                Expr::Ident(name, _) => {
+                                    self.wide_shift_counts.get(name).is_some_and(|count_ty| {
+                                        self.types
+                                            .get(name)
+                                            .is_some_and(|actual| actual.as_str() == *count_ty)
+                                    })
+                                }
+                                _ => right
+                                    .wide_shift_literal_distance()
+                                    .is_some_and(|count| count < kind.width()),
+                            };
+                            if self.wide_values.get(left) != Some(&kind) || !count_ok {
+                                return Err(self.error(
+                                    right.span(),
+                                    &format!(
+                                        "Ungültiger Shift-Abstand oder Operand für {}.",
+                                        kind.name()
+                                    ),
+                                ));
+                            }
+                            self.bind(name, None, value);
+                            self.wide_values.insert(name.clone(), kind);
+                            continue;
+                        }
                         if value.direct_wide_binary().is_some_and(|(_, left, right)| {
                             self.wide_values.get(left) == Some(&kind)
                                 && self.wide_values.get(right) == Some(&kind)
@@ -520,9 +549,21 @@ impl State<'_> {
                     } else {
                         None
                     };
+                    let count_type = ty
+                        .as_ref()
+                        .and_then(TypeExpr::wide_shift_count_type)
+                        .filter(|_| value.direct_integer_literal());
                     let expected = ty.as_ref().and_then(numeric);
                     let t = self.expr(value, expected.as_deref())?;
                     self.bind(name, expected.or(t), value);
+                    if let Some(count_type) = count_type
+                        && self
+                            .types
+                            .get(name)
+                            .is_some_and(|actual| actual.as_str() == count_type)
+                    {
+                        self.wide_shift_counts.insert(name.clone(), count_type);
+                    }
                     if let Some(kind) = alias_kind {
                         self.wide_values.insert(name.clone(), kind);
                     }

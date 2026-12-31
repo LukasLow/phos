@@ -19,6 +19,31 @@ pub enum TypeExpr {
 }
 
 impl TypeExpr {
+    /// Exact native integer annotations permitted for a fixed wide shift count.
+    pub(crate) fn wide_shift_count_type(&self) -> Option<&'static str> {
+        let Self::Named { path, args, .. } = self else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        if !args.is_empty() {
+            return None;
+        }
+        Some(match name.as_str() {
+            "Int" | "I64" => "i64",
+            "I8" => "i8",
+            "I16" => "i16",
+            "I32" => "i32",
+            "I128" => "i128",
+            "U8" => "u8",
+            "U16" => "u16",
+            "U32" => "u32",
+            "U64" => "u64",
+            "U128" => "u128",
+            "Usize" => "usize",
+            _ => return None,
+        })
+    }
+
     pub(crate) fn is_slice(&self) -> bool {
         matches!(self, Self::Named { path, .. } if path == &["Slice"])
     }
