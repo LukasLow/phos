@@ -2921,3 +2921,155 @@ fn lsp_importfree_signature_help_proves_local_positional_argument_and_scope() {
     }));
     assert!(!project.0.join("no-cache").exists());
 }
+
+fn references_request(id: u32, uri: &str, line: u32, character: u32, include: bool) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/references","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}},"context":{{"includeDeclaration":{include}}}}}}}"#,
+        quoted(uri)
+    )
+}
+
+#[test]
+fn lsp_local_references_returns_complete_disjoint_identity_groups_only() {
+    let project = Project::new("lsp-complete-local-references");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let source = concat!(
+        "# value 😀\r\n",
+        "def choose(item Int) -> Int:\r\n",
+        "    value := item\r\n",
+        "    other := value + 1\r\n",
+        "    value = other\r\n",
+        "    return value\r\n",
+        "def sibling() -> Int:\r\n",
+        "    value := 9\r\n",
+        "    return value\r\n",
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            references_request(10, uri, 2, 4, true),
+            opened(uri, 1, source),
+            references_request(11, uri, 2, 4, true),
+            references_request(12, uri, 4, 4, false),
+            references_request(13, uri, 8, 11, true),
+            references_request(14, uri, 1, 11, true),
+            references_request(15, uri, 0, 2, true),
+            references_request(16, uri, 0, 9, true), // emoji half surrogate
+            references_request(17, uri, 2, 9, true), // half-open end
+            references_request(18, uri, 1, 4, true), // function declaration
+            opened(alias, 1, source),
+            references_request(19, uri, 2, 4, true),
+            changed(alias, "2", "[]"),
+            references_request(20, uri, 2, 4, true),
+            closed(alias),
+            references_request(21, uri, 2, 4, true),
+            replaced(
+                uri,
+                2,
+                "def choose(item Int) -> Int:\n    value := value + item\n    return value\n",
+            ),
+            references_request(22, uri, 2, 11, true),
+            replaced(
+                uri,
+                3,
+                "def choose(item Int) -> Int:\n    item = 2\n    return item\n",
+            ),
+            references_request(23, uri, 2, 11, true),
+            replaced(
+                uri,
+                4,
+                "def choose() -> Int:\n    value := 1\n    return 2\n",
+            ),
+            references_request(24, uri, 1, 4, true),
+            replaced(uri, 5, source),
+            changed(uri, "6", "[]"),
+            references_request(25, uri, 2, 4, true),
+            replaced(uri, 5, source),
+            references_request(26, uri, 2, 4, true),
+            replaced(uri, 7, source),
+            references_request(27, uri, 2, 4, true),
+            format!(
+                r#"{{"jsonrpc":"2.0","id":28,"method":"textDocument/references","params":{{"textDocument":{{"uri":{}}},"position":{{"line":2,"character":4}},"context":{{}}}}}}"#,
+                quoted(uri)
+            ),
+            closed(uri),
+            references_request(29, uri, 2, 4, true),
+        ],
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let reply = |id| response(id).get("result").unwrap();
+    assert_eq!(
+        reply(1)
+            .get("capabilities")
+            .and_then(|c| c.get("referencesProvider"))
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
+    for (id, expected) in [
+        (11, vec![(2, 4, 9), (3, 13, 18), (4, 4, 9), (5, 11, 16)]),
+        (12, vec![(3, 13, 18), (4, 4, 9), (5, 11, 16)]),
+        (13, vec![(7, 4, 9), (8, 11, 16)]),
+        (14, vec![(1, 11, 15), (2, 13, 17)]),
+        (21, vec![(2, 4, 9), (3, 13, 18), (4, 4, 9), (5, 11, 16)]),
+        (27, vec![(2, 4, 9), (3, 13, 18), (4, 4, 9), (5, 11, 16)]),
+    ] {
+        let locations = reply(id)
+            .as_array()
+            .unwrap_or_else(|| panic!("{id}: {:?}", reply(id)));
+        assert_eq!(locations.len(), expected.len(), "{id}: {locations:?}");
+        for (location, (line, start, end)) in locations.iter().zip(expected) {
+            assert_eq!(location.get("uri").and_then(JsonValue::as_str), Some(uri));
+            let range = location.get("range").unwrap();
+            for (key, col) in [("start", start), ("end", end)] {
+                let point = range.get(key).unwrap();
+                assert_eq!(
+                    point.get("line").and_then(JsonValue::as_u64),
+                    Some(line),
+                    "{id}"
+                );
+                assert_eq!(
+                    point.get("character").and_then(JsonValue::as_u64),
+                    Some(col),
+                    "{id}"
+                );
+            }
+        }
+    }
+    for id in [10, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 29] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert!(
+        matches!(response(28).get("error").and_then(|e|e.get("code")),Some(JsonValue::Number(n)) if *n == -32602.0)
+    );
+    let unrooted = graph_session_frames(
+        &project,
+        &[],
+        vec![
+            opened(uri, 1, source),
+            references_request(10, uri, 2, 4, true),
+        ],
+    );
+    assert!(unrooted.iter().any(|frame|frame.get("id").and_then(JsonValue::as_u64)==Some(10)
+        && matches!(frame.get("error").and_then(|e|e.get("code")),Some(JsonValue::Number(n)) if *n == -32601.0)));
+    assert!(unrooted.iter().any(|frame| {
+        frame.get("id").and_then(JsonValue::as_u64) == Some(1)
+            && frame
+                .get("result")
+                .and_then(|r| r.get("capabilities"))
+                .and_then(|c| c.get("referencesProvider"))
+                .is_none()
+    }));
+    assert!(!project.0.join("no-cache").exists());
+}

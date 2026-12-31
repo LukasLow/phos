@@ -8,6 +8,7 @@ mod formatting;
 mod frame;
 mod hover;
 mod outline;
+mod references;
 mod workspace;
 
 pub const SKILL: &str = r#"phos lsp [--stdio]
@@ -69,8 +70,15 @@ freien Aufrufs im importfreien Puffer oder eines qualifizierten direkten
 importierten Aufrufs die beobachtete deklarierte Signatur und
 den aktiven Parameter. Nur vollständige eindeutige einzeilige Aufrufe
 mit nachgewiesenen Argumentgrenzen und bereitem beobachtetem Graphen,
-keine automatische Auslösung, keine Benennung von Ausdrücken oder
-allgemeine Typprüfung. Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
+keine automatische Auslösung, keine benannten Argumente oder
+allgemeine Typprüfung.
+references liefert bei logischer Wurzel nur die vollständige nachweisbare
+lokale Namensgruppe im eindeutigen geöffneten importfreien Puffer. Exakte
+geprüfte Bindungsnachweise müssen alle Bezeichnertoken derselben Schreibweise
+erklären; andere lexikalische Gruppen werden niemals zusammengeführt.
+includeDeclaration steuert die Ausgabe der Deklaration. Keine Funktions-
+oder allgemeinen Projekt-Referenzen, kein Rename. Keine Paketauflösung und
+keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -242,7 +250,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     hover_enabled = hover::supports_plaintext(params);
                     state = State::Ready;
                     let definition_provider = if roots.has_roots() {
-                        r#","definitionProvider":true,"signatureHelpProvider":{}"#
+                        r#","definitionProvider":true,"signatureHelpProvider":{},"referencesProvider":true"#
                     } else {
                         ""
                     };
@@ -332,6 +340,37 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let result = roots
                         .signature_help(&docs, uri, position)
                         .unwrap_or_else(|| "null".to_owned());
+                    send_result(&mut output, request_id, &result)?;
+                }
+                ("textDocument/references", State::Ready) if roots.has_roots() => {
+                    let Some(params) = message.get("params") else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(uri) = params.get("textDocument").and_then(document::uri) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(position) = params.get("position").and_then(document::position) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(include_declaration) = params
+                        .get("context")
+                        .and_then(|context| context.get("includeDeclaration"))
+                        .and_then(JsonValue::as_bool)
+                    else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let result = if roots.unique_document(&docs, uri) {
+                        docs.view(uri).and_then(|view| view.2).map_or_else(
+                            || "null".to_owned(),
+                            |text| references::local(uri, text, position, include_declaration),
+                        )
+                    } else {
+                        "null".to_owned()
+                    };
                     send_result(&mut output, request_id, &result)?;
                 }
                 ("textDocument/definition", State::Ready) if roots.has_roots() => {
