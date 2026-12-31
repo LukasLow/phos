@@ -126,7 +126,7 @@ def clamp(values List[Int]) -> Int:
     for value in values:
         if value > 200:
             total += 200
-        elif value < 32:
+        elseif value < 32:
             total += 32
         else:
             total += value
