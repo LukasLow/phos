@@ -1578,7 +1578,26 @@ impl<'a> BodyChecker<'a> {
         let prev_ret = self.current_ret.clone();
         self.current_ret = f.ret.as_ref().map(|r| r.ty.clone());
 
-        self.check_stmts(&mut f.body, &mut facts)?;
+        // Only a direct statement in an ordinary owned free-function body
+        // inherits an explicit collection return context. Do not pass this
+        // through nested value blocks, tasks, borrowed or generic signatures.
+        let collection_return = f
+            .ret
+            .as_ref()
+            .filter(|ret| {
+                f.receiver.is_none()
+                    && f.foreign.is_none()
+                    && f.generics.is_empty()
+                    && ret.attach.is_none()
+                    && matches!(&ret.ty, TypeExpr::Named { path, args, .. }
+                    if matches!(path.as_slice(), [name]
+                        if (matches!(name.as_str(), "List" | "list") && args.len() == 1)
+                        || (matches!(name.as_str(), "Map" | "map") && args.len() == 2)))
+            })
+            .map(|ret| &ret.ty);
+        for stmt in &mut f.body {
+            self.check_stmt_with_collection_return(stmt, &mut facts, collection_return)?;
+        }
 
         self.current_ret = prev_ret;
         self.pop_scope();
@@ -1593,6 +1612,15 @@ impl<'a> BodyChecker<'a> {
     }
 
     fn check_stmt(&mut self, stmt: &mut Stmt, facts: &mut FactEnv) -> Result<(), PhosError> {
+        self.check_stmt_with_collection_return(stmt, facts, None)
+    }
+
+    fn check_stmt_with_collection_return(
+        &mut self,
+        stmt: &mut Stmt,
+        facts: &mut FactEnv,
+        collection_return: Option<&TypeExpr>,
+    ) -> Result<(), PhosError> {
         match stmt {
             Stmt::With { name, body, .. } => {
                 facts.invalidate(name);
@@ -1702,6 +1730,9 @@ impl<'a> BodyChecker<'a> {
                         {
                             self.check_shift_context(v, width)?;
                         }
+                    }
+                    if let Some(expected) = collection_return {
+                        self.check_explicit_collection_literal_shift_context(v, expected)?;
                     }
                     self.check_expr(v, facts)?;
                 }

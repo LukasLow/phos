@@ -1012,3 +1012,111 @@ fn explicit_map_opaque_value_retains_dynamic_shift_guard() {
         }
     }
 }
+
+#[test]
+fn literal_shifts_respect_direct_owned_collection_literal_returns() {
+    let p = Project::new();
+    for (ty, value, token) in [
+        ("List[U8]", "[1 << 8]", "8"),
+        ("List[U8]", "[1 >> 8]", "8"),
+        ("List[U8]", "[1 >> -1]", "-1"),
+        ("List[List[U8]]", "[[1 << 8]]", "8"),
+        ("List[U8]", "[(1 << 8) | 1]", "8"),
+        ("List[U128]", "[1 << 128]", "128"),
+        ("Map[U8,U128]", "{1 << 8: 1}", "8"),
+        ("Map[U128,U8]", "{1: 1 >> 8}", "8"),
+        ("Map[U128,U8]", "{1 << 128: 1}", "128"),
+        ("Map[Str,List[U8]]", "{\"key\": [1 << 8]}", "8"),
+        ("List[Map[U8,U128]]", "[{1 << 8: 1}]", "8"),
+        ("Map[Str,Map[U128,U8]]", "{\"key\": {1: 1 << 8}}", "8"),
+    ] {
+        rejects_literal_shift(
+            &p,
+            &format!("def unused() -> {ty}:\n    return {value}\n\ndef main():\n    print(0)\n"),
+            2,
+            token,
+        );
+    }
+    rejects_literal_shift(
+        &p,
+        "def values() -> List[U8]:\n    return [1 << 8]\n\ndef main():\n    print(0)\n    print(values())\n",
+        2,
+        "8",
+    );
+    p.both(r#"def narrow() -> List[U8]:
+    return [1 << 7, 128 >> 7]
+
+def wide() -> List[U128]:
+    return [1 << 127, 170141183460469231731687303715884105728 >> 127]
+
+def nested() -> List[List[U8]]:
+    return [[1 << 7], [128 >> 7]]
+
+def pairs() -> Map[U8,U128]:
+    return {1 << 7: 1 << 127}
+
+def wide_pairs() -> Map[U128,U8]:
+    return {1 << 127: 128 >> 7}
+
+def nested_pairs() -> Map[Str,List[U8]]:
+    return {"key": [1 << 7]}
+
+def empty() -> List[U8]:
+    return []
+
+def main():
+    print(narrow())
+    print(wide())
+    print(nested())
+    values := pairs()
+    for key, value in values:
+        print(key, value)
+    wide_values := wide_pairs()
+    for key, value in wide_values:
+        print(key, value)
+    nested_values := nested_pairs()
+    for key, value in nested_values:
+        print(key, value)
+    print(len(empty()))
+"#,
+"[128, 1]\n[170141183460469231731687303715884105728, 1]\n[[128], [1]]\n128 170141183460469231731687303715884105728\n170141183460469231731687303715884105728 1\nkey [128]\n0\n");
+}
+
+#[test]
+fn opaque_collection_return_operands_keep_runtime_shift_guard() {
+    let p = Project::new();
+    for (ty, value) in [
+        ("List[U8]", "[small_value() << 128]"),
+        ("Map[U8,U8]", "{small_value() << 128: 1}"),
+        ("Map[U8,U8]", "{1: small_value() << 128}"),
+    ] {
+        let source = format!(
+            "def small_value() -> U8:\n    print(\"left\")\n    return 1\n\ndef values() -> {ty}:\n    return {value}\n\ndef main():\n    values()\n    print(\"after\")\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "left\n");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
+        }
+    }
+}
+
+#[test]
+fn collection_return_context_does_not_leak_into_other_return_shapes() {
+    let p = Project::new();
+    for source in [
+        "def unused() -> List[U8]:\n    if true:\n        return [1 << 8]\n    return [1]\n",
+        "def unused() -> Result[List[U8], Str]:\n    return Ok([1 << 8])\n",
+        "def unused[Item](value Item) -> List[U8]:\n    return [1 << 8]\n",
+    ] {
+        let source = format!("{source}\ndef main():\n    print(0)\n");
+        let path = p.dir.join("main.phos");
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            p.driver
+                .check_with_context(&path, &BuildContext::for_host(profile))
+                .unwrap();
+        }
+    }
+}
