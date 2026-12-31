@@ -83,26 +83,6 @@ def main():
 }
 
 #[test]
-fn rejects_invalid_import_forms() {
-    let cases = [
-        ("from math import *\n", "Wildcard-Imports"),
-        ("import math as m http\n", "`as` darf nur"),
-        ("import http math as m\n", "`as` darf nur"),
-        ("import http, math\n", "Leerzeichen getrennt"),
-    ];
-
-    for (src, expected) in cases {
-        let res = lex(src, "test.phos").and_then(|toks| parse(toks, "test.phos"));
-        let err = res.expect_err(&format!("should reject: {src}"));
-        let rendered = err.render(src);
-        assert!(
-            rendered.contains(expected),
-            "expected `{expected}` in:\n{rendered}"
-        );
-    }
-}
-
-#[test]
 fn parameter_name_spans_preserve_exact_tokens_and_broad_diagnostic_ranges() {
     use phos::ast::Item;
     use phos::span::Span;
@@ -137,5 +117,25 @@ fn parameter_name_spans_preserve_exact_tokens_and_broad_diagnostic_ranges() {
         let line = source.lines().nth(name.line - 1).unwrap();
         assert_eq!(&line[name.col_start - 1..name.col_end - 1], p.name);
         assert!(p.span.col_end > name.col_end);
+    }
+}
+
+#[test]
+fn rejects_invalid_import_forms() {
+    let cases = [
+        ("from math import *\n", "Wildcard-Imports"),
+        ("import math as m http\n", "`as` darf nur"),
+        ("import http math as m\n", "`as` darf nur"),
+        ("import http, math\n", "Leerzeichen getrennt"),
+    ];
+
+    for (src, expected) in cases {
+        let res = lex(src, "test.phos").and_then(|toks| parse(toks, "test.phos"));
+        let err = res.expect_err(&format!("should reject: {src}"));
+        let rendered = err.render(src);
+        assert!(
+            rendered.contains(expected),
+            "expected `{expected}` in:\n{rendered}"
+        );
     }
 }
