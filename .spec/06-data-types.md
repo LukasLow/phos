@@ -27,7 +27,7 @@ def main():
 
 Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auch `-0.0` zählt als null. Erkennbare ganzzahlige Überläufe in konstanten Ausdrücken mit feststehendem Typ meldet der Compiler frühzeitig. Dazu gehören die Division und der Rest des kleinsten vorzeichenbehafteten Wertes mit `-1`. Laufzeitprüfungen für dynamische Operationen gelten in Dev und Prod.
 
-Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
+Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. Ein erkennbar ungültiges ganzzahliges Abstandsliteral wird bei eindeutig bekannter nativer Bitbreite bereits beim Prüfen des Funktionskörpers abgelehnt, auch bei unbenutzten Funktionen. Explizite Bindungen, Zuweisungen an explizit typisierte lokale Namen und direkte skalare Rückgabewerte können den Typ eines Zahlenausdrucks vorgeben; aus Feldzuweisungen im Objektblock wird die Bitbreite nicht abgeleitet. Ist der Typ oder die Auswertung des Abstands nicht vollständig bekannt, bleibt die Laufzeitprüfung aktiv. Der Abstand bestimmt nicht den Typ des verschobenen Wertes. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
 
 ## Texte und Sammlungen
 

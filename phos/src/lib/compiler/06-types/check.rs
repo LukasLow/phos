@@ -409,6 +409,8 @@ pub fn check_module(
         dep_infos,
         visible_methods: &visible_methods,
         var_types: Vec::new(),
+        declared_shift_widths: Vec::new(),
+        in_object_entries: false,
         smart_casts: Vec::new(),
         current_ret: None,
     };
@@ -1186,6 +1188,12 @@ struct BodyChecker<'a> {
     dep_infos: &'a HashMap<String, ModuleTypeInfo>,
     visible_methods: &'a HashMap<CanonicalTypeId, HashMap<String, MethodEntry>>,
     var_types: Vec<HashMap<String, TypeExpr>>,
+    // Inferred literals can receive a different Rust type from context.
+    // Track explicit integer declarations separately, including unknown
+    // shadowing bindings that must hide outer widths.
+    declared_shift_widths: Vec<HashMap<String, Option<u32>>>,
+    // Object-field assignment targets are not lexical identifiers.
+    in_object_entries: bool,
     smart_casts: Vec<HashMap<crate::errors_opt::SmartCastTarget, TypeExpr>>,
     current_ret: Option<TypeExpr>,
 }
@@ -1193,11 +1201,13 @@ struct BodyChecker<'a> {
 impl<'a> BodyChecker<'a> {
     fn push_scope(&mut self) {
         self.var_types.push(HashMap::new());
+        self.declared_shift_widths.push(HashMap::new());
         self.smart_casts.push(HashMap::new());
     }
 
     fn pop_scope(&mut self) {
         self.var_types.pop();
+        self.declared_shift_widths.pop();
         self.smart_casts.pop();
     }
 
@@ -1243,10 +1253,101 @@ impl<'a> BodyChecker<'a> {
     }
 
     fn bind_var(&mut self, name: &str, ty: Option<TypeExpr>) {
+        if let Some(scope) = self.declared_shift_widths.last_mut() {
+            scope.insert(name.to_string(), None);
+        }
         if let Some(t) = ty
             && let Some(scope) = self.var_types.last_mut()
         {
             scope.insert(name.to_string(), t);
+        }
+    }
+
+    fn record_declared_shift_width(&mut self, name: &str, ty: Option<&TypeExpr>) {
+        if let Some(scope) = self.declared_shift_widths.last_mut()
+            && let Some(width) = scope.get_mut(name)
+        {
+            *width = ty.and_then(crate::data_types_check::declared_integer_width);
+        }
+    }
+
+    fn known_shift_width(&self, expr: &Expr) -> Option<u32> {
+        match expr {
+            Expr::Ident(name, _) => self
+                .declared_shift_widths
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .copied()
+                .flatten(),
+            Expr::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                left,
+                ..
+            }
+            | Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: left,
+                ..
+            } => self.known_shift_width(left),
+            Expr::Binary {
+                op, left, right, ..
+            } if crate::data_types_check::preserves_integer_type(*op) => {
+                let w = self.known_shift_width(left)?;
+                (self.known_shift_width(right) == Some(w)).then_some(w)
+            }
+            _ => None,
+        }
+    }
+
+    fn check_shift_distance(
+        &self,
+        left: &Expr,
+        distance: &Expr,
+        context: Option<u32>,
+    ) -> Result<(), PhosError> {
+        let width = self.known_shift_width(left).or_else(|| {
+            // Only a native scalar literal tree can take this width from
+            // an explicit scalar result context. Opaque/callable/foreign
+            // expressions retain the conversion bound and runtime guard.
+            crate::data_types_check::integer_literal_tree(left).then_some(context.unwrap_or(128))
+        });
+        if crate::data_types_check::invalid_literal_shift(distance, width) {
+            return Err(PhosError::new(
+                self.hl_file,
+                distance.span(),
+                "Ungültiger Shift-Abstand in konstantem Ausdruck.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_shift_context(&self, value: &Expr, width: u32) -> Result<(), PhosError> {
+        match value {
+            Expr::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                left,
+                right,
+                ..
+            } => {
+                self.check_shift_distance(left, right, Some(width))?;
+                // The distance has its own independent integer type.
+                self.check_shift_context(left, width)
+            }
+            Expr::Binary {
+                op, left, right, ..
+            } if crate::data_types_check::preserves_integer_type(*op)
+                && crate::data_types_check::integer_literal_tree(value) =>
+            {
+                self.check_shift_context(left, width)?;
+                self.check_shift_context(right, width)
+            }
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr,
+                ..
+            } => self.check_shift_context(expr, width),
+            _ => Ok(()),
         }
     }
 
@@ -1361,6 +1462,7 @@ impl<'a> BodyChecker<'a> {
         for p in &f.params {
             if !p.is_self {
                 self.bind_var(&p.name, p.ty.clone());
+                self.record_declared_shift_width(&p.name, p.ty.as_ref());
             }
         }
 
@@ -1399,10 +1501,16 @@ impl<'a> BodyChecker<'a> {
             } => {
                 if let Some(expected_ty) = ty.as_ref() {
                     self.rewrite_prefix_free_variant(value, expected_ty);
+                    if let Some(width) =
+                        crate::data_types_check::declared_integer_width(expected_ty)
+                    {
+                        self.check_shift_context(value, width)?;
+                    }
                 }
                 self.check_expr(value, facts)?;
                 let inferred = ty.clone().or_else(|| self.infer_expr_type(value));
                 self.bind_var(name, inferred);
+                self.record_declared_shift_width(name, ty.as_ref());
                 if let Some(cv) = self.eval_const(value, facts) {
                     facts.set_const(name, cv);
                 } else {
@@ -1423,6 +1531,12 @@ impl<'a> BodyChecker<'a> {
                 });
                 if let Some(expected_ty) = target_ty.as_ref() {
                     self.rewrite_prefix_free_variant(value, expected_ty);
+                }
+                if !self.in_object_entries
+                    && matches!(target, Expr::Ident(..))
+                    && let Some(width) = self.known_shift_width(target)
+                {
+                    self.check_shift_context(value, width)?;
                 }
                 self.check_expr(value, facts)?;
                 if let Expr::Ident(name, _) = target {
@@ -1469,6 +1583,11 @@ impl<'a> BodyChecker<'a> {
                     if let Some(ret_ty) = self.current_ret.clone() {
                         let expected = unwrap_result_ok_type(&ret_ty);
                         self.rewrite_prefix_free_variant(v, expected);
+                        if let Some(width) =
+                            crate::data_types_check::declared_integer_width(&ret_ty)
+                        {
+                            self.check_shift_context(v, width)?;
+                        }
                     }
                     self.check_expr(v, facts)?;
                 }
@@ -1671,9 +1790,12 @@ impl<'a> BodyChecker<'a> {
                 self.check_expr(head, facts)?;
                 let mut inner = facts.clone();
                 self.push_scope();
+                let previous = self.in_object_entries;
+                self.in_object_entries = true;
                 for st in body {
                     self.check_stmt(st, &mut inner)?;
                 }
+                self.in_object_entries = previous;
                 self.pop_scope();
                 Ok(())
             }
@@ -1734,9 +1856,15 @@ impl<'a> BodyChecker<'a> {
                 }
                 Ok(())
             }
-            Expr::Binary { left, right, .. } => {
+            Expr::Binary {
+                op, left, right, ..
+            } => {
                 self.check_expr(left, facts)?;
-                self.check_expr(right, facts)
+                self.check_expr(right, facts)?;
+                if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+                    self.check_shift_distance(left, right, None)?;
+                }
+                Ok(())
             }
             Expr::OrElse { expr, fallback, .. } => {
                 self.check_expr(expr, facts)?;
@@ -3277,7 +3405,14 @@ impl<'a> BodyChecker<'a> {
         scrutinee_ty: Option<&TypeExpr>,
         shorthand: bool,
     ) {
-        let Some(sc_ty) = scrutinee_ty else { return };
+        let Some(sc_ty) = scrutinee_ty else {
+            let mut names = HashSet::new();
+            crate::concurrency_check::pattern_names(pat, &mut names);
+            if let Some(scope) = self.declared_shift_widths.last_mut() {
+                scope.extend(names.into_iter().map(|name| (name, None)));
+            }
+            return;
+        };
         match pat {
             Pattern::Ident(n, _) => {
                 let bound_ty = match sc_ty {

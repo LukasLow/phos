@@ -1,3 +1,4 @@
+use phos::comptime::BuildContext;
 use phos::driver::{CompileError, Driver};
 use std::{
     fs,
@@ -235,8 +236,16 @@ fn checked_in_both_profiles() {
         ("coord_x Int := 0", "1 // coord_x", "Division durch 0"),
         ("coord_x Int := 0", "1 % coord_x", "Division durch 0"),
         ("coord_x Float := 0.0", "1 / coord_x", "Division durch 0"),
-        ("coord_x U8 := 1", "coord_x << 8", "Shift"),
-        ("coord_x I32 := 1", "coord_x >> -1", "Shift"),
+        (
+            "coord_x U8 := 1\n    distance Int := 8",
+            "coord_x << distance",
+            "Shift",
+        ),
+        (
+            "coord_x I32 := 1\n    distance Int := -1",
+            "coord_x >> distance",
+            "Shift",
+        ),
     ] {
         for prod in [false, true] {
             let out = p.run(
@@ -560,5 +569,195 @@ def main():
 "#
         );
         p.rejects(&source, "Indexgrenze");
+    }
+}
+
+fn rejects_literal_shift(p: &Project, src: &str, line: usize, token: &str) {
+    let path = p.dir.join("main.phos");
+    fs::write(&path, src).unwrap();
+    let column = src.lines().nth(line - 1).unwrap().rfind(token).unwrap() + 1;
+    let location = format!("main.phos:{line}:{column}");
+    for profile in ["dev", "prod"] {
+        let context = BuildContext::for_host(profile);
+        let check = p.driver.check_with_context(&path, &context);
+        let build = p.driver.build_with_context(&path, None, &context);
+        for err in [check.unwrap_err(), build.unwrap_err()] {
+            let CompileError::Frontend(diagnostic) = err else {
+                panic!("expected frontend error ({profile}): {src}");
+            };
+            assert!(
+                diagnostic.contains("Ungültiger Shift-Abstand in konstantem Ausdruck")
+                    && diagnostic.contains(&location),
+                "{profile}: {src}\n{diagnostic}\nexpected {location}"
+            );
+        }
+    }
+}
+
+#[test]
+fn literal_shifts_reject_declared_scalar_widths_before_building() {
+    let p = Project::new();
+    for (ty, width) in [
+        ("I8", 8),
+        ("U8", 8),
+        ("I16", 16),
+        ("U16", 16),
+        ("I32", 32),
+        ("U32", 32),
+        ("I64", 64),
+        ("Int", 64),
+        ("U64", 64),
+        ("Usize", usize::BITS),
+        ("I128", 128),
+        ("U128", 128),
+    ] {
+        for op in ["<<", ">>"] {
+            // The bad function is deliberately unused.
+            let distance = width.to_string();
+            rejects_literal_shift(
+                &p,
+                &format!(
+                    "def unused(value {ty}) -> {ty}:\n    return value {op} {distance}\n\ndef main():\n    print(0)\n"
+                ),
+                2,
+                &distance,
+            );
+        }
+    }
+    for (body, line, token) in [
+        (
+            "def main():\n    value U8 := 1\n    print(value << 8)\n",
+            3,
+            "8",
+        ),
+        (
+            "def main():\n    value U8 := 1 >> 8\n    print(value)\n",
+            2,
+            "8",
+        ),
+        (
+            "def main():\n    value U8 := (1 << 8) | 1\n    print(value)\n",
+            2,
+            "8",
+        ),
+        (
+            "def main():\n    value U8 := 1\n    value = 1 << 8\n    print(value)\n",
+            3,
+            "8",
+        ),
+        (
+            "def main():\n    left U8 := 1\n    right U8 := 2\n    print((left + right) << 8)\n",
+            4,
+            "8",
+        ),
+        (
+            "def unused() -> U8:\n    return (1 << 8) + 1\n\ndef main():\n    print(0)\n",
+            2,
+            "8",
+        ),
+        (
+            "type Wide all:\n    width U128\n\ndef main():\n    width U8 := 1\n    item := Wide:\n        width = width << 8\n    print(item.width)\n",
+            7,
+            "8",
+        ),
+        ("def main():\n    print(1 << 128)\n", 2, "128"),
+        ("def main():\n    print(1 >> -1)\n", 2, "-1"),
+        (
+            "def main():\n    print(1 << 340282366920938463463374607431768211455)\n",
+            2,
+            "340282366920938463463374607431768211455",
+        ),
+        (
+            "DISTANCE := 4294967296\n\ndef main():\n    print(1 << DISTANCE)\n",
+            4,
+            "DISTANCE",
+        ),
+        (
+            "def unknown_width() -> U128:\n    return 1\n\ndef main():\n    print(unknown_width() << 4294967296)\n",
+            5,
+            "4294967296",
+        ),
+    ] {
+        rejects_literal_shift(&p, body, line, token);
+    }
+}
+
+#[test]
+fn literal_shifts_preserve_valid_native_boundaries_and_distance_types() {
+    Project::new().both(
+        r#"type Wide all:
+    width U128
+
+def wide_value() -> U128:
+    return 1
+
+def main():
+    byte U8 := 1
+    byte = (1 << 7) | 1
+    signed I128 := -8
+    wide U128 := 1 << 127
+    nested U128 := (1 << 3) << 124
+    distance U8 := 1
+    inferred := 1 << distance
+    contextual U128 := inferred << 127
+    print(byte >> 7, byte << -0, signed >> 127)
+    print(wide, nested, contextual, wide_value() << 127)
+    width U8 := 1
+    item := Wide:
+        width = 1 << 127
+    conditional := Wide:
+        if true:
+            width = 1 << 127
+        else:
+            width = 0
+    print(width, item.width, conditional.width)
+"#,
+        "1 129 -1\n170141183460469231731687303715884105728 170141183460469231731687303715884105728 0 170141183460469231731687303715884105728\n1 170141183460469231731687303715884105728 170141183460469231731687303715884105728\n",
+    );
+}
+
+#[test]
+fn unknown_or_dynamic_shift_distances_still_use_the_runtime_guard() {
+    let p = Project::new();
+    for src in [
+        r#"def small_value() -> U8:
+    print("left")
+    return 1
+
+def main():
+    print(small_value() << 128)
+"#,
+        r#"def left_value() -> U8:
+    print("left")
+    return 1
+
+def distance() -> I64:
+    print("right")
+    return 4294967296
+
+def main():
+    print(left_value() << distance())
+"#,
+        r#"def main():
+    value U8 := 1
+    print(value << (2 + 6))
+"#,
+    ] {
+        for prod in [false, true] {
+            let out = p.run(src, prod);
+            assert_eq!(out.status.code(), Some(1), "{src}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"),
+                "{src}\n{out:?}"
+            );
+            let expected = if src.contains("def distance()") {
+                "left\nright\n"
+            } else if src.contains("def small_value()") {
+                "left\n"
+            } else {
+                ""
+            };
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{src}");
+        }
     }
 }
