@@ -146,3 +146,21 @@ Daten mit der Zahl der Durchläufe wächst.
   profilabhängige Zweige prüfen wir mit ihren jeweiligen Erwartungen.
 - Entscheidend ist der gemeinsame Testlauf nach der Integration. Dazu
   gehören die betroffenen Pakete und die unterstützten Zielplattformen.
+
+## Ideen für schnellere Testläufe
+
+Diese Punkte sind Vorschläge für Messungen. Die [Testsyntax](15-api.md#tests)
+bleibt vorerst unverändert.
+
+- Tests aus aktiven API-Verträgen und auf Modulebene in einem Testplan
+  sammeln. Vor einer Beschränkung auf Modulebene die Migration vorhandener
+  Tests und die Zuordnung zur API klären. Dasselbe für Benchmarks prüfen.
+- Bei `build` und `run` keine Testprogramme erzeugen. Für `test` einen
+  Schlüssel je Fall aus Testkörper, Abhängigkeiten, Profil und Toolchain
+  prüfen. Quellpositionen in Fehlermeldungen müssen aktuell bleiben.
+- Gemeinsam genutzte Module einmal bauen. Einzelne Testprogramme mit einem
+  gemeinsamen Binary pro Modul vergleichen, das je Fall in einem eigenen
+  Prozess startet. Linkzeit, Isolation und Fehler einzelner Fälle messen.
+- Unabhängige Tests mit begrenzter Parallelität ausführen. Ausgabe,
+  Timeouts und Reihenfolge prüfen. Kalte und warme Läufe sowie die Änderung
+  einer einzigen Assertion in Dev und Prod vergleichen.
