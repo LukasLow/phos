@@ -340,6 +340,39 @@ def main():
 }
 
 #[test]
+fn wide256_local_read_aliases_use_ordinary_immutable_borrows() {
+    let p = Project::new();
+    p.both(
+        r#"def main():
+    signed I256 := -57896044618658097711785492504343953926634992332820282019728792003956564819968
+    unsigned U256 := 115792089237316195423570985008687907853269984665640564039457584007913129639935
+    signed_view := signed!read
+    unsigned_view := unsigned!read
+    nested := unsigned_view!read
+    print(signed_view, unsigned_view, nested)
+    print(signed!read, unsigned_view!read)
+    print(signed, unsigned)
+"#,
+        concat!(
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968 115792089237316195423570985008687907853269984665640564039457584007913129639935 115792089237316195423570985008687907853269984665640564039457584007913129639935\n",
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968 115792089237316195423570985008687907853269984665640564039457584007913129639935\n",
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968 115792089237316195423570985008687907853269984665640564039457584007913129639935\n",
+        ),
+    );
+    for prod in [false, true] {
+        let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(
+            generated.contains("let mut signed_view = &signed;"),
+            "{generated}"
+        );
+        assert!(
+            generated.contains("let mut nested = &*unsigned_view;"),
+            "{generated}"
+        );
+    }
+}
+
+#[test]
 fn wide256_rejects_out_of_range_and_unsupported_contexts_in_frontend() {
     use phos::comptime::BuildContext;
     let p = Project::new();
@@ -369,6 +402,18 @@ fn wide256_rejects_out_of_range_and_unsupported_contexts_in_frontend() {
         "return value",
         "print([value])",
         "print(value!take)",
+        "view := value!read\n    view = 1",
+        "view := value!read\n    view += 1",
+        "view := value!read\n    print(view!mut)",
+        "view := value!read\n    print(view!take)",
+        "view := value!read\n    print(view!copy)",
+        "view := value!read\n    copy := view",
+        "view := value!read\n    print([view])",
+        "view := value!read\n    print(view + 1)",
+        "view := value!read\n    print(len(view))",
+        "view U256 := value!read",
+        "view := value!read\n    view := value!read",
+        "view := value!read\n    value = 2",
     ] {
         cases.push((
             format!("def main():\n    value U256 := 1\n    {body}\n"),

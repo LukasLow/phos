@@ -1,4 +1,4 @@
-//! Initial explicit and owned decimal I/U256 local values only.
+//! Explicit local decimal I/U256 values and read-only aliases only.
 use super::*;
 use std::collections::HashSet;
 
@@ -49,7 +49,7 @@ impl Parser<'_> {
         PhosError::new(
             self.file,
             span,
-            "I256/U256 unterstützen zunächst nur direkte Dezimalliterale in flachen lokalen Bindungen und direkte Ausgabe in gewöhnlichen freien parameterlosen Funktionen.",
+            "I256/U256 unterstützen zunächst nur direkte Dezimalliterale in flachen lokalen Bindungen und lokale !read-Aliase und direkte Ausgabe in gewöhnlichen freien parameterlosen Funktionen.",
         )
     }
     pub(super) fn validate_wide_body(
@@ -83,6 +83,26 @@ impl Parser<'_> {
                 Stmt::Bind {
                     name,
                     name_span,
+                    ty: None,
+                    value:
+                        Expr::Attach {
+                            expr,
+                            kind: AttachKind::Read,
+                            ..
+                        },
+                    ..
+                } if matches!(expr.as_ref(), Expr::Ident(source, _) if wide.contains(source)) => {
+                    if name == "print"
+                        || !crate::checker::is_lower_name(name)
+                        || scalar.contains(name)
+                        || !wide.insert(name.clone())
+                    {
+                        return Err(self.wide_error(*name_span));
+                    }
+                }
+                Stmt::Bind {
+                    name,
+                    name_span,
                     ty,
                     value,
                     ..
@@ -100,6 +120,7 @@ impl Parser<'_> {
                     for arg in args {
                         if arg.name.is_some()
                             || !(matches!(&arg.value, Expr::Ident(name, _) if wide.contains(name))
+                                || matches!(&arg.value, Expr::Attach { expr, kind: AttachKind::Read, .. } if matches!(expr.as_ref(), Expr::Ident(name, _) if wide.contains(name)))
                                 || scalar_expr(&arg.value, &scalar))
                         {
                             return Err(self.wide_error(arg.span));

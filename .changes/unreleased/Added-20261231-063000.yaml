@@ -1,0 +1,3 @@
+kind: Added
+body: Allow local immutable read aliases for explicit 256-bit decimal values.
+time: 2026-12-31T06:30:00Z
