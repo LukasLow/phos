@@ -493,6 +493,8 @@ fn embedded_stdlib_hit_requires_successful_content_validation() {
 #[test]
 fn parallel_graph_fingerprints_reuse_the_serial_cache() {
     let p = Project::new("parallel-graph-cache");
+    // A project scan must never enqueue modules outside the import graph.
+    p.write("unused.phos", "def broken(:\n");
     p.write("main.phos", "import .left .middle .right\ndef main():\n    print(left:number() + middle:number() + right:number())\n");
     let padding = "# padding to exercise graph scheduling\n".repeat(650);
     for (name, value) in [("left", 1), ("middle", 2), ("right", 3)] {

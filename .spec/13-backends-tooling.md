@@ -39,15 +39,21 @@ Lokale Programmziele von `build` und `run` nutzen in `prod` standardmäßig
 ThinLTO. `--lto off` schaltet es für den jeweiligen Aufruf aus.
 
 Der Compiler berechnet für Funktionen getrennte Fingerprints für Signatur
-und Körper. Die Dateien unter `fns/` markieren Änderungen. Die kleinste
+und Körper. Marker im Cache zeigen, welche Teile sich geändert haben. Die kleinste
 wiederverwendbare Rust-Bibliothek im Dev-Build umfasst ein Modul.
 
-Nach der Template-Expansion kann der Compiler Fingerprints mehrerer
-Module gleichzeitig berechnen. Bei einem großen Einzelmodul verteilt er
-Gruppen von Deklarationen. Freie Threads übernehmen ausstehende Aufgaben
-anderer Threads. Die Ergebnisse fließen in Quellreihenfolge in den Modulschlüssel
-ein. Mit `--timings` läuft dieser Schritt seriell, damit die Messung auf
-dem aufrufenden Thread alle Hash-Berechnungen erfasst.
+Vom Einstieg aus folgt der Compiler den aktiven Importen. Erst nach der
+Template-Expansion stehen die verwendeten Module fest. Für die Berechnung
+der Fingerprints kann er je Modul eine Aufgabe einplanen. Bei einem großen
+Einzelmodul kann er Gruppen von Deklarationen verteilen.
+
+Die verfügbare CPU-Parallelität und die Zahl der Aufgaben begrenzen die
+Zahl der Threads. Während des Starts prüft der Scheduler, ob noch Arbeit
+für weitere Threads ansteht. Freie Threads übernehmen Aufgaben anderer
+Threads. Kleine Eingaben verarbeitet der Aufrufer selbst. Die Ergebnisse
+fließen in Quellreihenfolge in den Modulschlüssel ein. Mit `--timings`
+läuft dieser Schritt seriell, damit die Messung auf dem aufrufenden Thread
+alle Hash-Berechnungen erfasst.
 
 ## Profile und bedingte Kompilierung
 

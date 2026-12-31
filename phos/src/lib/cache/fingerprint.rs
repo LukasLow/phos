@@ -99,15 +99,16 @@ fn append_items(
         return;
     }
     const CHUNK: usize = 64;
-    let parts = crate::greenthreads::map(source.len().div_ceil(CHUNK), workers, |index| {
-        let start = index * CHUNK;
-        let chunk = &source[start..(start + CHUNK).min(source.len())];
-        let mut h = String::new();
-        let mut b = String::new();
-        let mut fingerprints = Vec::with_capacity(chunk.len());
-        fingerprint_items(chunk, &mut h, &mut b, &mut fingerprints);
-        (h, b, fingerprints)
-    });
+    let parts =
+        crate::greenthreads::map_with_limit(source.len().div_ceil(CHUNK), workers, |index| {
+            let start = index * CHUNK;
+            let chunk = &source[start..(start + CHUNK).min(source.len())];
+            let mut h = String::new();
+            let mut b = String::new();
+            let mut fingerprints = Vec::with_capacity(chunk.len());
+            fingerprint_items(chunk, &mut h, &mut b, &mut fingerprints);
+            (h, b, fingerprints)
+        });
     // Hash the original canonical byte streams, never the chunk hashes.
     for (h, b, fingerprints) in parts {
         heads.push_str(&h);

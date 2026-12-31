@@ -97,16 +97,13 @@ impl Driver {
         }
         // Only the final expansion may enter the cache. Work across modules
         // or inside one large module, never both at the same time.
-        let bytes: usize = ordered.iter().map(|m| m.hl_source.len()).sum();
-        let workers = if ordered.len() >= 4 && bytes >= 65536 && !crate::timings::enabled() {
-            std::thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(bytes / 32768)
-        } else {
-            1
-        };
-        if workers > 1 {
-            let hashes = crate::greenthreads::map(ordered.len(), workers, |index| {
+        // A module is one job regardless of the number of declarations.
+        // Tiny graphs cost less to hash inline than to start a thread for.
+        if ordered.len() > 1
+            && !crate::timings::enabled()
+            && ordered.iter().map(|m| m.hl_source.len()).sum::<usize>() >= 64 * 1024
+        {
+            let hashes = crate::greenthreads::map(ordered.len(), |index| {
                 crate::fingerprint::with_workers(&ordered[index].program, 1)
             });
             for (module, hash) in ordered.iter_mut().zip(hashes) {

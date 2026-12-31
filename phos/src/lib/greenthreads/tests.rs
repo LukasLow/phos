@@ -1,5 +1,6 @@
-use super::*;
+use super::scheduler::map_with_limit as map;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{sync::Mutex, thread};
 
 #[test]
 fn ordered_exactly_once_even_with_uneven_partitions() {
@@ -46,4 +47,13 @@ fn idle_worker_takes_from_busy_worker() {
 #[test]
 fn panic_reaches_caller() {
     assert!(std::panic::catch_unwind(|| map(20, 3, |i| assert_ne!(i, 7))).is_err());
+}
+
+#[test]
+fn workers_stay_within_budget_for_many_small_tasks() {
+    for limit in [1, 2, 5] {
+        let ids = map(1024, limit, |_| thread::current().id());
+        let threads: std::collections::HashSet<_> = ids.into_iter().collect();
+        assert!(threads.len() <= limit);
+    }
 }
