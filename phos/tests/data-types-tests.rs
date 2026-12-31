@@ -858,6 +858,23 @@ def main():
 }
 
 #[test]
+fn literal_shifts_in_with_entries_do_not_inherit_lexical_target_width() {
+    let p = Project::new();
+    let source = r#"type Wide all:
+    width U128
+
+def main():
+    width U8 := 1
+    item := Wide(0)
+    item!with:
+        width = 1 << 127
+    print(width, item.width)
+"#;
+    p.both(source, "1 170141183460469231731687303715884105728\n");
+    rejects_literal_shift(&p, &source.replace("1 << 127", "width << 8"), 8, "8");
+}
+
+#[test]
 fn unknown_or_dynamic_shift_distances_still_use_the_runtime_guard() {
     let p = Project::new();
     for src in [

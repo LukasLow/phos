@@ -1750,6 +1750,7 @@ impl<'a> BodyChecker<'a> {
                     self.rewrite_prefix_free_variant(value, expected_ty);
                 }
                 if !self.in_object_entries
+                    && !self.in_with_entries
                     && matches!(target, Expr::Ident(..))
                     && let Some(width) = self.known_shift_width(target)
                 {
