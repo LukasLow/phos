@@ -2,6 +2,32 @@ use super::*;
 
 impl Parser<'_> {
     pub(super) fn parse_simple_stmt(&mut self) -> Result<Stmt, PhosError> {
+        // Recognize a wide type only in a direct, unqualified annotation.
+        // I256/U256 can still be ordinary GROSS value names elsewhere.
+        if matches!(&self.peek().kind, TokenKind::Ident(_))
+            && let TokenKind::Ident(name) = &self.peek_n(1).kind
+            && !matches!(&self.peek_n(2).kind, TokenKind::Colon | TokenKind::Dot)
+        {
+            if let Some(kind) = WideIntKind::from_name(name) {
+                if self.peek_n(2).kind != TokenKind::ColonEq {
+                    return Err(PhosError::new(
+                        self.file,
+                        self.peek_n(1).span,
+                        "I256 und U256 sind nur als explizite lokale Literalbindung mit `:=` verfügbar.",
+                    ));
+                }
+                return self.parse_wide_binding(kind);
+            }
+            if matches!(name.as_str(), "i256" | "u256")
+                && matches!(&self.peek_n(2).kind, TokenKind::ColonEq | TokenKind::Eq)
+            {
+                return Err(PhosError::new(
+                    self.file,
+                    self.peek_n(1).span,
+                    "Verwende die expliziten lokalen Typen I256 oder U256 mit einem Dezimalliteral.",
+                ));
+            }
+        }
         if let TokenKind::Ident(name) = self.peek().kind.clone()
             && self.peek_n(1).kind == TokenKind::Bang
             && self.peek_n(2).kind == TokenKind::Ident("with".into())

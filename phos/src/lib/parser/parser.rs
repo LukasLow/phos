@@ -13,6 +13,7 @@ pub struct Parser<'a> {
     pos: usize,
     file: &'a str,
     current_foreign: Option<ForeignLang>,
+    wide_locals: Option<usize>,
     in_test: bool,
     dotted_paths: Vec<ModuleDot>,
 }
@@ -37,6 +38,7 @@ pub(crate) fn parse_for_lint(
         pos: 0,
         file,
         current_foreign: None,
+        wide_locals: None,
         in_test: false,
         dotted_paths: Vec::new(),
     };
@@ -389,6 +391,7 @@ pub(crate) fn constant_expr(source: &str) -> Result<Expr, String> {
         pos: 0,
         file: "templ",
         current_foreign: None,
+        wide_locals: None,
         in_test: false,
         dotted_paths: Vec::new(),
     };
@@ -418,3 +421,4 @@ mod primary;
 mod statements;
 mod types;
 mod units;
+mod wide_locals;

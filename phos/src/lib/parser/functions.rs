@@ -104,8 +104,20 @@ impl Parser<'_> {
 
         let prev_foreign = self.current_foreign;
         self.current_foreign = foreign;
+        let previous_wide = self.wide_locals;
+        self.wide_locals = (receiver.is_none()
+            && foreign.is_none()
+            && generics.is_empty()
+            && params.is_empty()
+            && ret.is_none())
+        .then_some(0);
         let body = self.parse_block()?;
+        let wide_count = self.wide_locals.unwrap_or(0);
+        self.wide_locals = previous_wide;
         self.current_foreign = prev_foreign;
+        if wide_count != 0 {
+            self.validate_wide_body(&body, wide_count, start)?;
+        }
 
         Ok(FnDecl {
             receiver,

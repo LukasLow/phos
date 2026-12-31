@@ -7,6 +7,64 @@ pub struct CallArg {
     pub span: Span,
 }
 
+/// Compiler-owned wide value kinds, distinct from primitive Copy types.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WideIntKind {
+    I256,
+    U256,
+}
+impl WideIntKind {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "I256" => Some(Self::I256),
+            "U256" => Some(Self::U256),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::I256 => "I256",
+            Self::U256 => "U256",
+        }
+    }
+    pub fn ty(self, span: Span) -> TypeExpr {
+        TypeExpr::Named {
+            path: vec![self.name().into()],
+            args: vec![],
+            span,
+        }
+    }
+    pub fn literal(self, digits: &str, negative: bool) -> Option<String> {
+        if digits.is_empty()
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || (negative && self == Self::U256)
+        {
+            return None;
+        }
+        let digits = digits.trim_start_matches('0');
+        let digits = if digits.is_empty() { "0" } else { digits };
+        let limit = match (self, negative) {
+            (Self::I256, false) => {
+                "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+            }
+            (Self::I256, true) => {
+                "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+            }
+            (Self::U256, _) => {
+                "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+            }
+        };
+        if digits.len() > limit.len() || (digits.len() == limit.len() && digits > limit) {
+            return None;
+        }
+        Some(if negative && digits != "0" {
+            format!("-{digits}")
+        } else {
+            digits.to_owned()
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Object {
@@ -28,6 +86,7 @@ pub enum Expr {
     Convert(Box<Expr>, u128, u128, Span),
 
     Int(u128, Span),
+    WideInt(WideIntKind, String, Span),
     Float(f64, Span),
     Str(String, Span),
     Bool(bool, Span),
@@ -168,6 +227,7 @@ impl Expr {
             | Expr::Map(_, s)
             | Expr::Format(_, s)
             | Expr::Int(_, s)
+            | Expr::WideInt(_, _, s)
             | Expr::Float(_, s)
             | Expr::Str(_, s)
             | Expr::Bool(_, s)

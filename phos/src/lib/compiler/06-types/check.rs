@@ -1644,6 +1644,7 @@ impl<'a> BodyChecker<'a> {
     fn check_expr(&mut self, expr: &mut Expr, facts: &mut FactEnv) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _)
+            | Expr::WideInt(..)
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)
@@ -2581,6 +2582,7 @@ impl<'a> BodyChecker<'a> {
         }
         let sp = expr.span();
         match expr {
+            Expr::WideInt(kind, _, span) => Some(kind.ty(*span)),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],

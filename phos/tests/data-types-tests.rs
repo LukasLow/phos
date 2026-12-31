@@ -296,6 +296,133 @@ def main():
 }
 
 #[test]
+fn wide256_explicit_literals_roundtrip_without_scalar_narrowing() {
+    let p = Project::new();
+    let source = r#"def scalar_control():
+    value U8 := 7
+    print(value + 1, 16 >> 2)
+
+def main():
+    minimum I256 := -57896044618658097711785492504343953926634992332820282019728792003956564819968
+    maximum I256 := 57896044618658097711785492504343953926634992332820282019728792003956564819967
+    unsigned_max U256 := 115792089237316195423570985008687907853269984665640564039457584007913129639935
+    signed_zero I256 := -0
+    unsigned_zero U256 := 0
+    signed_one I256 := -1
+    unsigned_one U256 := 1
+    beyond_scalar U256 := 340282366920938463463374607431768211456
+    signed_beyond I256 := -340282366920938463463374607431768211456
+    high_limb U256 := 6277101735386680763835789423207666416102355444464034512896
+    separated I256 := 000_000_123
+    scalar U8 := 7
+    scalar_two := scalar + 1
+    print(minimum, maximum, unsigned_max)
+    print(signed_zero, unsigned_zero, signed_one, unsigned_one, separated, scalar_two)
+    print(beyond_scalar, signed_beyond, high_limb)
+    print(unsigned_max, minimum)
+"#;
+    p.both(source, concat!(
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968 57896044618658097711785492504343953926634992332820282019728792003956564819967 115792089237316195423570985008687907853269984665640564039457584007913129639935\n",
+        "0 0 -1 1 123 8\n",
+        "340282366920938463463374607431768211456 -340282366920938463463374607431768211456 6277101735386680763835789423207666416102355444464034512896\n",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935 -57896044618658097711785492504343953926634992332820282019728792003956564819968\n",
+    ));
+    let path = p.dir.join("main.phos");
+    for prod in [false, true] {
+        let generated = p.driver.emit_rust(&path, prod).unwrap();
+        assert!(generated.contains("phos_runtime::prelude::I256::from_decimal(\"-57896044618658097711785492504343953926634992332820282019728792003956564819968\")"));
+        assert!(generated.contains("phos_runtime::prelude::U256::from_decimal(\"115792089237316195423570985008687907853269984665640564039457584007913129639935\")"));
+    }
+    // Same project/cache, different wide literal must never reuse the old value.
+    p.both("def main():\n    value U256 := 340282366920938463463374607431768211457\n    print(value)\n", "340282366920938463463374607431768211457\n");
+    p.both("def main():\n    value U256 := 340282366920938463463374607431768211456\n    print(value)\n", "340282366920938463463374607431768211456\n");
+    p.both("def main():\n    value U128 := 340282366920938463463374607431768211455\n    small U8 := 7\n    print(value, small + 1, 16 >> 2)\n", "340282366920938463463374607431768211455 8 4\n");
+}
+
+#[test]
+fn wide256_rejects_out_of_range_and_unsupported_contexts_in_frontend() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let mut cases = vec![
+        ("def main():\n    value I256 := 57896044618658097711785492504343953926634992332820282019728792003956564819968\n    print(value)\n".to_owned(), "I256-Bereich"),
+        ("def main():\n    value I256 := -57896044618658097711785492504343953926634992332820282019728792003956564819969\n    print(value)\n".to_owned(), "I256-Bereich"),
+        ("def main():\n    value U256 := 115792089237316195423570985008687907853269984665640564039457584007913129639936\n    print(value)\n".to_owned(), "U256-Bereich"),
+        ("def main():\n    value U256 := -0\n    print(value)\n".to_owned(), "U256-Bereich"),
+        ("def main():\n    value U256 := -1\n    print(value)\n".to_owned(), "U256-Bereich"),
+        ("def main():\n    value := 340282366920938463463374607431768211456\n    print(value)\n".to_owned(), "I256"),
+        ("def main():\n    value U256 := 1 + 1\n    print(value)\n".to_owned(), "I256/U256"),
+        ("def main():\n    value i256 := 1\n    print(value)\n".to_owned(), "I256"),
+        ("def unused(value I256):\n    print(value)\n\ndef main():\n    print(0)\n".to_owned(), "I256"),
+        ("def unused() -> U256:\n    return 1\n\ndef main():\n    print(0)\n".to_owned(), "U256"),
+        ("def main():\n    if true:\n        value I256 := 1\n        print(value)\n".to_owned(), "I256/U256"),
+        ("def main():\n    value U8 := 256\n    print(value)\n".to_owned(), "U8"),
+    ];
+    for body in [
+        "print(value + 1)",
+        "value = 2",
+        "value += 1",
+        "other := value",
+        "print(value << 1)",
+        "print(f\"{value}\")",
+        "print(len(value))",
+        "return value",
+        "print([value])",
+        "print(value!take)",
+    ] {
+        cases.push((
+            format!("def main():\n    value U256 := 1\n    {body}\n"),
+            "I256/U256",
+        ));
+    }
+    for (source, diagnostic) in cases {
+        fs::write(&path, &source).unwrap();
+        for profile in ["dev", "prod"] {
+            let context = BuildContext::for_host(profile);
+            let check = p.driver.check_with_context(&path, &context);
+            let build = p.driver.build_with_context(&path, None, &context);
+            for err in [check.unwrap_err(), build.unwrap_err()] {
+                let CompileError::Frontend(text) = err else {
+                    panic!("expected frontend error ({profile}): {source}");
+                };
+                assert!(
+                    text.contains(diagnostic) && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wide256_type_spelling_does_not_reserve_scalar_constants_or_module_aliases() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("signed_packet.phos"),
+        "type Packet all:\n    payload U8\n",
+    )
+    .unwrap();
+    fs::write(
+        p.dir.join("unsigned_packet.phos"),
+        "type Packet all:\n    payload U8\n",
+    )
+    .unwrap();
+    p.both(
+        r#"import .signed_packet as i256
+import .unsigned_packet as u256
+I256 := 17
+U256 := 23
+
+def main():
+    first i256:Packet := i256:Packet(payload=7)
+    second u256:Packet := u256:Packet(payload=9)
+    print(I256, U256, first.payload, second.payload)
+"#,
+        "17 23 7 9\n",
+    );
+}
+
+#[test]
 fn slices_borrow_from_contract_receiver() {
     Project::new().both(
         r#"contract Views:

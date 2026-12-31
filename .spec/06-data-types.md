@@ -29,6 +29,31 @@ Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auc
 
 Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
 
+### Erste lokale 256-Bit-Werte
+
+`I256` und `U256` sind eigenständige, nicht automatisch kopierende Werte. Der
+erste begrenzte Umfang erlaubt explizit typisierte lokale Dezimalliterale
+und direkte Ausgabe in gewöhnlichen freien parameterlosen Funktionen ohne
+Rückgabewert. Die Bindungen stehen auf der direkten Anweisungsebene; einfache
+skalare Bindungen und Ausdrücke behalten dort die gewöhnliche Prüfung.
+
+```phos
+def main():
+    wide U256 := 340282366920938463463374607431768211456
+    signed I256 := -1
+    print(wide, signed)
+    print(wide)
+```
+
+Der vorzeichenbehaftete Bereich ist −2²⁵⁵ bis 2²⁵⁵−1, der vorzeichenlose
+Bereich 0 bis 2²⁵⁶−1. Die Dezimaldarstellung ist exakt; negative U256-Literale
+(auch −0) und Werte außerhalb des Bereichs sind Übersetzungsfehler. Ein
+vorzeichenbehaftetes −0 ergibt 0. Ungetypte Literale oberhalb U128 sind nicht
+zulässig. Signaturen, weitere Besitz- und Zuweisungskontexte, Container,
+Kontrollfluss, Umwandlungen, Arithmetik, Bitoperationen, weitere Breiten und
+Fremd-ABI sind für diese Werte noch nicht verfügbar. Es gibt keine Zusage
+über Speicherlayout oder automatische Skalarkonvertierung.
+
 ## Texte und Sammlungen
 
 `Str` enthält UTF-8. `Char` bezeichnet ein einzelnes Zeichen. Ein mit `f` eingeleiteter Text setzt Ausdrücke in geschweiften Klammern ein. Dreifache Anführungszeichen erhalten Zeilenumbrüche und Einrückung.

@@ -1243,7 +1243,11 @@ impl<'a> Checker<'a> {
 
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
-            Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
+            Expr::WideInt(..)
+            | Expr::Int(_, _)
+            | Expr::Float(_, _)
+            | Expr::Str(_, _)
+            | Expr::Bool(_, _) => Ok(()),
             Expr::Ident(name, _) => {
                 self.mark_used(name);
                 Ok(())

@@ -177,6 +177,7 @@ impl Parser<'_> {
                         pos: 0,
                         file: self.file,
                         current_foreign: None,
+                        wide_locals: None,
                         in_test: self.in_test,
                         dotted_paths: Vec::new(),
                     };
@@ -187,6 +188,11 @@ impl Parser<'_> {
                 parts.push(Expr::Str(rest.into(), tok.span));
                 Ok(Expr::Format(parts, tok.span))
             }
+            TokenKind::WideDecimal(_) => Err(PhosError::new(
+                self.file,
+                tok.span,
+                "Ungültige Ganzzahl oberhalb U128: benötigt eine explizite lokale I256- oder U256-Literalbindung.",
+            )),
             TokenKind::Int(v) => {
                 self.bump();
                 self.number(v.to_string(), tok.span)

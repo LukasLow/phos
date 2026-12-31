@@ -78,6 +78,119 @@ pub mod prelude {
     }
     floating!(f32, f64);
 
+    // Compiler-owned fixed-width values. Deliberately separate from the
+    // primitive Copy arithmetic traits; no public layout or ABI contract.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Magnitude256([u64; 4]);
+
+    impl Magnitude256 {
+        fn parse(digits: &str) -> Option<Self> {
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let mut limbs = [0_u64; 4];
+            for digit in digits.bytes() {
+                let mut carry = u128::from(digit - b'0');
+                for limb in &mut limbs {
+                    let next = u128::from(*limb) * 10 + carry;
+                    *limb = next as u64;
+                    carry = next >> 64;
+                }
+                if carry != 0 {
+                    return None;
+                }
+            }
+            Some(Self(limbs))
+        }
+
+        fn is_zero(&self) -> bool {
+            self.0.iter().all(|&limb| limb == 0)
+        }
+
+        fn fits_signed(&self, negative: bool) -> bool {
+            self.0[3] < (1_u64 << 63)
+                || (negative && self.0[3] == (1_u64 << 63) && self.0[..3] == [0, 0, 0])
+        }
+
+        fn decimal(&self) -> String {
+            let mut limbs = self.0;
+            let mut reversed = Vec::new();
+            while limbs.iter().any(|&limb| limb != 0) {
+                let mut remainder = 0_u128;
+                for limb in limbs.iter_mut().rev() {
+                    let value = (remainder << 64) | u128::from(*limb);
+                    *limb = (value / 10) as u64;
+                    remainder = value % 10;
+                }
+                reversed.push(char::from(b'0' + remainder as u8));
+            }
+            if reversed.is_empty() {
+                return "0".into();
+            }
+            reversed.into_iter().rev().collect()
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct I256 {
+        magnitude: Magnitude256,
+        negative: bool,
+    }
+
+    impl I256 {
+        pub fn from_decimal(decimal: &str) -> Self {
+            let (negative, digits) = decimal
+                .strip_prefix('-')
+                .map_or((false, decimal), |s| (true, s));
+            let magnitude = Magnitude256::parse(digits)
+                .filter(|m| m.fits_signed(negative))
+                .unwrap_or_else(|| fail("Ganzzahl außerhalb des I256-Bereichs"));
+            let negative = negative && !magnitude.is_zero();
+            Self {
+                magnitude,
+                negative,
+            }
+        }
+    }
+
+    impl fmt::Display for I256 {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            if self.negative {
+                f.write_str("-")?;
+            }
+            f.write_str(&self.magnitude.decimal())
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct U256(Magnitude256);
+
+    impl U256 {
+        pub fn from_decimal(decimal: &str) -> Self {
+            Self(
+                Magnitude256::parse(decimal)
+                    .unwrap_or_else(|| fail("Ganzzahl außerhalb des U256-Bereichs")),
+            )
+        }
+    }
+
+    impl fmt::Display for U256 {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(&self.0.decimal())
+        }
+    }
+
+    impl PhosShow for I256 {
+        fn phos_show(&self) -> String {
+            self.to_string()
+        }
+    }
+    impl PhosShow for U256 {
+        fn phos_show(&self) -> String {
+            self.to_string()
+        }
+    }
+
     pub trait PhosShow {
         fn phos_show(&self) -> String;
     }

@@ -903,6 +903,7 @@ impl Codegen {
     fn infer_expr_type_raw(&self, expr: &Expr) -> Option<TypeExpr> {
         let sp = expr.span();
         match expr {
+            Expr::WideInt(kind, _, span) => Some(kind.ty(*span)),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],
@@ -3473,6 +3474,7 @@ impl Codegen {
                         "U32" => "u32".to_string(),
                         "U64" => "u64".to_string(),
                         "U128" => "u128".to_string(),
+                        "I256" | "U256" => format!("{}::{}", self.prelude_path(), path[0]),
                         "Usize" => "usize".to_string(),
                         "F32" => "f32".to_string(),
                         "List" | "list" => "Vec".to_string(),
@@ -3700,6 +3702,9 @@ impl Codegen {
             }
             Expr::Cast(e, t) => format!("{}::from({})", t, self.lower_expr(e)),
             Expr::Int(v, _) => v.to_string(),
+            Expr::WideInt(kind, decimal, _) => {
+                format!("{prelude}::{}::from_decimal({decimal:?})", kind.name())
+            }
             Expr::Float(v, _) => {
                 let s = format!("{v}");
                 if s.contains('.') { s } else { format!("{s}.0") }

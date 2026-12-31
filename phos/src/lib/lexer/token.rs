@@ -16,6 +16,7 @@ pub enum TokenKind {
     Embed(crate::embed::Asset),
     Ident(String),
     Int(u128),
+    WideDecimal(String),
     Float(String),
     Str(String),
 

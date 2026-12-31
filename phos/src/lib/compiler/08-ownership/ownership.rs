@@ -772,6 +772,7 @@ impl<'a> OwnershipChecker<'a> {
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _)
+            | Expr::WideInt(..)
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)
@@ -2419,6 +2420,7 @@ impl<'a> OwnershipChecker<'a> {
         let sp = expr.span();
         match expr {
             Expr::Int(_, _) => Some(named_ty("int", sp)),
+            Expr::WideInt(kind, _, s) => Some(kind.ty(*s)),
             Expr::Float(_, _) => Some(named_ty("float", sp)),
             Expr::Bool(_, _) => Some(named_ty("bool", sp)),
             Expr::Str(_, _) | Expr::Format(..) => Some(named_ty("str", sp)),
@@ -3349,6 +3351,7 @@ fn collect_referenced_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
             }
         }
         Expr::Int(..)
+        | Expr::WideInt(..)
         | Expr::Float(..)
         | Expr::Str(..)
         | Expr::Bool(..)

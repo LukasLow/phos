@@ -355,13 +355,23 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                         span,
                     });
                 } else {
-                    let val: u128 = text.parse().map_err(|_| {
-                        PhosError::new(file, span, format!("Ungültige Ganzzahl `{text}`."))
-                    })?;
-                    tokens.push(Token {
-                        kind: TokenKind::Int(val),
-                        span,
-                    });
+                    let kind = match text.parse::<u128>() {
+                        Ok(val) => TokenKind::Int(val),
+                        Err(_)
+                            if text.bytes().all(|b| b.is_ascii_digit())
+                                && text.trim_start_matches('0').len() <= 78 =>
+                        {
+                            TokenKind::WideDecimal(text.trim_start_matches('0').to_owned())
+                        }
+                        Err(_) => {
+                            return Err(PhosError::new(
+                                file,
+                                span,
+                                "Ungültige Ganzzahl außerhalb des unterstützten 256-Bit-Bereichs.",
+                            ));
+                        }
+                    };
+                    tokens.push(Token { kind, span });
                 }
                 continue;
             }

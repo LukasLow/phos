@@ -429,6 +429,30 @@ impl State<'_> {
                 Stmt::Bind {
                     name, ty, value, ..
                 } => {
+                    // Wide literals never enter the primitive numeric context
+                    // or its u128 arithmetic. Recheck the parser's exact type
+                    // and canonical decimal before ordinary lowering.
+                    if let Expr::WideInt(kind, decimal, span) = value {
+                        let (negative, digits) = decimal
+                            .strip_prefix('-')
+                            .map_or((false, decimal.as_str()), |s| (true, s));
+                        if !matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path == &[kind.name()] && args.is_empty())
+                            || kind.literal(digits, negative).as_ref() != Some(decimal)
+                        {
+                            return Err(
+                                self.error(*span, "Ungültige lokale I256/U256-Literalbindung.")
+                            );
+                        }
+                        self.bind(name, None, value);
+                        continue;
+                    }
+                    if matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path.len() == 1 && args.is_empty() && matches!(path[0].as_str(), "I256" | "U256"))
+                    {
+                        return Err(self.error(
+                            value.span(),
+                            "I256/U256 benötigen ein direktes Dezimalliteral.",
+                        ));
+                    }
                     let expected = ty.as_ref().and_then(numeric);
                     let t = self.expr(value, expected.as_deref())?;
                     self.bind(name, expected.or(t), value);
@@ -642,6 +666,12 @@ impl State<'_> {
     }
     fn expr(&mut self, e: &mut Expr, expected: Option<&str>) -> Result<Option<String>> {
         let span = e.span();
+        if matches!(e, Expr::WideInt(..)) {
+            return Err(self.error(
+                span,
+                "I256/U256 sind nur für direkte lokale Literalbindungen verfügbar.",
+            ));
+        }
         if let Expr::Ident(n, _) = e
             && let Some(v) = self.constants.get(n)
         {
