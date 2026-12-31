@@ -49,7 +49,7 @@ fn native_assembly_view_uses_real_dev_and_prod_output_without_regular_cache_chan
     let p = Project::new("assembly-local");
     p.write(
         "phos.toml",
-        "name = \"meinproj\"\ndefault_profile = \"prod\"\n",
+        "[package]\nname = \"meinproj\"\nversion = \"1.2.3\"\nphos = \"987.65.43\"\ndefault_profile = \"prod\"\n",
     );
     p.write(
         "alpha.phos",
@@ -263,6 +263,13 @@ fn assembly_view_rejects_aliased_roots_and_unbounded_manifests_before_toolchain(
     );
     for args in [&["meinproj:main"][..], &["main.phos"]] {
         reject(args, "Manifest zu groß");
+    }
+    p.write(
+        "phos.toml",
+        "[package]\nname = 'meinproj'\nversion = '1.2.3'\nphos = '987.65.43'\n[deps]\nother = { path = '../other' }\n",
+    );
+    for args in [&["meinproj:main"][..], &["main.phos"]] {
+        reject(args, "ohne Paketabhängigkeiten");
     }
 }
 

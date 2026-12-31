@@ -179,10 +179,14 @@ fn local_manifest(root: &Path) -> Result<Option<(PackageManifest, String)>, Comp
         if line.is_empty() || line.starts_with('#') || line == "[package]" {
             continue;
         }
-        if !line
-            .split_once('=')
-            .is_some_and(|(key, _)| matches!(key.trim(), "name" | "namespace" | "default_profile"))
-        {
+        // Package/compiler version hints are display-only metadata; they do
+        // not select a compiler or introduce a source dependency.
+        if !line.split_once('=').is_some_and(|(key, _)| {
+            matches!(
+                key.trim(),
+                "name" | "namespace" | "default_profile" | "version" | "phos"
+            )
+        }) {
             return Err(frontend(
                 "Nur einfache lokale Projekte ohne Paketabhängigkeiten.",
             ));
