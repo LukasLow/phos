@@ -117,7 +117,14 @@ der Analysegrenzen bleibt sie leer. Andere Deklarationsformen ohne sicheren
 Namensbereich werden ausgelassen. Der Server berücksichtigt die angegebenen
 Symbolarten des Clients; ohne Angabe erscheinen all-Typen als Class statt
 des neueren Struct-Symbols. Nicht unterstützte Arten ohne passende Alternative
-werden ausgelassen. Paketauflösung, semantische und
+werden ausgelassen. `hover` gibt nur die exakte einzeilige Quelldeklaration
+als Klartext zurück, wenn die Position innerhalb des Namens einer freien
+nicht-fremdsprachigen Funktion mit explizitem Rückgabetyp oder einer explizit
+typisierten Konstanten liegt. Das ist Syntaxinformation, keine Typprüfung
+oder Auflösung von Benutzungsstellen. Ungültige, nicht kohärente oder
+nicht eindeutig auflösbare Positionen sowie mehrzeilige oder über 4 KiB lange
+Deklarationen erhalten keine Antwortinformation. Nur Clients, die ausdrücklich
+Klartextformat angeben, erhalten eine Hover-Fähigkeit und Inhalte. Paketauflösung, semantische und
 dokumentübergreifende Navigation sowie weitergehende projektweite Analyse
 sind noch offen.
 

@@ -52,7 +52,7 @@ impl Kinds {
 
 // Unlike diagnostic ranges, a symbol must point to the exact source name.
 // A malformed or synthetic span must never be repaired by clamping/searching.
-fn name_range(text: &str, name: &str, span: Span) -> Option<(usize, usize, usize)> {
+pub(super) fn name_range(text: &str, name: &str, span: Span) -> Option<(usize, usize, usize)> {
     let row = span.line.checked_sub(1)?;
     let line = text.split('\n').nth(row)?;
     let line = line.strip_suffix('\r').unwrap_or(line);

@@ -38,9 +38,17 @@ fn valid(text: &str) -> bool {
             .all(|(i, byte)| byte != b'\r' || text.as_bytes().get(i + 1) == Some(&b'\n'))
 }
 
-fn offset(text: &str, position: &JsonValue) -> Option<usize> {
-    let row = usize::try_from(integer(position.get("line")?)?).ok()?;
-    let column = usize::try_from(integer(position.get("character")?)?).ok()?;
+pub(super) fn position(value: &JsonValue) -> Option<(usize, usize)> {
+    let row = usize::try_from(integer(value.get("line")?)?).ok()?;
+    let column = usize::try_from(integer(value.get("character")?)?).ok()?;
+    Some((row, column))
+}
+
+fn offset(text: &str, value: &JsonValue) -> Option<usize> {
+    text_offset(text, position(value)?)
+}
+
+pub(super) fn text_offset(text: &str, (row, column): (usize, usize)) -> Option<usize> {
     let mut base = 0usize;
     for (index, line) in text.split('\n').enumerate() {
         if index != row {

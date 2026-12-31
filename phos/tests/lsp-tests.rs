@@ -113,6 +113,12 @@ fn lsp_stdio_buffer_lifecycle_and_diagnostics_without_project_reads() {
     assert!(capabilities.get("definitionProvider").is_none());
     assert_eq!(
         capabilities
+            .get("hoverProvider")
+            .and_then(JsonValue::as_bool),
+        Some(false)
+    );
+    assert_eq!(
+        capabilities
             .get("documentSymbolProvider")
             .and_then(JsonValue::as_bool),
         Some(true)
@@ -740,6 +746,258 @@ fn lsp_document_outline_honors_client_symbol_kind_set() {
                 method.get("containerName").and_then(JsonValue::as_str),
                 Some("Record")
             );
+        }
+    }
+}
+
+fn hover_request(id: u32, uri: &str, line: u32, character: u32) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/hover","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+        quoted(uri)
+    )
+}
+
+#[test]
+fn lsp_hover_is_exact_typed_declaration_syntax_in_coherent_buffer_only() {
+    let project = Project::new("lsp-declaration-hover");
+    project.write("main.phos", "DISK Str := \"never read\"\n");
+    project.write("unopened.phos", "TITLE Str := \"disk only\"\n");
+    let root = file_uri(&project.0);
+    let uri = format!("{root}/main.phos");
+    let alias = format!("{root}/%6dain.phos");
+    let unopened = format!("{root}/unopened.phos");
+    let other = "untitled:other-hover";
+    let source = concat!(
+        "# TITLE label decoy\r\n",
+        "TITLE Str := \"😀\"\r\n",
+        "COUNT := 7\r\n",
+        "def label(value Str!read) -> Str:\r\n",
+        "    return value\r\n",
+        "def plain():\r\n",
+        "    print(label(TITLE))\r\n",
+        "type Record all:\r\n",
+        "    value Int\r\n",
+        "def Record.inspect(self) -> Int:\r\n",
+        "    return self.value\r\n",
+        "def semantic() -> Int:\r\n",
+        "    return missing_name\r\n",
+    );
+    let replacement =
+        "TITLE Str := \"😀\"\n\ndef next_label(value Str!read) -> Str:\n    return value\n";
+    let bad_edit = r#"[{"range":{"start":{"line":0,"character":15},"end":{"line":0,"character":15}},"text":"X"}]"#;
+    let messages = vec![
+        hover_request(10, &uri, 0, 0),
+        hover_request(11, &unopened, 0, 0),
+        opened(&uri, 1, source),
+        hover_request(12, &uri, 1, 0),
+        hover_request(13, &uri, 1, 4),
+        hover_request(14, &uri, 1, 5),
+        hover_request(15, &uri, 1, 6),
+        hover_request(16, &uri, 1, 15),
+        hover_request(17, &uri, 1, 100),
+        hover_request(18, &uri, 200, 0),
+        hover_request(19, &uri, 3, 4),
+        hover_request(20, &uri, 3, 8),
+        hover_request(21, &uri, 3, 9),
+        hover_request(22, &uri, 3, 11),
+        hover_request(23, &uri, 6, 10),
+        hover_request(24, &uri, 6, 16),
+        hover_request(25, &uri, 0, 2),
+        hover_request(26, &uri, 2, 0),
+        hover_request(27, &uri, 5, 4),
+        hover_request(28, &uri, 9, 11),
+        hover_request(29, &uri, 11, 4),
+        hover_request(30, &alias, 1, 0),
+        opened(other, 1, "TITLE Int := 17\n"),
+        hover_request(31, other, 0, 3),
+        hover_request(32, &uri, 1, 3),
+        replaced(&uri, 2, "def broken(\n"),
+        hover_request(33, &uri, 0, 4),
+        replaced(&uri, 1, source),
+        hover_request(34, &uri, 1, 0),
+        replaced(&uri, 3, replacement),
+        hover_request(35, &uri, 2, 4),
+        hover_request(36, &uri, 2, 14),
+        changed(&uri, "4", bad_edit),
+        hover_request(37, &uri, 0, 0),
+        replaced(&uri, 3, replacement),
+        hover_request(38, &uri, 2, 4),
+        replaced(&uri, 5, "TITLE U8 := 7\n"),
+        hover_request(39, &uri, 0, 2),
+        changed(&uri, "\"malformed\"", "[]"),
+        hover_request(40, &uri, 0, 2),
+        replaced(&uri, 6, "TITLE Int := 9\n"),
+        hover_request(41, &uri, 0, 2),
+        closed(&uri),
+        hover_request(42, &uri, 0, 0),
+        hover_request(43, other, 0, 0),
+        hover_request(44, "", 0, 0),
+        r#"{"jsonrpc":"2.0","id":45,"method":"textDocument/hover","params":{"textDocument":{"uri":"untitled:other-hover"},"position":{"line":-1,"character":0}}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","id":46,"method":"textDocument/hover","params":{"textDocument":{"uri":"untitled:other-hover"},"position":{"line":0,"character":0.5}}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","id":47,"method":"textDocument/hover","params":{"textDocument":{"uri":"untitled:other-hover"},"position":{"line":0}}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","id":48,"method":"textDocument/definition","params":{}}"#.to_owned(),
+        replaced(other, 2, "def format_value() -> Str:\n    return f\"{value}\"\n"),
+        hover_request(49, other, 0, 4),
+        replaced(other, 3, "def!rs foreign_value() -> Int:\n    rs:\n        1\n"),
+        hover_request(50, other, 0, 7),
+        replaced(other, 4, "def multi(\n    value Str\n) -> Str:\n    return value\n"),
+        hover_request(51, other, 0, 4),
+        replaced(other, 5, "def label() -> pkg:Container[\n    Int\n]:\n    return missing\n"),
+        hover_request(52, other, 0, 4),
+    ];
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[&root],
+        messages,
+        r#"{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}"#,
+    );
+    let reply = |id| {
+        let matched: Vec<_> = frames
+            .iter()
+            .filter(|message| message.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matched.len(), 1, "{id}: {matched:?}");
+        matched[0]
+    };
+    assert_eq!(
+        reply(1)
+            .get("result")
+            .unwrap()
+            .get("capabilities")
+            .unwrap()
+            .get("hoverProvider")
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
+    let check = |id, header: &str, line, start, end| {
+        let result = reply(id).get("result").unwrap();
+        let contents = result.get("contents").unwrap();
+        assert_eq!(
+            contents.get("kind").and_then(JsonValue::as_str),
+            Some("plaintext")
+        );
+        assert_eq!(
+            contents.get("value").and_then(JsonValue::as_str),
+            Some(format!("Deklaration (Syntax, nicht typgeprüft):\n\n{header}").as_str())
+        );
+        let range = result.get("range").unwrap();
+        for (key, character) in [("start", start), ("end", end)] {
+            let pos = range.get(key).unwrap();
+            assert_eq!(pos.get("line").and_then(JsonValue::as_u64), Some(line));
+            assert_eq!(
+                pos.get("character").and_then(JsonValue::as_u64),
+                Some(character)
+            );
+        }
+    };
+    for id in [12, 13, 32] {
+        check(id, "TITLE Str", 1, 0, 5);
+    }
+    for id in [19, 20] {
+        check(id, "def label(value Str!read) -> Str", 3, 4, 9);
+    }
+    check(29, "def semantic() -> Int", 11, 4, 12);
+    for id in [31, 43] {
+        check(id, "TITLE Int", 0, 0, 5);
+    }
+    check(35, "def next_label(value Str!read) -> Str", 2, 4, 14);
+    check(39, "TITLE U8", 0, 0, 5);
+    check(41, "TITLE Int", 0, 0, 5);
+    for id in [
+        10, 11, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27, 28, 30, 33, 34, 36, 37, 38, 40, 42,
+        49, 50, 51, 52,
+    ] {
+        assert!(
+            matches!(reply(id).get("result"), Some(JsonValue::Null)),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert!(matches!(reply(52).get("result"), Some(JsonValue::Null)));
+    for (id, code) in [
+        (44, -32602.0),
+        (45, -32602.0),
+        (46, -32602.0),
+        (47, -32602.0),
+        (48, -32601.0),
+    ] {
+        assert!(
+            matches!(reply(id).get("error").unwrap().get("code"), Some(JsonValue::Number(n)) if *n == code),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("main.phos")).unwrap(),
+        "DISK Str := \"never read\"\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("unopened.phos")).unwrap(),
+        "TITLE Str := \"disk only\"\n"
+    );
+    assert!(!project.0.join("no-cache").exists());
+}
+
+#[test]
+fn lsp_hover_negotiates_plaintext_without_guessing_other_formats() {
+    let project = Project::new("lsp-hover-formats");
+    let uri = "untitled:format";
+    for (capabilities, enabled) in [
+        ("{}", false),
+        (
+            r#"{"textDocument":{"hover":{"contentFormat":["plaintext","markdown"]}}}"#,
+            true,
+        ),
+        (
+            r#"{"textDocument":{"hover":{"contentFormat":["markdown"]}}}"#,
+            false,
+        ),
+        (r#"{"textDocument":{"hover":{"contentFormat":[]}}}"#, false),
+        (
+            r#"{"textDocument":{"hover":{"contentFormat":"plaintext"}}}"#,
+            false,
+        ),
+        (
+            r#"{"textDocument":{"hover":{"contentFormat":[true,"plaintext"]}}}"#,
+            false,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            &[],
+            vec![
+                opened(uri, 1, "TITLE Str := \"text\"\n"),
+                hover_request(10, uri, 0, 2),
+            ],
+            capabilities,
+        );
+        assert_eq!(
+            frames[0]
+                .get("result")
+                .unwrap()
+                .get("capabilities")
+                .unwrap()
+                .get("hoverProvider")
+                .and_then(JsonValue::as_bool),
+            Some(enabled)
+        );
+        let reply = frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(10))
+            .unwrap()
+            .get("result")
+            .unwrap();
+        if enabled {
+            assert_eq!(
+                reply
+                    .get("contents")
+                    .unwrap()
+                    .get("kind")
+                    .and_then(JsonValue::as_str),
+                Some("plaintext")
+            );
+        } else {
+            assert!(matches!(reply, JsonValue::Null));
         }
     }
 }

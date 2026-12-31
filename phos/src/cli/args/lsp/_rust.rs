@@ -4,6 +4,7 @@ use std::io::{BufReader, Read, Write};
 mod analysis;
 mod document;
 mod frame;
+mod hover;
 mod outline;
 mod workspace;
 
@@ -28,7 +29,12 @@ importierter Module. Maximal 128 Wurzeln und 1024 Importkanten je Wurzel.
 Kein Dateizugriff auf Projektquellen, kein Backend, keine Downloads.
 documentSymbol liefert eine begrenzte flache Syntaxübersicht des aktuell
 kohärenten geöffneten Puffers: Funktionen, Methoden, all-/one-Typen und
-Konstanten mit exakten Namensbereichen und unterstützten Symbolarten. Keine semantische oder dokumentübergreifende
+Konstanten mit exakten Namensbereichen und unterstützten Symbolarten.
+hover liefert bei ausdrücklich unterstütztem Klartextformat den exakten Deklarationsnamen einer freien
+nicht-fremdsprachigen Funktion mit explizitem Rückgabetyp oder einer
+explizit typisierten Konstanten. Nur derselbe kohärente Puffer und eine
+nachweisbare einzeilige Deklaration; keine Typprüfung oder Benutzungsstellen.
+Keine semantische oder dokumentübergreifende
 Navigation, keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -159,6 +165,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut docs = document::Documents::default();
     let mut roots = workspace::Roots::default();
     let mut symbol_kinds = outline::Kinds::default();
+    let mut hover_enabled = false;
     while let Some(bytes) = frame::read(&mut input)? {
         let message = match std::str::from_utf8(&bytes)
             .ok()
@@ -197,11 +204,14 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     };
                     roots = workspace::Roots::from_initialize(params);
                     symbol_kinds = outline::Kinds::from_initialize(params);
+                    hover_enabled = hover::supports_plaintext(params);
                     state = State::Ready;
                     send_result(
                         &mut output,
                         request_id,
-                        r#"{"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2},"documentSymbolProvider":true}}"#,
+                        &format!(
+                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"hoverProvider":{hover_enabled}}}}}"#
+                        ),
                     )?;
                 }
                 ("textDocument/documentSymbol", State::Ready) => {
@@ -218,6 +228,29 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         |text| outline::symbols(uri, text, symbol_kinds),
                     );
                     send_result(&mut output, request_id, &symbols)?;
+                }
+                ("textDocument/hover", State::Ready) => {
+                    let Some(params) = message.get("params") else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(uri) = params.get("textDocument").and_then(document::uri) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(position) = params.get("position").and_then(document::position) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let result = if hover_enabled {
+                        docs.view(uri).and_then(|view| view.2).map_or_else(
+                            || "null".to_owned(),
+                            |text| hover::declaration(text, position),
+                        )
+                    } else {
+                        "null".to_owned()
+                    };
+                    send_result(&mut output, request_id, &result)?;
                 }
                 ("shutdown", State::Ready) => {
                     state = State::Shutdown;
