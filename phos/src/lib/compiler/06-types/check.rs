@@ -1709,6 +1709,17 @@ impl<'a> BodyChecker<'a> {
                     {
                         self.check_shift_context(value, width)?;
                     } else if !self.in_object_entries && !self.in_with_entries {
+                        // An implicit Some from a literal-only expression has the
+                        // declared native payload width. The optional itself is
+                        // not a scalar, and explicit constructors remain separate.
+                        if crate::checker::is_lower_name(name)
+                            && let TypeExpr::Optional { inner, .. } = expected_ty
+                            && let Some(width) =
+                                crate::data_types_check::declared_integer_width(inner)
+                            && crate::data_types_check::integer_literal_tree(value)
+                        {
+                            self.check_shift_context(value, width)?;
+                        }
                         self.check_explicit_collection_literal_shift_context(value, expected_ty)?;
                     }
                 }

@@ -1384,3 +1384,101 @@ fn opaque_collection_reassignment_operands_keep_runtime_shift_guard() {
         }
     }
 }
+
+#[test]
+fn implicit_optional_scalar_bindings_check_literal_shift_payload_width() {
+    let p = Project::new();
+    for (ty, expr, token) in [
+        ("U8?", "1 << 8", "8"),
+        ("U8?", "1 >> 8", "8"),
+        ("U8?", "1 >> -1", "-1"),
+        ("U8?", "(1 << 8) | 1", "8"),
+        ("I16?", "1 << 16", "16"),
+        ("U128?", "1 << 128", "128"),
+        ("U128?", "1 >> 128", "128"),
+    ] {
+        rejects_literal_shift(
+            &p,
+            &format!(
+                "def unused():\n    value {ty} := {expr}\n    print(value)\n\ndef main():\n    print(0)\n"
+            ),
+            2,
+            token,
+        );
+    }
+    p.both(
+        r#"def main():
+    narrow U8? := 1 << 7
+    right U8? := 128 >> 7
+    wide U128? := 1 << 127
+    wide_right U128? := 170141183460469231731687303715884105728 >> 127
+    signed I16? := (1 << 14) | 1
+    absent U8? := None
+    print(narrow)
+    print(right)
+    print(wide)
+    print(wide_right)
+    print(signed)
+    print(absent)
+"#,
+        "Some(128)\nSome(1)\nSome(170141183460469231731687303715884105728)\nSome(1)\nSome(16385)\nNone\n",
+    );
+}
+
+#[test]
+fn optional_payload_context_does_not_change_opaque_shift_evaluation() {
+    let p = Project::new();
+    for (expr, expected) in [
+        ("small_value() << 128", "left\n"),
+        ("1 << distance()", "right\n"),
+        ("small_value() << distance()", "left\nright\n"),
+    ] {
+        let src = format!(
+            "def small_value() -> U8:\n    print(\"left\")\n    return 1\n\ndef distance() -> Int:\n    print(\"right\")\n    return 8\n\ndef main():\n    value U8? := {expr}\n    print(value)\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&src, prod);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
+        }
+    }
+    p.both(
+        "def distance() -> Int:\n    print(\"right\")\n    return 7\n\ndef main():\n    value U8? := 1 << distance()\n    print(value)\n",
+        "right\nSome(128)\n",
+    );
+}
+
+#[test]
+fn implicit_optional_binding_preserves_other_wrapper_contexts() {
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    for source in [
+        "def main():\n    value U8? := Some(1 << 8)\n    print(value)\n",
+        "def get() -> U8?:\n    return 1 << 8\n\ndef main():\n    print(0)\n",
+        "def main():\n    value U8? := None\n    value = 1 << 8\n    print(value)\n",
+        "def main():\n    values List[U8]? := [1 << 8]\n    print(values)\n",
+    ] {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let context = BuildContext::for_host(profile);
+            let result = p.driver.check_with_context(&path, &context);
+            assert!(result.is_ok(), "{profile}: {source}: {result:?}");
+        }
+    }
+    fs::write(
+        &path,
+        "def get(value U8?):\n    print(value)\n\ndef main():\n    get(1 << 8)\n",
+    )
+    .unwrap();
+    for profile in ["dev", "prod"] {
+        let context = BuildContext::for_host(profile);
+        let err = p
+            .driver
+            .check_with_context(&path, &context)
+            .unwrap_err()
+            .render();
+        assert!(err.contains("Typen passen nicht zusammen"), "{err}");
+        assert!(!err.contains("Ungültiger Shift-Abstand"), "{err}");
+    }
+}
