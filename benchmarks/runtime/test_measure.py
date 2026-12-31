@@ -94,6 +94,40 @@ class RuntimeMeasurementTests(unittest.TestCase):
             functools.reduce(crc_remainder, mixed, 0),
         ])
         independent.extend(contrasts(values))
+        # Fixed larger input, independently express each traversal as a
+        # permutation. A correct sum alone cannot distinguish the order.
+        access = [64 + (37 * i + 11 * divmod(i, 7)[0] + divmod(i ** 2, 251)[1]) % 192
+                  for i in range(512)]
+        self.assertEqual(access[:16], [64, 102, 142, 184, 228, 82, 130, 191,
+                                       243, 105, 161, 219, 87, 149, 224, 98])
+        self.assertEqual(access[-8:], [116, 158, 202, 248, 104, 154, 206, 79])
+        schedules = [
+            list(reversed(range(512))),
+            [(17 * i) % 512 for i in range(512)],
+            [(257 * i) % 512 for i in range(512)],
+            [row * 8 + column for column in range(8) for row in range(64)],
+            [(1103515245 * i + 12345) % 512 for i in range(512)],
+        ]
+        starts = [[511, 510, 509, 508, 507, 506, 505, 504],
+                  [0, 17, 34, 51, 68, 85, 102, 119],
+                  [0, 257, 2, 259, 4, 261, 6, 263],
+                  [0, 8, 16, 24, 32, 40, 48, 56],
+                  [57, 166, 275, 384, 493, 90, 199, 308]]
+        ends = [[3, 2, 1, 0], [444, 461, 478, 495], [508, 253, 510, 255],
+                [487, 495, 503, 511], [133, 242, 351, 460]]
+        independent.append(sum(access) % 65521)
+        witnesses = []
+        sequential = sum((i + 1) * v for i, v in enumerate(access))
+        self.assertEqual(sequential, 20519752)
+        for schedule, first, last in zip(schedules, starts, ends):
+            self.assertEqual(sorted(schedule), list(range(512)))
+            self.assertEqual(schedule[:8], first)
+            self.assertEqual(schedule[-4:], last)
+            ordered = [access[position] for position in schedule]
+            witness = sum((i + 1) * v for i, v in enumerate(ordered))
+            independent.extend([sum(ordered), witness])
+            witnesses.append(witness)
+        self.assertEqual(len(set(witnesses + [sequential])), 6)
         self.assertEqual(independent, [
             4512, 796928, 255, 24, 24, 4872, 31312, 6285,
             166801104, 255, 288, 882656, 16, 5008, 2128, 262144, 7080, 152, 271888, 4656,
@@ -101,6 +135,8 @@ class RuntimeMeasurementTests(unittest.TestCase):
             42, 3, 20, 5288, 31, 58, 4906, 7, 4900, 313568889,
             860842472, 2977811990, 1082383843, 89, 5032, 2293560073, 137,
             0, 0, 0, 4512, 63,
+            13991, 79512, 20269904, 79512, 20832840, 79512, 20347720,
+            79512, 20569109, 79512, 20264400,
         ])
         self.assertEqual([name for name, _ in measure.EXPECTED], [
             "sum", "squares", "maximum", "threshold", "threshold_shift", "nibbles",
@@ -114,6 +150,9 @@ class RuntimeMeasurementTests(unittest.TestCase):
             "fnv_step", "rotate_xor", "smooth", "checksum_mod", "decimal_parse", "crc8",
             "xor_bytes_original", "equal_byte_original", "ascii_digit_original",
             "ascii_lower_original", "transitions_original",
+            "checksum_mod_wrap", "reverse_scan", "reverse_scan_order",
+            "stride_17", "stride_17_order", "stride_257", "stride_257_order",
+            "transpose_blocks", "transpose_blocks_order", "gather", "gather_order",
         ])
         self.assertEqual(list(measure.VALUES), values)
         self.assertEqual([v for _, v in measure.EXPECTED], independent)
@@ -122,11 +161,15 @@ class RuntimeMeasurementTests(unittest.TestCase):
         self.assertEqual(measure.INPUTS, {
             "original": {"count": 64, "sha256": hashlib.sha256(bytes(values)).hexdigest()},
             "mixed": {"count": 64, "sha256": hashlib.sha256(bytes(mixed)).hexdigest()},
+            "access": {"count": 512, "sha256": hashlib.sha256(bytes(access)).hexdigest()},
         })
         self.assertEqual(measure.MIXED_SHA256,
                          "223c41439b8b9917f95581256fed1dd1c995209bd634fa63c9b52ca9abb76127")
-        self.assertEqual(len(measure.EXPECTED), 50)
-        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 50)
+        self.assertEqual(list(measure.ACCESS_VALUES), access)
+        self.assertEqual(measure.ACCESS_SHA256,
+                         "65442b8adaef61936259a7f3e471a19206c1eabbb2106b41b653e01e3589441a")
+        self.assertEqual(len(measure.EXPECTED), 61)
+        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 61)
 
     def test_fixture_hash_is_independent_and_same_source_not_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -164,6 +207,10 @@ class RuntimeMeasurementTests(unittest.TestCase):
             expected.replace("transitions_original 63\n", ""),
             expected.replace("ascii_lower_original 4512\ntransitions_original 63\n",
                              "transitions_original 63\nascii_lower_original 4512\n"),
+            expected.replace("gather_order 20264400", "gather_order 20519752"),
+            expected.replace("gather_order 20264400\n", ""),
+            expected.replace("gather 79512\ngather_order 20264400\n",
+                             "gather_order 20264400\ngather 79512\n"),
             expected + "sum 4512\n", expected.replace("4512", "04512"),
         ]:
             self.assertFalse(measure.expected_program(sample(malformed)))

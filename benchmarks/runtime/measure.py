@@ -16,6 +16,10 @@ MIXED_VALUES = (
     90, 65, 65, 64, 32, 31, 0, 0, 255, 255, 128, 129, 130, 7, 7, 1,
     97, 48, 57, 88, 89, 90, 91, 122, 123, 200, 201, 15, 16, 17, 254, 13,
 )
+ACCESS_VALUES = tuple(
+    64 + ((37 * index + 11 * (index // 7) + (index * index % 251)) % 192)
+    for index in range(512)
+)
 EXPECTED = (
     ("sum", 4512),
     ("squares", 796928),
@@ -67,13 +71,26 @@ EXPECTED = (
     ("ascii_digit_original", 0),
     ("ascii_lower_original", 4512),
     ("transitions_original", 63),
+    ("checksum_mod_wrap", 13991),
+    ("reverse_scan", 79512),
+    ("reverse_scan_order", 20269904),
+    ("stride_17", 79512),
+    ("stride_17_order", 20832840),
+    ("stride_257", 79512),
+    ("stride_257_order", 20347720),
+    ("transpose_blocks", 79512),
+    ("transpose_blocks_order", 20569109),
+    ("gather", 79512),
+    ("gather_order", 20264400),
 )
 EXPECTED_OUTPUT = "".join(f"{name} {value}\n" for name, value in EXPECTED)
 INPUT_SHA256 = hashlib.sha256(bytes(VALUES)).hexdigest()
 MIXED_SHA256 = hashlib.sha256(bytes(MIXED_VALUES)).hexdigest()
+ACCESS_SHA256 = hashlib.sha256(bytes(ACCESS_VALUES)).hexdigest()
 INPUTS = {
     "original": {"count": len(VALUES), "sha256": INPUT_SHA256},
     "mixed": {"count": len(MIXED_VALUES), "sha256": MIXED_SHA256},
+    "access": {"count": len(ACCESS_VALUES), "sha256": ACCESS_SHA256},
 }
 SOURCE = """def sum_values(values List[Int]) -> Int:
     total := 0
@@ -453,6 +470,91 @@ def crc8(values List[Int]) -> Int:
                 total = (total << 1) & 255
     return total
 
+def reverse_scan(values List[Int], ordered Bool) -> Int:
+    size := len(values)
+    if size != 512:
+        return -1
+    total := 0
+    for index in 0..size:
+        position := size - 1 - index
+        if position in 0..len(values):
+            value := values[position]
+            if ordered:
+                total += (index + 1) * value
+            else:
+                total += value
+        else:
+            return -1
+    return total
+
+def stride_17(values List[Int], ordered Bool) -> Int:
+    size := len(values)
+    if size != 512:
+        return -1
+    total := 0
+    for index in 0..size:
+        position := (index * 17) & (size - 1)
+        if position in 0..len(values):
+            value := values[position]
+            if ordered:
+                total += (index + 1) * value
+            else:
+                total += value
+        else:
+            return -1
+    return total
+
+def stride_257(values List[Int], ordered Bool) -> Int:
+    size := len(values)
+    if size != 512:
+        return -1
+    total := 0
+    for index in 0..size:
+        position := (index * 257) & (size - 1)
+        if position in 0..len(values):
+            value := values[position]
+            if ordered:
+                total += (index + 1) * value
+            else:
+                total += value
+        else:
+            return -1
+    return total
+
+def transpose_blocks(values List[Int], ordered Bool) -> Int:
+    size := len(values)
+    if size != 512:
+        return -1
+    total := 0
+    for index in 0..size:
+        position := ((index & 63) * (size // 64)) + (index // 64)
+        if position in 0..len(values):
+            value := values[position]
+            if ordered:
+                total += (index + 1) * value
+            else:
+                total += value
+        else:
+            return -1
+    return total
+
+def gather(values List[Int], ordered Bool) -> Int:
+    size := len(values)
+    if size != 512:
+        return -1
+    total := 0
+    for index in 0..size:
+        position := (index * 1103515245 + 12345) & (size - 1)
+        if position in 0..len(values):
+            value := values[position]
+            if ordered:
+                total += (index + 1) * value
+            else:
+                total += value
+        else:
+            return -1
+    return total
+
 def main():
     values List[Int] := [""" + ", ".join(map(str, VALUES)) + """]
     print("sum", sum_values(values))
@@ -506,6 +608,18 @@ def main():
     print("ascii_digit_original", ascii_digit(values))
     print("ascii_lower_original", ascii_lower(values))
     print("transitions_original", transitions(values))
+    access List[Int] := [""" + ", ".join(map(str, ACCESS_VALUES)) + """]
+    print("checksum_mod_wrap", checksum_mod(access))
+    print("reverse_scan", reverse_scan(access, false))
+    print("reverse_scan_order", reverse_scan(access, true))
+    print("stride_17", stride_17(access, false))
+    print("stride_17_order", stride_17(access, true))
+    print("stride_257", stride_257(access, false))
+    print("stride_257_order", stride_257(access, true))
+    print("transpose_blocks", transpose_blocks(access, false))
+    print("transpose_blocks_order", transpose_blocks(access, true))
+    print("gather", gather(access, false))
+    print("gather_order", gather(access, true))
 """
 FILES = {"main.phos": SOURCE.encode("utf-8"),
          "phos.toml": b'name = "runtime_measurement"\n'}
@@ -643,11 +757,11 @@ def main(argv=None):
     with options.report.open("x", encoding="utf-8") as destination:
         report = {
             "schema": 1,
-            "workload": "scalar-list-int-forty-five-formulas-two-inputs",
+            "workload": "scalar-list-int-fifty-formulas-three-inputs",
             "input_count": len(VALUES), "input_sha256": INPUT_SHA256, "inputs": INPUTS,
             "fixture_sha256": source_digest(), "expected_results": list(EXPECTED),
             "cold_means": "empty Phos cache, not cold OS page cache",
-            "program_timing_scope": "direct process wall time including startup, all forty-five formulas, five contrast cases and output",
+            "program_timing_scope": "direct process wall time including startup, all fifty formulas, six contrast cases, five order witnesses and output",
             "samples": [], "complete": False,
         }
         try:

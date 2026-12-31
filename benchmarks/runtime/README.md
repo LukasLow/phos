@@ -34,9 +34,16 @@ RGB luma (4900), big-endian triple sum (313568889), rolling hash (860842472),
 FNV step from zero (2977811990), rotate/XOR (1082383843), smoothing (89),
 modular checksum (5032), decimal digit accumulation (2293560073) and CRC-8 (137).
 Five contrast outputs repeat XOR, equal-byte, digit, lowercase and transitions on
-the original input to distinguish matching and nonmatching cases. The report
-records both named input digests and lengths; the singular input fields retain
-the original input identity. There are 45 formulas and 50 exact output labels.
+the original input to distinguish matching and nonmatching cases.
+
+The third fixed 512-element input exercises five indexed traversal schedules
+(reverse, strides 17 and 257, 64-row block transpose, gather). Each uses explicit
+bounds checks and totals 79512. Five separate weighted order witnesses, using
+the same traversal functions, produce distinct values: 20269904, 20832840,
+20347720, 20569109, 20264400. This input also exercises modular checksum wrap
+(13991). The report records all three named input digests and lengths; the
+singular input fields retain the original input identity. There are 50
+formulas, six contrasts and five order witnesses, or 61 exact output labels.
 Every label/value must match exactly, not just a
 combined checksum. Each input digest uses its byte values for a stable
 representation, but the executed program uses signed scalar `Int` values; this
@@ -54,8 +61,8 @@ incorrect output, failed command or timeout marks the sample invalid; only
 valid samples appear in either speed summary. Nonzero exit means incomplete.
 Cold means empty Phos cache, not cold OS page cache.
 
-Program wall time includes process startup, all forty-five formulas, five contrast cases and output; it
-is not per-kernel execution throughput, and reports for different workload
+Program wall time includes process startup, all fifty formulas, six contrasts,
+five order witnesses and output; it is not per-kernel execution throughput, and reports for different workload
 identities are not directly comparable. No performance threshold or claim
 is provided. The project, build cache and empty external library directory
 are temporary. The shared observation helper caps retained stdout/stderr reads

@@ -86,8 +86,8 @@ eines Build-Artefakts sind unterschiedliche Prüfungen.
 `phos cache info` zeigt Pfad und Größe. `phos cache clean 7d` bereinigt
 alte verwaltete Artefakte. `--timings` bei `build` und `check` liefert
 Messwerte für den Compiler. `phos bench` misst Programmläufe. Ein separates
-[lokales Runtime-Messprogramm](../benchmarks/runtime/README.md) prüft fünfundvierzig
-deterministische skalare Schleifenformeln über zwei feste Eingaben und berichtet Compiler- und
+[lokales Runtime-Messprogramm](../benchmarks/runtime/README.md) prüft fünfzig
+deterministische skalare Schleifenformeln über drei feste Eingaben und berichtet Compiler- und
 Programmprozesszeiten getrennt; es ist keine Durchsatzmessung einzelner
 Schleifen und kein automatischer CI-Grenzwert.
 
