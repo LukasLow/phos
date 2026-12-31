@@ -38,6 +38,8 @@ pub mod errors_opt;
 pub mod fingerprint;
 #[path = "formatter/fmt.rs"]
 pub mod fmt;
+#[path = "greenthreads/mod.rs"]
+mod greenthreads;
 #[path = "compiler/07-comptime/hygiene.rs"]
 mod hygiene;
 #[path = "compiler/07-comptime/interpreter.rs"]

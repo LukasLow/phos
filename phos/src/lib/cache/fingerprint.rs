@@ -4,7 +4,7 @@ use std::path::Path;
 use crate::ast::*;
 use crate::cache::hash_hex;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ModuleFingerprint {
     pub module_head_hash: String,
     pub module_body_hash: String,
@@ -19,6 +19,19 @@ pub struct ItemFingerprint {
 }
 
 pub fn compute_module_fingerprint(program: &Program) -> ModuleFingerprint {
+    // Timing spans are thread-local. Preserve every nested hash event when
+    // profiling and avoid thread startup on small inputs.
+    let workers = if program.items.len() >= 512 && !crate::timings::enabled() {
+        std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(program.items.len() / 256)
+    } else {
+        1
+    };
+    with_workers(program, workers)
+}
+
+pub(crate) fn with_workers(program: &Program, workers: usize) -> ModuleFingerprint {
     let _timing = crate::timings::span("fingerprint");
     let mut head_acc = String::new();
     let mut body_acc = String::new();
@@ -59,7 +72,57 @@ pub fn compute_module_fingerprint(program: &Program) -> ModuleFingerprint {
         head_acc.push('\n');
     }
 
-    for item in &program.items {
+    append_items(
+        &program.items,
+        workers,
+        &mut head_acc,
+        &mut body_acc,
+        &mut items,
+    );
+
+    ModuleFingerprint {
+        module_head_hash: hash_hex(&[head_acc.as_bytes()]),
+        module_body_hash: hash_hex(&[body_acc.as_bytes()]),
+        items,
+    }
+}
+
+fn append_items(
+    source: &[Item],
+    workers: usize,
+    heads: &mut String,
+    bodies: &mut String,
+    items: &mut Vec<ItemFingerprint>,
+) {
+    if workers <= 1 {
+        fingerprint_items(source, heads, bodies, items);
+        return;
+    }
+    const CHUNK: usize = 64;
+    let parts = crate::greenthreads::map(source.len().div_ceil(CHUNK), workers, |index| {
+        let start = index * CHUNK;
+        let chunk = &source[start..(start + CHUNK).min(source.len())];
+        let mut h = String::new();
+        let mut b = String::new();
+        let mut fingerprints = Vec::with_capacity(chunk.len());
+        fingerprint_items(chunk, &mut h, &mut b, &mut fingerprints);
+        (h, b, fingerprints)
+    });
+    // Hash the original canonical byte streams, never the chunk hashes.
+    for (h, b, fingerprints) in parts {
+        heads.push_str(&h);
+        bodies.push_str(&b);
+        items.extend(fingerprints);
+    }
+}
+
+fn fingerprint_items(
+    source: &[Item],
+    head_acc: &mut String,
+    body_acc: &mut String,
+    items: &mut Vec<ItemFingerprint>,
+) {
+    for item in source {
         match item {
             Item::Unit(_) | Item::Alias(..) => {
                 let (name, h) = match item {
@@ -206,12 +269,6 @@ pub fn compute_module_fingerprint(program: &Program) -> ModuleFingerprint {
                 });
             }
         }
-    }
-
-    ModuleFingerprint {
-        module_head_hash: hash_hex(&[head_acc.as_bytes()]),
-        module_body_hash: hash_hex(&[body_acc.as_bytes()]),
-        items,
     }
 }
 
@@ -687,4 +744,30 @@ fn canonical_top_block(b: &TopBlock) -> String {
         b.items.len(),
         cifs.join(",")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parallel_fingerprints_preserve_canonical_bytes_and_item_order() {
+        let source: String = (0..523)
+            .map(|i| format!("def example{i}(value Int) -> Int:\n    return value * {i}\n\n"))
+            .collect();
+        let tokens = crate::lexer::lex(&source, "parallel.phos").unwrap();
+        let program = crate::parser::parse(tokens, "parallel.phos").unwrap();
+        let collect = |workers| {
+            let mut heads = String::from("imports\n");
+            let mut bodies = String::new();
+            let mut items = Vec::new();
+            append_items(&program.items, workers, &mut heads, &mut bodies, &mut items);
+            let hashes = items
+                .into_iter()
+                .map(|i| (i.name, i.head_hash, i.body_hash))
+                .collect::<Vec<_>>();
+            (heads, bodies, hashes)
+        };
+        assert_eq!(collect(1), collect(4));
+    }
 }

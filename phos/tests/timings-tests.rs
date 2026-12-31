@@ -489,3 +489,32 @@ fn embedded_stdlib_hit_requires_successful_content_validation() {
         String::from_utf8_lossy(&restored.stderr).contains("matching-bundle-content-validated")
     );
 }
+
+#[test]
+fn parallel_graph_fingerprints_reuse_the_serial_cache() {
+    let p = Project::new("parallel-graph-cache");
+    p.write("main.phos", "import .left .middle .right\ndef main():\n    print(left:number() + middle:number() + right:number())\n");
+    let padding = "# padding to exercise graph scheduling\n".repeat(650);
+    for (name, value) in [("left", 1), ("middle", 2), ("right", 3)] {
+        p.write(
+            &format!("{name}.phos"),
+            &format!("{padding}def number() -> Int:\n    return {value}\n"),
+        );
+    }
+    let (serial, _) = run(&p, "build", &["main.phos", "--timings"]);
+    let (plain, _) = run(&p, "build", &["main.phos"]);
+    assert_eq!(artifact(&serial), artifact(&plain));
+    p.write(
+        "middle.phos",
+        &format!("{padding}def number() -> Int:\n    return 7\n"),
+    );
+    let (changed, _) = run(&p, "build", &["main.phos"]);
+    assert_ne!(artifact(&plain), artifact(&changed));
+    let (warm, report) = run(&p, "build", &["main.phos", "--timings"]);
+    assert_eq!(artifact(&changed), artifact(&warm));
+    assert!(!has_phase(&report, "rustc-launch"), "{report}");
+    assert_eq!(
+        Command::new(artifact(&warm)).output().unwrap().stdout,
+        b"11\n"
+    );
+}

@@ -93,6 +93,27 @@ impl Driver {
                 .map_err(CompileError::Frontend)?;
                 evaluate_program(&mut module.program, ctx, &module.hl_display)
                     .map_err(|e| CompileError::Frontend(e.render(&module.hl_source)))?;
+            }
+        }
+        // Only the final expansion may enter the cache. Work across modules
+        // or inside one large module, never both at the same time.
+        let bytes: usize = ordered.iter().map(|m| m.hl_source.len()).sum();
+        let workers = if ordered.len() >= 4 && bytes >= 65536 && !crate::timings::enabled() {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(bytes / 32768)
+        } else {
+            1
+        };
+        if workers > 1 {
+            let hashes = crate::greenthreads::map(ordered.len(), workers, |index| {
+                crate::fingerprint::with_workers(&ordered[index].program, 1)
+            });
+            for (module, hash) in ordered.iter_mut().zip(hashes) {
+                module.fingerprint = hash;
+            }
+        } else {
+            for module in &mut ordered {
                 module.fingerprint = compute_module_fingerprint(&module.program);
             }
         }
@@ -227,8 +248,6 @@ impl Driver {
             });
         }
 
-        let fingerprint = compute_module_fingerprint(&program);
-
         visiting.remove(mod_id);
         visited.insert(mod_id.to_string());
         ordered.push(ParsedModule {
@@ -237,7 +256,8 @@ impl Driver {
             hl_display,
             hl_source,
             program,
-            fingerprint,
+            // Filled after registry readers have been expanded again.
+            fingerprint: ModuleFingerprint::default(),
             resolved_imports,
             local_deps,
             std_deps,

@@ -38,6 +38,17 @@ Rust-Übersetzungseinheit zusammen und optimiert den erzeugten Code.
 Lokale Programmziele von `build` und `run` nutzen in `prod` standardmäßig
 ThinLTO. `--lto off` schaltet es für den jeweiligen Aufruf aus.
 
+Der Compiler berechnet für Funktionen getrennte Fingerprints für Signatur
+und Körper. Die Dateien unter `fns/` markieren Änderungen. Die kleinste
+wiederverwendbare Rust-Bibliothek im Dev-Build umfasst ein Modul.
+
+Nach der Template-Expansion kann der Compiler Fingerprints mehrerer
+Module gleichzeitig berechnen. Bei einem großen Einzelmodul verteilt er
+Gruppen von Deklarationen. Freie Threads übernehmen ausstehende Aufgaben
+anderer Threads. Die Ergebnisse fließen in Quellreihenfolge in den Modulschlüssel
+ein. Mit `--timings` läuft dieser Schritt seriell, damit die Messung auf
+dem aufrufenden Thread alle Hash-Berechnungen erfasst.
+
 ## Profile und bedingte Kompilierung
 
 Die explizite Wahl mit `-p` hat Vorrang vor `default_profile` im Manifest.
