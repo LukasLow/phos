@@ -1,0 +1,287 @@
+"""Measure a fixed native scalar-integer workload with a trusted local Phos compiler."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import tempfile
+
+from benchmarks.compiler import measure as compiler
+
+PERIOD = (0, 1, 7, 128, 255, 42, 128, 3)
+VALUES = PERIOD * 8
+EXPECTED = (
+    ("sum", 4512),
+    ("squares", 796928),
+    ("maximum", 255),
+    ("threshold", 24),
+    ("threshold_shift", 24),
+    ("nibbles", 4872),
+    ("division", 31312),
+    ("adjacent_xor", 6285),
+)
+EXPECTED_OUTPUT = "".join(f"{name} {value}\n" for name, value in EXPECTED)
+INPUT_SHA256 = hashlib.sha256(bytes(VALUES)).hexdigest()
+SOURCE = """def sum_values(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value
+    return total
+
+def squares(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value * value
+    return total
+
+def maximum(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value > total:
+            total = value
+    return total
+
+def threshold(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value >= 128:
+            total += 1
+    return total
+
+def threshold_shift(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value >> 7
+    return total
+
+def nibbles(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += ((value & 15) << 4) | (value >> 4)
+    return total
+
+def division(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += (value * 257) // 37
+    return total
+
+def adjacent_xor(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            total += value ^ previous
+        previous = value
+    return total
+
+def main():
+    values List[Int] := [""" + ", ".join(map(str, VALUES)) + """]
+    print("sum", sum_values(values))
+    print("squares", squares(values))
+    print("maximum", maximum(values))
+    print("threshold", threshold(values))
+    print("threshold_shift", threshold_shift(values))
+    print("nibbles", nibbles(values))
+    print("division", division(values))
+    print("adjacent_xor", adjacent_xor(values))
+"""
+FILES = {"main.phos": SOURCE.encode("utf-8"),
+         "phos.toml": b'name = "runtime_measurement"\n'}
+
+
+def source_digest(project=None):
+    joined = hashlib.sha256()
+    for name, content in sorted(FILES.items()):
+        if project is not None:
+            path = project / name
+            if path.is_symlink() or not path.is_file() or path.stat().st_size != len(content):
+                return None
+            with path.open("rb") as source:
+                observed = source.read(len(content) + 1)
+            if len(observed) != len(content):
+                return None
+            content = observed
+        joined.update(name.encode("ascii") + b"\0" + content + b"\0")
+    return joined.hexdigest()
+
+
+def fixture(project):
+    project.mkdir()
+    for name, content in FILES.items():
+        with (project / name).open("xb") as output:
+            output.write(content)
+    return source_digest(project)
+
+
+def expected_program(sample):
+    return compiler.expected_program(sample, EXPECTED_OUTPUT) and sample["stderr"] == ""
+
+
+def environment(home, stdlib):
+    env = compiler.environment(home, stdlib)
+    # A caller's cache TTL could discard the retained warm artifacts.
+    env.pop("PHOS_CACHE_TTL", None)
+    return env
+
+
+def empty_stdlib(path):
+    return path.is_dir() and not path.is_symlink() and not any(path.iterdir())
+
+
+def run_case(binary, root, stdlib, profile, timeout):
+    project = root / "project"
+    artifact = root / "program.exe"
+    baseline = fixture(project)
+    if baseline != source_digest():
+        raise RuntimeError("initial fixture hash mismatch")
+    mtimes = {name: (project / name).stat().st_mtime_ns for name in FILES}
+
+    def unchanged():
+        return (source_digest(project) == baseline and
+                all((project / name).stat().st_mtime_ns == marker
+                    for name, marker in mtimes.items()))
+
+    rows = []
+    for phase, cache in [("cold", "base"), ("warm", "base"), ("clean", "clean")]:
+        home = root / cache
+        if phase == "warm":
+            cache_ok = home.is_dir() and not home.is_symlink() and any(home.iterdir())
+        else:
+            cache_ok = not home.exists() and not home.is_symlink()
+        row = {"profile": profile, "phase": phase, "source_sha256": baseline,
+               "input_sha256": INPUT_SHA256, "artifact_sha256": None,
+               "compiler": None, "compiler_timings": None, "program": None,
+               "valid": False}
+        if (not cache_ok or not empty_stdlib(stdlib)
+                or not unchanged()):
+            row["error"] = "fixture or cache state not as requested"
+            rows.append(row)
+            break
+        if artifact.exists() or artifact.is_symlink():
+            artifact.unlink()
+        env = environment(home, stdlib)
+        built = compiler.observed(
+            [str(binary), "build", "main.phos", "-p", profile, "--timings", "-o", str(artifact)],
+            project, env, timeout,
+        )
+        parsed = compiler.timings(built["stderr"])
+        run = None
+        artifact_sha256 = None
+        if (compiler.healthy(built) and parsed is not None
+                and unchanged() and empty_stdlib(stdlib)
+                and artifact.is_file() and not artifact.is_symlink()):
+            artifact_sha256 = compiler.digest(artifact)
+            # Measure the actual native executable separately from compilation.
+            run = compiler.observed([str(artifact)], project, env, timeout)
+        valid = (run is not None and expected_program(run)
+                 and unchanged() and empty_stdlib(stdlib)
+                 and artifact.is_file() and not artifact.is_symlink()
+                 and compiler.digest(artifact) == artifact_sha256)
+        row.update(artifact_sha256=artifact_sha256, compiler=built,
+                   compiler_timings=parsed, program=run, valid=bool(valid))
+        rows.append(row)
+        if not valid:
+            break
+    return rows
+
+
+def summarize(rows, scope):
+    return compiler.summarize([
+        {"command": scope, "profile": row["profile"], "phase": row["phase"],
+         "elapsed_ns": row[scope]["elapsed_ns"] if row[scope] is not None else None,
+         "valid": row["valid"]}
+        for row in rows
+    ])
+
+
+def scrub(sample, root, binary):
+    if sample is None:
+        return
+    replacements = [(str(root), "<fixture>"), (str(binary), "<compiler>")]
+    home = str(Path.home())
+    if home and home != "/":
+        replacements.append((home, "<home>"))
+    for channel in ("stdout", "stderr"):
+        for path, replacement in replacements:
+            sample[channel] = sample[channel].replace(path, replacement)
+
+
+def arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--phos", required=True, type=compiler.absolute_file)
+    parser.add_argument("--report", required=True, type=compiler.report_path)
+    parser.add_argument("--repeat", type=int, default=1, choices=range(1, 6))
+    parser.add_argument("--timeout", type=int, default=60, choices=range(1, 121))
+    parser.add_argument("--profile", choices=["dev", "prod", "both"], default="both")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    options = arguments(argv)
+    with options.report.open("x", encoding="utf-8") as destination:
+        report = {
+            "schema": 1,
+            "workload": "scalar-list-int-eight-formulas",
+            "input_count": len(VALUES), "input_sha256": INPUT_SHA256,
+            "fixture_sha256": source_digest(), "expected_results": list(EXPECTED),
+            "cold_means": "empty Phos cache, not cold OS page cache",
+            "program_timing_scope": "direct process wall time including startup, all eight formulas and output",
+            "samples": [], "complete": False,
+        }
+        try:
+            report["compiler_sha256"] = compiler.digest(options.phos)
+            report["harness_sha256"] = compiler.digest(Path(__file__).resolve())
+            report["compiler_helper_sha256"] = compiler.digest(Path(compiler.__file__).resolve())
+            report["platform"] = {"os": platform.system(), "arch": platform.machine(),
+                                  "python": platform.python_version()}
+            with tempfile.TemporaryDirectory(prefix="phos-runtime-measure-") as work:
+                root = Path(work).resolve()
+                stdlib = root / "empty-stdlib"
+                stdlib.mkdir()
+                env = environment(root / "identity-cache", stdlib)
+                for label, command in [("phos_version", [str(options.phos), "--version"]),
+                                       ("rustc_version", ["rustc", "--version"])]:
+                    result = compiler.observed(command, root, env, options.timeout)
+                    if not compiler.healthy(result) or not result["stdout"].strip():
+                        raise RuntimeError(f"{label} unavailable")
+                    scrub(result, root, options.phos)
+                    report[label] = result["stdout"].strip()
+                if compiler.digest(options.phos) != report["compiler_sha256"]:
+                    raise RuntimeError("compiler changed during observation")
+                profiles = ["dev", "prod"] if options.profile == "both" else [options.profile]
+                complete = True
+                for repetition in range(options.repeat):
+                    for profile in profiles:
+                        case = root / f"{repetition}-{profile}"
+                        case.mkdir()
+                        rows = run_case(options.phos, case, stdlib, profile, options.timeout)
+                        for row in rows:
+                            row["repetition"] = repetition + 1
+                            scrub(row["compiler"], root, options.phos)
+                            scrub(row["program"], root, options.phos)
+                        report["samples"].extend(rows)
+                        complete &= len(rows) == 3 and all(row["valid"] for row in rows)
+                if compiler.digest(options.phos) != report["compiler_sha256"]:
+                    # No sample may be presented as valid if compiler identity changed.
+                    for row in report["samples"]:
+                        row["valid"] = False
+                    raise RuntimeError("compiler changed during measurement")
+                report["complete"] = complete
+        except (OSError, RuntimeError) as error:
+            # Incomplete unexpected observation is not a trusted summary.
+            for row in report["samples"]:
+                row["valid"] = False
+            report["error"] = type(error).__name__
+        report["compiler_summary"] = summarize(report["samples"], "compiler")
+        report["program_summary"] = summarize(report["samples"], "program")
+        json.dump(report, destination, indent=2, ensure_ascii=False)
+        destination.write("\n")
+    return 0 if report["complete"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

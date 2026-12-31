@@ -52,3 +52,6 @@ compile-time constants. Native same-path inputs require an explicit
 correctness regression before measuring cache speed. Independent runtime
 loop workloads and package-specific comparisons belong in separate local
 benchmarks; an archived measurement is not a substitute for a fresh run.
+
+For the separate deterministic scalar workload (build intervals and native
+program execution reported independently), see [local runtime measurements](../runtime/README.md).
