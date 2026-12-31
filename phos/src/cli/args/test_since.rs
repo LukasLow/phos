@@ -497,6 +497,34 @@ fn single_deletion(base: &Tree, head: &Tree, index: &Tree) -> Result<(PathBuf, E
     Ok((path.clone(), entry.clone()))
 }
 
+// A single identical-blob rename is an old removal plus a new test
+// identity, never an old test ID carried over by a similarity heuristic.
+fn single_rename(base: &Tree, head: &Tree, index: &Tree) -> Result<(PathBuf, (PathBuf, Entry))> {
+    if base.len() != index.len() || !(head.keys().eq(base.keys()) || head.keys().eq(index.keys())) {
+        return Err(FALLBACK);
+    }
+    let mut removed = base.iter().filter(|(path, _)| !index.contains_key(*path));
+    let mut added = index.iter().filter(|(path, _)| !base.contains_key(*path));
+    let (old_path, old_entry) = removed.next().ok_or(FALLBACK)?;
+    let (new_path, new_entry) = added.next().ok_or(FALLBACK)?;
+    if removed.next().is_some()
+        || added.next().is_some()
+        || !isolated_root(old_path)
+        || !isolated_root(new_path)
+        || old_entry.mode != "100644"
+        || old_entry != new_entry
+        || head.get(old_path).is_some_and(|entry| entry != old_entry)
+        || head.get(new_path).is_some_and(|entry| entry != new_entry)
+        || index
+            .iter()
+            .filter(|(path, _)| *path != new_path)
+            .any(|(path, entry)| base.get(path) != Some(entry) || head.get(path) != Some(entry))
+    {
+        return Err(FALLBACK);
+    }
+    Ok((new_path.clone(), (old_path.clone(), old_entry.clone())))
+}
+
 // Inspect only the immutable removed blob by its validated object ID.
 // No checkout, filters, historical execution or source materialization.
 fn deleted_source(root: &Path, path: &Path, entry: &Entry) -> Result<u64> {
@@ -619,6 +647,12 @@ impl Snapshot {
                     return Err(FALLBACK);
                 }
                 (None, Some(single_deletion(&base_tree, &head_tree, &index)?))
+            } else if index.len() == base_tree.len() {
+                if !target.is_dir() || target.canonicalize().map_err(|_| FALLBACK)? != root {
+                    return Err(FALLBACK);
+                }
+                let (new, old) = single_rename(&base_tree, &head_tree, &index)?;
+                (Some(new), Some(old))
             } else {
                 (Some(single_addition(&base_tree, &head_tree, &index)?), None)
             };
@@ -703,17 +737,11 @@ impl Snapshot {
             changed.insert(path.clone());
         }
         for ((path, entry), current) in index.iter().zip(&worktree) {
-            if deleted.is_some() {
+            if isolated {
                 if &entry.oid != current {
                     return Err(FALLBACK);
                 }
-                continue;
-            }
-            if let Some(added) = &added {
-                if &entry.oid != current {
-                    return Err(FALLBACK);
-                }
-                if path == added {
+                if added.as_ref() == Some(path) {
                     changed.insert(path.clone());
                 }
                 continue;

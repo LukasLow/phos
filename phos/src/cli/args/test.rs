@@ -43,7 +43,9 @@ versionierte gewöhnliche Testdatei auf Projektebene kann bei unveränderten
 werden. Eine einzelne entfernte gewöhnliche Testdatei auf Projektebene
 führt im vollständigen Projektumfang zu null betroffenen verbleibenden
 Tests, wenn alle früheren und aktuellen Quellen isoliert und die
-verbleibenden Dateien unverändert sind. Bei Unsicherheit bleibt
+verbleibenden Dateien unverändert sind. Eine einzelne identisch
+umbenannte isolierte Testdatei wird nur mit ihrer neuen Test-ID
+ausgewählt. Bei Unsicherheit bleibt
 der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
 vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch. In
 GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen

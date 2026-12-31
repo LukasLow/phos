@@ -130,7 +130,9 @@ enthält. Eine einzelne isolierte entfernte versionierte gewöhnliche
 Testdatei führt im vollständigen Projektumfang zu null betroffenen
 verbleibenden Tests; auch der unveränderliche entfernte Blob muss
 importfrei sein, alle verbleibenden Dateien unverändert und ihre
-Testgraphen isoliert. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
+Testgraphen isoliert. Eine einzelne isolierte Umbenennung mit identischem
+Blob wählt ausschließlich die neuen Test-IDs, unter denselben
+Voraussetzungen und nur im vollständigen Projektumfang. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
 bestimmbaren Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
 bleibt der vollständige gewählte Umfang
 erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen
