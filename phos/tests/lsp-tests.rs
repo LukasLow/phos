@@ -1646,3 +1646,184 @@ fn lsp_formatting_uses_exact_open_snapshot_and_native_formatter_without_writes()
     );
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn lsp_relative_import_definition_uses_ready_unique_observed_targets_only() {
+    let project = Project::new("lsp-relative-definition");
+    project.write("leaf.phos", "def disk_only():\n    print(0)\n");
+    let root = file_uri(&project.0);
+    let source = format!("{root}/main.phos");
+    let target = format!("{root}/leaf.phos");
+    let alias = format!("{root}/%6ceaf.phos");
+    let folder = format!("{root}/leaf/__init__.phos");
+    let dependency = format!("{root}/dependency.phos");
+    let other = format!("{root}/other.phos");
+    let nested = format!("{root}/nested");
+    let nested_source = format!("{nested}/main.phos");
+    let code = "import .leaf .missing\r\nfrom .leaf import helper\r\n# .leaf 😀 decoy\r\ndef main():\r\n    print(0)\r\n";
+    let good = "def helper() -> Int:\n    return 17\n";
+    let frames = graph_session_frames(
+        &project,
+        &[&root, &nested],
+        vec![
+            opened(&source, 1, code),
+            definition_request(10, &source, 0, 8), // disk only
+            opened(&target, 1, good),
+            definition_request(11, &source, 0, 7),
+            definition_request(12, &source, 0, 11),
+            definition_request(13, &source, 0, 12), // exact half-open end
+            definition_request(14, &source, 0, 15), // unrelated unresolved import
+            definition_request(15, &source, 1, 5),  // from module path
+            definition_request(16, &source, 1, 18), // symbol not this slice
+            definition_request(17, &source, 2, 4),  // comment decoy
+            opened(&alias, 1, good),
+            definition_request(18, &source, 0, 8),
+            changed(&alias, "2", "[]"),
+            definition_request(19, &source, 0, 8),
+            closed(&alias),
+            definition_request(20, &source, 0, 8),
+            opened(&folder, 1, good),
+            definition_request(21, &source, 0, 8),
+            closed(&target),
+            definition_request(22, &source, 0, 8), // exact package URI
+            replaced(
+                &folder,
+                2,
+                "import .dependency\ndef helper() -> Int:\n    return 17\n",
+            ),
+            definition_request(23, &source, 0, 8), // from folder, missing
+            replaced(
+                &folder,
+                3,
+                "import ..dependency\ndef helper() -> Int:\n    return 17\n",
+            ),
+            definition_request(24, &source, 0, 8),
+            opened(&dependency, 1, good),
+            definition_request(25, &source, 0, 8),
+            replaced(&dependency, 2, "def invalid(\n"),
+            definition_request(26, &source, 0, 8),
+            replaced(
+                &dependency,
+                3,
+                "import .main\ndef helper() -> Int:\n    return 17\n",
+            ),
+            definition_request(27, &source, 0, 8), // cycle
+            replaced(&dependency, 4, good),
+            definition_request(28, &source, 0, 8),
+            changed(&dependency, "5", "[]"),
+            definition_request(29, &source, 0, 8),
+            replaced(&dependency, 4, good),
+            definition_request(30, &source, 0, 8), // stale
+            replaced(&dependency, 6, good),
+            definition_request(31, &source, 0, 8),
+            opened(
+                &nested_source,
+                1,
+                "import ..leaf\ndef main():\n    print(0)\n",
+            ),
+            definition_request(32, &nested_source, 0, 8),
+            opened(&other, 1, "import other\ndef main():\n    print(0)\n"),
+            definition_request(33, &other, 0, 8),
+            replaced(
+                &source,
+                2,
+                "import:\n    .leaf as local\n    .dependency\ndef main():\n    print(0)\n",
+            ),
+            definition_request(34, &source, 1, 5),
+            definition_request(35, &source, 1, 15), // alias does not select path
+            definition_request(36, &source, 2, 5),
+            replaced(&source, 3, "import .main\ndef main():\n    print(0)\n"),
+            definition_request(37, &source, 0, 8),
+            closed(&source),
+            definition_request(38, &source, 0, 8),
+        ],
+    );
+    let reply = |id| {
+        let found: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(found.len(), 1, "{id}: {found:?}");
+        found[0].get("result").unwrap()
+    };
+    for (id, uri) in [
+        (11, &target),
+        (12, &target),
+        (15, &target),
+        (20, &target),
+        (22, &folder),
+        (25, &folder),
+        (28, &folder),
+        (31, &folder),
+        (34, &folder),
+        (36, &dependency),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(uri.as_str()),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for end in ["start", "end"] {
+            let point = range.get(end).unwrap();
+            assert_eq!(point.get("line").and_then(JsonValue::as_u64), Some(0));
+            assert_eq!(point.get("character").and_then(JsonValue::as_u64), Some(0));
+        }
+    }
+    for id in [
+        10, 13, 14, 16, 17, 18, 19, 21, 23, 24, 26, 27, 29, 30, 32, 33, 35, 37, 38,
+    ] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("leaf.phos")).unwrap(),
+        "def disk_only():\n    print(0)\n"
+    );
+    assert!(!project.0.join("no-cache").exists());
+}
+
+#[test]
+fn lsp_relative_import_definition_uses_virtual_posix_uris() {
+    let project = Project::new("lsp-relative-virtual");
+    let source = "file:///virtual/work/main.phos";
+    let target = "file:///virtual/work/leaf.phos";
+    let frames = graph_session_frames(
+        &project,
+        &["file:///virtual/work"],
+        vec![
+            opened(source, 1, "import .leaf\ndef main():\n    print(0)\n"),
+            definition_request(10, source, 0, 7),
+            opened(target, 1, "def helper() -> Int:\n    return 17\n"),
+            definition_request(11, source, 0, 7),
+            closed(target),
+            definition_request(12, source, 0, 7),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    assert!(matches!(reply(10), JsonValue::Null));
+    assert_eq!(
+        reply(11).get("uri").and_then(JsonValue::as_str),
+        Some(target)
+    );
+    let range = reply(11).get("range").unwrap();
+    for key in ["start", "end"] {
+        let point = range.get(key).unwrap();
+        assert_eq!(point.get("line").and_then(JsonValue::as_u64), Some(0));
+        assert_eq!(point.get("character").and_then(JsonValue::as_u64), Some(0));
+    }
+    assert!(matches!(reply(12), JsonValue::Null));
+    assert!(!project.0.join("no-cache").exists());
+}

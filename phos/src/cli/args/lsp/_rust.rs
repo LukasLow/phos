@@ -46,7 +46,9 @@ die exakte lokale :=-Bindung oder gewöhnliche Parameterdeklaration eines
 gelesenen Namens oder des nachweisbaren Ziels einer einfachen lokalen
 Zuweisung. Nur gewöhnliche importfreie Module mit freien Funktionen, einfachen
 Bindungen, Zuweisungen, Rückgaben und gewöhnlichen if-Zweigen; keine Aufruf-, Feld-,
-Parameterzuweisungs- oder dokumentübergreifenden Ziele, keine vollständige Typprüfung.
+Parameterzuweisungsziele oder allgemeine dokumentübergreifende Symbole,
+keine vollständige Typprüfung. Relative Importpfade öffnen nur eindeutig
+beobachtete, vorläufig analysierbare Zielmodule, ohne Dateizugriff.
 Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -300,7 +302,11 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let result = if roots.unique_document(&docs, uri) {
                         docs.view(uri).and_then(|view| view.2).map_or_else(
                             || "null".to_owned(),
-                            |text| definition::local(uri, text, position),
+                            |text| {
+                                roots
+                                    .module_definition(&docs, uri, position)
+                                    .unwrap_or_else(|| definition::local(uri, text, position))
+                            },
                         )
                     } else {
                         "null".to_owned()

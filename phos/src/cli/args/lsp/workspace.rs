@@ -358,6 +358,110 @@ struct CorpusSource<'a> {
 }
 
 impl Roots {
+    fn observed_nodes<'a>(&self, root: usize, docs: &'a Documents) -> Vec<Node<'a>> {
+        docs.iter()
+            .filter_map(|(uri, version, text)| {
+                let (selected, path) = self.document_path(uri)?;
+                (selected == root).then(|| Node {
+                    editor: Some((uri, version)),
+                    text,
+                    path,
+                    analysis: text.map(analysis::snapshot),
+                })
+            })
+            .collect()
+    }
+
+    fn graph_edges(&self, root: usize, nodes: &[Node<'_>]) -> Option<Vec<Vec<Edge>>> {
+        let edge_count: usize = nodes
+            .iter()
+            .map(|node| node.analysis.as_ref().map_or(0, |a| a.imports.len()))
+            .sum();
+        if edge_count > MAX_EDGES {
+            return None;
+        }
+        let mut open: BTreeMap<LogicalPath, Vec<usize>> = BTreeMap::new();
+        for (index, node) in nodes.iter().enumerate() {
+            open.entry(node.path.clone()).or_default().push(index);
+        }
+        Some(
+            nodes
+                .iter()
+                .map(|node| {
+                    node.analysis
+                        .iter()
+                        .flat_map(|analysis| &analysis.imports)
+                        .map(|import| Edge {
+                            span: import.span,
+                            destination: destination(self, root, &node.path, import, &open),
+                        })
+                        .collect()
+                })
+                .collect(),
+        )
+    }
+
+    /// Relative import token navigation is intentionally independent of the
+    /// supplied diagnostic corpus. Only an exact coherent observed target
+    /// with a ready observed dependency graph can be returned.
+    pub(super) fn module_definition(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let root = self.root_for_uri(uri)?;
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        let nodes = self.observed_nodes(root, docs);
+        let source = nodes
+            .iter()
+            .position(|node| node.editor.is_some_and(|(name, _)| name == uri))?;
+        let source_analysis = nodes[source].analysis.as_ref()?;
+        if source_analysis.status != analysis::Status::Parsed {
+            return None;
+        }
+        let mut selected = None;
+        for (index, import) in source_analysis.imports.iter().enumerate() {
+            if import.root.is_some() || import.relative_dots == 0 {
+                continue;
+            }
+            let spelling = import.display_str();
+            let Some((row, start, end)) = super::outline::name_range(text, &spelling, import.span)
+            else {
+                continue;
+            };
+            if row == position.0
+                && (start..end).contains(&position.1)
+                && selected.replace(index).is_some()
+            {
+                return None;
+            }
+        }
+        let edges = self.graph_edges(root, &nodes)?;
+        let Destination::Open(target) = edges[source].get(selected?)?.destination else {
+            return None;
+        };
+        if target == source {
+            return None;
+        }
+        let reachable = reachability(&edges);
+        let statuses = statuses(&nodes, &edges, &reachable);
+        // Unrelated unresolved imports of the source do not prevent
+        // navigation to an otherwise ready target, but cycles do.
+        if reachable[target][source] || statuses[target] != DependencyStatus::Parsed {
+            return None;
+        }
+        let (target_uri, _) = nodes[target].editor?;
+        Some(format!(
+            r#"{{"uri":{},"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":0}}}}}}"#,
+            super::quote(target_uri)
+        ))
+    }
+
     pub(super) fn analyze_root<'a>(
         &self,
         root: usize,
@@ -373,18 +477,7 @@ impl Roots {
         docs: &'a Documents,
         corpus: &[CorpusSource<'a>],
     ) -> Vec<Publication<'a>> {
-        let mut nodes: Vec<_> = docs
-            .iter()
-            .filter_map(|(uri, version, text)| {
-                let (selected, path) = self.document_path(uri)?;
-                (selected == root).then(|| Node {
-                    editor: Some((uri, version)),
-                    text,
-                    path,
-                    analysis: text.map(analysis::snapshot),
-                })
-            })
-            .collect();
+        let mut nodes = self.observed_nodes(root, docs);
         // Keep all-or-none admission, even if some offered paths would
         // later be filtered. Every observed editor identity (including
         // unavailable aliases) wins over supplied snapshots. Distinct
@@ -408,11 +501,7 @@ impl Roots {
             }
         }
         let supplied = nodes.len() != observed;
-        let edge_count: usize = nodes
-            .iter()
-            .map(|node| node.analysis.as_ref().map_or(0, |a| a.imports.len()))
-            .sum();
-        if edge_count > MAX_EDGES {
+        let Some(edges) = self.graph_edges(root, &nodes) else {
             return nodes
                 .into_iter()
                 .filter_map(|node| {
@@ -433,24 +522,7 @@ impl Roots {
                     })
                 })
                 .collect();
-        }
-        let mut open: BTreeMap<LogicalPath, Vec<usize>> = BTreeMap::new();
-        for (index, node) in nodes.iter().enumerate() {
-            open.entry(node.path.clone()).or_default().push(index);
-        }
-        let edges: Vec<Vec<Edge>> = nodes
-            .iter()
-            .map(|node| {
-                node.analysis
-                    .iter()
-                    .flat_map(|analysis| &analysis.imports)
-                    .map(|import| Edge {
-                        span: import.span,
-                        destination: destination(self, root, &node.path, import, &open),
-                    })
-                    .collect()
-            })
-            .collect();
+        };
         let reachable = reachability(&edges);
         let statuses = statuses(&nodes, &edges, &reachable);
         let from_corpus: Vec<_> = nodes.iter().map(|node| node.editor.is_none()).collect();
