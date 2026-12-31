@@ -30,6 +30,7 @@ fn insert(scope: &mut Scope, key: String, def: Rc<Definition>) -> Result<(), Str
 #[derive(Default)]
 pub(super) struct Loader {
     active: HashSet<PathBuf>,
+    pub(super) ordinary_export: bool,
     pub(super) modules: HashMap<PathBuf, Module>,
 }
 impl Loader {
@@ -39,8 +40,21 @@ impl Loader {
         source: &str,
         export_root: Option<&Path>,
     ) -> Result<(), String> {
+        if self.ordinary_export
+            && (source.contains('@')
+                || source
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| matches!(word, "templ" | "comptime")))
+        {
+            return Err(
+                "Templates und Comptime in externen Exportpaketen noch nicht unterstützt.".into(),
+            );
+        }
         if self.modules.contains_key(path) {
             return Ok(());
+        }
+        if export_root.is_some() && self.active.len() + self.modules.len() >= 128 {
+            return Err("Zu viele Template-Quellen beim Export.".into());
         }
         if self.active.len() >= 128 {
             return Err("Zu tief verschachtelte Template-Importe".into());
@@ -103,7 +117,10 @@ impl Loader {
                     None => dep.canonicalize().map_err(|e| e.to_string())?,
                 };
                 if !self.modules.contains_key(&dep) {
-                    let src = fs::read_to_string(&dep).map_err(|e| e.to_string())?;
+                    let src = match export_root {
+                        Some(root) => super::read_export_text(&dep, root)?,
+                        None => fs::read_to_string(&dep).map_err(|e| e.to_string())?,
+                    };
                     self.load(&dep, &src, export_root)?;
                 }
                 let other = &self.modules[&dep];

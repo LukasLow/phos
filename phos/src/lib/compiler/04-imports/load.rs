@@ -109,7 +109,23 @@ impl Driver {
                     &module.hl_source,
                     &registry,
                     include_tests && module.is_entry,
-                    export_root,
+                    if export_root.is_some() {
+                        Some(
+                            &graph
+                                .export_owner(Path::new(&module.hl_display))
+                                .ok_or_else(|| {
+                                    CompileError::Frontend("Export-Paket fehlt.".into())
+                                })?
+                                .manifest
+                                .root_dir,
+                        )
+                    } else {
+                        None
+                    },
+                    export_root.is_some()
+                        && graph
+                            .export_owner(Path::new(&module.hl_display))
+                            .is_some_and(|p| !p.prefix.is_empty()),
                 )
                 .map_err(CompileError::Frontend)?;
                 evaluate_program(&mut module.program, ctx, &module.hl_display)
@@ -138,17 +154,8 @@ impl Driver {
         readers: &mut HashSet<String>,
         export_root: Option<&Path>,
     ) -> Result<(), CompileError> {
-        if visited.contains(mod_id) {
-            return Ok(());
-        }
-        if !visiting.insert(mod_id.to_string()) {
-            return Err(CompileError::Frontend(format!(
-                "Fehler: Zyklischer Modul-Import bei `{mod_id}`.\n"
-            )));
-        }
-
-        // Template expansion can open imported sources before the ordinary graph
-        // sees them; pass the same root restriction into both phases.
+        // A direct local export dependency owns its own disjoint source root.
+        let export_root = export_root.map(|_| owner.manifest.root_dir.as_path());
         let canonical;
         let hl_path = if let Some(root) = export_root {
             canonical = crate::templ::require_export_source(hl_path, root)
@@ -157,15 +164,46 @@ impl Driver {
         } else {
             hl_path
         };
+        if visited.contains(mod_id) {
+            if export_root.is_some()
+                && !ordered
+                    .iter()
+                    .any(|m| m.name == mod_id && Path::new(&m.hl_display) == hl_path)
+            {
+                return Err(CompileError::Frontend(
+                    "Mehrdeutige Export-Modul-ID.".into(),
+                ));
+            }
+            return Ok(());
+        }
+        if export_root.is_some() && ordered.iter().any(|m| Path::new(&m.hl_display) == hl_path) {
+            return Err(CompileError::Frontend(
+                "Mehrere IDs für dieselbe Exportquelle.".into(),
+            ));
+        }
+        if export_root.is_some() && visited.len() + visiting.len() >= 256 {
+            return Err(CompileError::Frontend("Zu viele Exportmodule.".into()));
+        }
+        if !visiting.insert(mod_id.to_string()) {
+            return Err(CompileError::Frontend(format!(
+                "Fehler: Zyklischer Modul-Import bei `{mod_id}`.\n"
+            )));
+        }
+
         let hl_display = hl_path.display().to_string();
-        let hl_source = fs::read_to_string(hl_path)
-            .map_err(|e| CompileError::Io(format!("Konnte `{hl_display}` nicht lesen: {e}")))?;
+        let hl_source = if let Some(root) = export_root {
+            crate::templ::read_export_text(hl_path, root).map_err(CompileError::Frontend)?
+        } else {
+            fs::read_to_string(hl_path)
+                .map_err(|e| CompileError::Io(format!("Konnte `{hl_display}` nicht lesen: {e}")))?
+        };
         let mut program = crate::templ::expand_module_with_policy(
             hl_path,
             &hl_source,
             registry,
             include_tests,
             export_root,
+            export_root.is_some() && !owner.prefix.is_empty(),
         )
         .map_err(CompileError::Frontend)?;
         if registry.take_query() {

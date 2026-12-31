@@ -27,7 +27,7 @@ fn quoted(text: &str) -> String {
     result
 }
 
-fn relative_source(path: &Path, root: &Path) -> Result<String, CompileError> {
+pub(super) fn relative_source(path: &Path, root: &Path) -> Result<String, CompileError> {
     let relative = path.strip_prefix(root).map_err(error)?;
     let mut parts = Vec::new();
     for component in relative.components() {
@@ -117,7 +117,7 @@ fn rustc_version_token(value: &str) -> Option<&str> {
 
 pub(super) fn render(
     name: &str,
-    root: &Path,
+    graph: &super::packages::Graph,
     modules: &[ParsedModule],
     ctx: &BuildContext,
     rustc_version: &str,
@@ -191,6 +191,8 @@ pub(super) fn render(
     }
     edges.sort();
 
+    let external = !graph.edges.is_empty();
+    let schema = if external { 2 } else { 1 };
     let compiler = quoted(&crate::version::display());
     let rustc = rustc_version_token(rustc_version)
         .map(quoted)
@@ -203,20 +205,35 @@ pub(super) fn render(
     let generated_hash = quoted(&hash_hex(&[generated_source.as_bytes()]));
     let runtime_hash = quoted(&hash_hex(&[runtime.as_bytes()]));
     let mut out = format!(
-        "{{\n  \"schema\": 1,\n  \"profile\": {profile},\n  \"host_os\": {os},\n  \"host_arch\": {arch},\n  \"phos_version\": {compiler},\n  \"rustc_version\": {rustc},\n  \"rust_edition\": \"2024\",\n  \"fingerprint_algorithm\": \"phos-fnv1a64\",\n  \"generated_rust_fingerprint\": {generated_hash},\n  \"entry_module\": {entry},\n  \"cargo_packages\": [{{\"name\": {name}, \"path\": \".\", \"dependencies\": [\"phos_runtime\"]}}, {{\"name\": \"phos_runtime\", \"path\": \"deps/phos_runtime\", \"dependencies\": [], \"source_fingerprint\": {runtime_hash}}}],\n  \"inline_modules\": ["
+        "{{\n  \"schema\": {schema},\n  \"profile\": {profile},\n  \"host_os\": {os},\n  \"host_arch\": {arch},\n  \"phos_version\": {compiler},\n  \"rustc_version\": {rustc},\n  \"rust_edition\": \"2024\",\n  \"fingerprint_algorithm\": \"phos-fnv1a64\",\n  \"generated_rust_fingerprint\": {generated_hash},\n  \"entry_module\": {entry},\n  \"cargo_packages\": [{{\"name\": {name}, \"path\": \".\", \"dependencies\": [\"phos_runtime\"]}}, {{\"name\": \"phos_runtime\", \"path\": \"deps/phos_runtime\", \"dependencies\": [], \"source_fingerprint\": {runtime_hash}}}],\n  \"inline_modules\": ["
     );
     for (index, (id, module)) in known.iter().enumerate() {
         if index != 0 {
             out.push(',');
         }
-        let path = quoted(&relative_source(Path::new(&module.hl_display), root)?);
+        let owner = graph
+            .export_owner(Path::new(&module.hl_display))
+            .ok_or_else(|| error("Export-Paket fehlt."))?;
+        let path = quoted(&relative_source(
+            Path::new(&module.hl_display),
+            &owner.manifest.root_dir,
+        )?);
+        let package = if owner.prefix.is_empty() {
+            "root"
+        } else {
+            &owner.prefix
+        };
         let id = quoted(id);
         let fingerprint = quoted(&hash_hex(&[module.hl_source.as_bytes()]));
-        write!(
-            out,
-            "\n    {{\"id\": {id}, \"source\": {path}, \"source_fingerprint\": {fingerprint}}}"
-        )
-        .unwrap();
+        if external {
+            write!(out, "\n    {{\"id\": {id}, \"package\": {}, \"source\": {path}, \"source_fingerprint\": {fingerprint}}}", quoted(package)).unwrap();
+        } else {
+            write!(
+                out,
+                "\n    {{\"id\": {id}, \"source\": {path}, \"source_fingerprint\": {fingerprint}}}"
+            )
+            .unwrap();
+        }
         check_size(&out)?;
     }
     out.push_str("\n  ],\n  \"imports\": [");
@@ -227,6 +244,42 @@ pub(super) fn render(
         write!(out, "\n    {{\"from\": {}, \"kind\": {}, \"target_kind\": {}, \"target\": {}, \"span\": {{\"line\": {}, \"column_start\": {}, \"column_end\": {}}}}}",
             quoted(edge.from), quoted(edge.kind), quoted(edge.target_kind), quoted(edge.target), edge.line, edge.column_start, edge.column_end).unwrap();
         check_size(&out)?;
+    }
+    if external {
+        out.push_str("\n  ],\n  \"source_packages\": [");
+        write!(
+            out,
+            "{{\"id\":\"root\",\"name\":{}}}",
+            quoted(&graph.root.manifest.name)
+        )
+        .unwrap();
+        let mut packages = BTreeMap::new();
+        for ((_, alias), owner) in &graph.edges {
+            packages
+                .entry(owner.prefix.as_str())
+                .or_insert_with(|| (owner, Vec::new()))
+                .1
+                .push(alias);
+        }
+        for (id, (owner, aliases)) in packages {
+            let compiled = modules.iter().any(|m| {
+                graph
+                    .export_owner(Path::new(&m.hl_display))
+                    .is_some_and(|p| p.prefix == id)
+            });
+            let license = if compiled {
+                quoted(&format!("source-packages/{id}/LICENSE"))
+            } else {
+                "null".into()
+            };
+            let aliases = aliases
+                .iter()
+                .map(|name| quoted(name))
+                .collect::<Vec<_>>()
+                .join(",");
+            write!(out, ",\n    {{\"id\":{},\"name\":{},\"entry\":\"__init__.phos\",\"aliases\":[{aliases}],\"compiled\":{compiled},\"license\":{license}}}", quoted(id), quoted(&owner.manifest.name)).unwrap();
+            check_size(&out)?;
+        }
     }
     out.push_str("\n  ]\n}\n");
     check_size(&out)?;

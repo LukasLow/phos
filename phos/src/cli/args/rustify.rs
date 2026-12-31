@@ -1,7 +1,7 @@
 use phos::driver::{CompileError, Driver};
 use std::path::Path;
 
-pub const SKILL: &str = r##"phos rustify <datei.phos|projekt[:modul]|.> -o ORDNER
+pub const SKILL: &str = r##"phos rustify <datei.phos|projekt[:modul]|.> -o ORDNER [--local-library-root ORDNER]
 
 Exportiert eine lokale Phos-Bibliothek als experimentelles Cargo-Quellpaket
 mit der Phos-Runtime. Die Rust-API ist noch nicht stabil. Das Paket ist nicht
@@ -11,7 +11,14 @@ zur Veröffentlichung vorgesehen.
 
 Die Zieldatei darf keine def main() enthalten, das Projekt benötigt phos.toml.
 Das Manifest muss eine reguläre Datei ohne Symlink sein.
-Relative Module innerhalb desselben Projekts werden einbezogen. Paket- und
+Relative Module innerhalb desselben Projekts werden einbezogen. Mit
+--local-library-root sind ausdrücklich deklarierte direkte lokale path-Pakete
+unter dieser Bibliothekswurzel möglich. Jedes Paket braucht phos.toml und
+__init__.phos, ohne eigene Paketabhängigkeiten. Die Quelle und LICENSE (Paket
+oder ausdrücklich gewählte Bibliothekswurzel) und bekannte NOTICE/COPYRIGHT-
+Dateien werden paketbezogen erhalten; keine Änderung der Lizenz.
+Nur vertrauenswürdige lokale Quellen; kein Git, Download, Cache- oder
+Vendor-Paketbezug. Transitive Pakete, externe Templates/Comptime,
 Stdlib-Abhängigkeiten, native Fremdfunktionen und eingebettete Dateien werden
 noch nicht unterstützt. Der neue Ausgabeordner darf nicht existieren.
 
@@ -31,10 +38,18 @@ pub fn run(args: &[String]) -> Result<(), CompileError> {
     let mut args = args.iter().map(String::as_str);
     let mut target = None;
     let mut dest = None;
+    let mut allowed = None;
     let usage =
         || CompileError::Frontend("Ungültige Argumente. Hilfe mit phos rustify --help.\n".into());
     while let Some(arg) = args.next() {
         match arg {
+            "--local-library-root" if allowed.is_none() => {
+                allowed = Some(
+                    args.next()
+                        .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                        .ok_or_else(usage)?,
+                );
+            }
             "-o" if dest.is_none() => {
                 dest = Some(
                     args.next()
@@ -49,7 +64,11 @@ pub fn run(args: &[String]) -> Result<(), CompileError> {
     let (Some(target), Some(dest)) = (target, dest) else {
         return Err(usage());
     };
-    Driver::new()?.rustify(Path::new(target), Path::new(dest))?;
+    Driver::new()?.rustify_with_local_libraries(
+        Path::new(target),
+        Path::new(dest),
+        allowed.map(Path::new),
+    )?;
     println!("Rust-Quellpaket: {dest}");
     Ok(())
 }

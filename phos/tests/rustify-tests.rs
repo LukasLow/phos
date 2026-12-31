@@ -494,3 +494,247 @@ fn rustify_inventory_matches_resolved_local_graph_and_is_relocatable() {
         );
     }
 }
+
+#[test]
+fn rustify_direct_local_library_packages_keep_identity_and_attribution() {
+    fn fixture(project: &Project) {
+        project.write("app/phos.toml", "[package]\nname = \"app\"\n[deps]\nalpha = { path = \"../libraries/one\" }\nagain = { path = \"../libraries/one\" }\nbeta = { path = \"../libraries/two\" }\n");
+        project.write("app/__init__.phos", "import \"alpha\" as alpha\nimport \"again\" as again\nimport \"beta\" as beta\ndef total() -> Int:\n    return alpha:read(again:make(20)) + beta:read(beta:make(2))\n");
+        for (dir, increment) in [("one", 19), ("two", 1)] {
+            project.write(
+                &format!("libraries/{dir}/phos.toml"),
+                "[package]\nname = \"shared\"\n",
+            );
+            project.write(
+                &format!("libraries/{dir}/__init__.phos"),
+                "from .helper import Value, make, read\n",
+            );
+            project.write(&format!("libraries/{dir}/helper.phos"), &format!("type Value all:\n    amount Int\ndef make(amount Int) -> Value:\n    return Value(amount=amount)\ndef read(value Value) -> Int:\n    return value.amount + {increment}\n"));
+        }
+        project.write("libraries/LICENSE", "Synthetic fixture license text\n");
+        project.write("libraries/one/NOTICE", "Synthetic first package notice\n");
+        project.write(
+            "libraries/two/LICENSE",
+            "Synthetic second package-specific license\n",
+        );
+    }
+    let project = Project::new("rustify-direct-libraries");
+    let relocated = Project::new("rustify-direct-libraries-relocated");
+    for p in [&project, &relocated] {
+        fixture(p);
+        let denied = p.invoke("rustify", &["app/__init__.phos", "-o", "denied"]);
+        assert!(!denied.status.success());
+        assert!(!p.0.join("denied").exists());
+        let exported = p.invoke(
+            "rustify",
+            &[
+                "app/__init__.phos",
+                "-o",
+                "exported",
+                "--local-library-root",
+                "libraries",
+            ],
+        );
+        assert!(
+            exported.status.success(),
+            "{}",
+            String::from_utf8_lossy(&exported.stderr)
+        );
+    }
+    let export = project.0.join("exported");
+    for name in [
+        "Cargo.toml",
+        "src/lib.rs",
+        "phos-export.json",
+        "source-packages/export_dep_00_/LICENSE",
+        "source-packages/export_dep_01_/LICENSE",
+        "source-packages/export_dep_00_/source/helper.phos",
+        "source-packages/export_dep_01_/source/helper.phos",
+        "source-packages/export_dep_00_/package/NOTICE",
+    ] {
+        let local = fs::read(export.join(name)).unwrap();
+        assert_eq!(
+            local,
+            fs::read(relocated.0.join("exported").join(name)).unwrap(),
+            "{name}"
+        );
+    }
+    let inventory = fs::read_to_string(export.join("phos-export.json")).unwrap();
+    assert!(inventory.contains("\"schema\": 2"));
+    assert!(inventory.contains("\"aliases\":[\"again\",\"alpha\"]"));
+    assert!(inventory.contains("\"aliases\":[\"beta\"]"));
+    assert!(!inventory.contains(project.0.to_str().unwrap()));
+    assert_eq!(
+        fs::read_to_string(export.join("source-packages/export_dep_00_/LICENSE")).unwrap(),
+        "Synthetic fixture license text\n"
+    );
+    assert_eq!(
+        fs::read_to_string(export.join("source-packages/export_dep_01_/LICENSE")).unwrap(),
+        "Synthetic second package-specific license\n"
+    );
+    // Same-name types in distinct canonical source packages remain distinct.
+    project.write("app/__init__.phos", "import \"alpha\" as alpha\nimport \"beta\" as beta\ndef total() -> Int:\n    return alpha:read(beta:make(20))\n");
+    let mismatch = project.invoke(
+        "rustify",
+        &[
+            "app/__init__.phos",
+            "-o",
+            "mismatched",
+            "--local-library-root",
+            "libraries",
+        ],
+    );
+    assert!(
+        !mismatch.status.success(),
+        "distinct package type was accepted"
+    );
+    assert!(!project.0.join("mismatched").exists());
+    fs::remove_dir_all(project.0.join("app")).unwrap();
+    fs::remove_dir_all(project.0.join("libraries")).unwrap();
+    project.write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\nlib = { package = \"phos_export_app\", path = \"../exported\" }\n");
+    project.write(
+        "consumer/src/main.rs",
+        "fn main() { assert_eq!(lib::total(), 42); }\n",
+    );
+    for release in [false, true] {
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo
+            .current_dir(project.0.join("consumer"))
+            .env("PHOS_HOME", project.0.join("not-available"))
+            .env_remove("PHOS_STDLIB")
+            .args(["run", "--offline", "--quiet", "--target-dir"])
+            .arg(project.0.join("consumer-target"));
+        if release {
+            cargo.arg("--release");
+        }
+        let out = cargo.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let metadata = Command::new(env!("CARGO"))
+        .current_dir(project.0.join("consumer"))
+        .args(["metadata", "--offline", "--format-version", "1"])
+        .output()
+        .unwrap();
+    assert!(metadata.status.success());
+    let metadata =
+        phos::json_mini::parse_json(std::str::from_utf8(&metadata.stdout).unwrap()).unwrap();
+    let names = metadata
+        .get("packages")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|package| package.get("name").unwrap().as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(names.len(), 3);
+    assert_eq!(
+        names.iter().filter(|name| **name == "phos_runtime").count(),
+        1
+    );
+    assert!(names.contains(&"phos_export_app"));
+    assert!(names.contains(&"consumer"));
+}
+
+#[test]
+fn rustify_rejects_unsupported_direct_library_inputs_before_output() {
+    let project = Project::new("rustify-direct-library-rejections");
+    project.write(
+        "app/__init__.phos",
+        "import \"other\" as other\ndef total() -> Int:\n    return other:value()\n",
+    );
+    project.write(
+        "libraries/leaf/__init__.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    project.write("libraries/leaf/phos.toml", "name = \"leaf\"\n");
+    project.write(
+        "app/phos.toml",
+        "name = \"app\"\n[deps]\nother = { path = \"../libraries/leaf\" }\n",
+    );
+    let invoke = || {
+        project.invoke(
+            "rustify",
+            &[
+                "app/__init__.phos",
+                "-o",
+                "exported",
+                "--local-library-root",
+                "libraries",
+            ],
+        )
+    };
+    let reject = |needle: &str| {
+        let result = invoke();
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{needle}");
+        assert!(stderr.contains(needle), "{stderr}");
+        assert!(!project.0.join("exported").exists());
+    };
+    reject("LICENSE");
+    project.write("libraries/LICENSE", "fixture license\n");
+    project.write(
+        "libraries/leaf/phos.toml",
+        "name = \"leaf\"\n[deps]\nnext = { path = \"../other\" }\n",
+    );
+    reject("Transitive");
+    project.write("libraries/leaf/phos.toml", "name = \"leaf\"\n");
+    project.write("outside/phos.toml", "name = \"outside\"\n");
+    project.write(
+        "outside/__init__.phos",
+        "def value() -> Int:\n    return 99\n",
+    );
+    project.write(
+        "app/phos.toml",
+        "name = \"app\"\n[deps]\nother = { path = \"../outside\" }\n",
+    );
+    reject("getrennten lokalen Bibliothekspaket");
+    project.write(
+        "app/phos.toml",
+        "name = \"app\"\n[deps]\nother = \"example.invalid/repo#leaf@1.0.0\"\n",
+    );
+    reject("lokale path");
+    project.write(
+        "app/phos.toml",
+        "name = \"app\"\n[deps]\nother = { path = \"../libraries/leaf\" }\n",
+    );
+    project.write(
+        "libraries/leaf/__init__.phos",
+        "def value() -> Int:\n    return @example()\n",
+    );
+    reject("Templates");
+    project.write(
+        "libraries/outside.phos",
+        "def value() -> Int:\n    return 99\n",
+    );
+    project.write(
+        "libraries/leaf/__init__.phos",
+        "from ..outside import value\n",
+    );
+    reject("verlässt das Projektverzeichnis");
+    project.write(
+        "libraries/leaf/__init__.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    #[cfg(unix)]
+    {
+        project.write("outside/NOTICE", "synthetic unrelated notice\n");
+        std::os::unix::fs::symlink(
+            project.0.join("outside/NOTICE"),
+            project.0.join("libraries/leaf/NOTICE"),
+        )
+        .unwrap();
+        reject("unterhalb des Projekts");
+        fs::remove_file(project.0.join("libraries/leaf/NOTICE")).unwrap();
+        fs::remove_file(project.0.join("libraries/leaf/__init__.phos")).unwrap();
+        std::os::unix::fs::symlink(
+            project.0.join("outside/__init__.phos"),
+            project.0.join("libraries/leaf/__init__.phos"),
+        )
+        .unwrap();
+        reject("unterhalb des Projekts");
+    }
+}

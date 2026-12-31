@@ -1,0 +1,3 @@
+kind: Added
+body: Export explicitly selected direct local Phos library sources with distinct package identities and license artifacts, without downloading dependencies.
+time: 2026-12-31T14:00:00Z

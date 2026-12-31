@@ -100,8 +100,14 @@ fn publish_root_manifest(dest: &Path, contents: &str) -> std::io::Result<()> {
     result
 }
 
-fn write_export(dest: &Path, name: &str, source: &str, inventory: &str) -> std::io::Result<()> {
-    write_export_with(dest, name, source, inventory, write_new)
+fn write_export(
+    dest: &Path,
+    name: &str,
+    source: &str,
+    inventory: &str,
+    artifacts: &[(PathBuf, String)],
+) -> std::io::Result<()> {
+    write_export_with(dest, name, source, inventory, artifacts, write_new)
 }
 
 fn write_export_with(
@@ -109,6 +115,7 @@ fn write_export_with(
     name: &str,
     source: &str,
     inventory: &str,
+    artifacts: &[(PathBuf, String)],
     write: impl Fn(&Path, &str) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     // Never replace an existing directory, file, or symbolic link.
@@ -126,10 +133,15 @@ fn write_export_with(
     write(&runtime.join("src/lib.rs"), RUNTIME_SOURCE)?;
     write(&runtime.join("LICENSE"), LICENSE)?;
     write(&dest.join("PHOS-LICENSE"), LICENSE)?;
+    for (relative, text) in artifacts {
+        let path = dest.join(relative);
+        fs::create_dir_all(path.parent().expect("artifact parent"))?;
+        write(&path, text)?;
+    }
     write(&dest.join("phos-export.json"), inventory)?;
     write(
         &dest.join("README.md"),
-        "# Phos Rust source export\n\nExperimental local Cargo package, generated for the host prod profile. This is not a stable Rust API and is not publishable on crates.io. The included Phos runtime is covered by MPL-2.0 (see PHOS-LICENSE and deps/phos_runtime/LICENSE); project source licensing is the author's responsibility. Existing fatal runtime checks can terminate the entire Rust host process. Build with Cargo offline, only use trusted source. The phos-export.json inventory records local inline modules, resolved imports and the runtime dependency. Its fingerprints are not authentication.\n",
+        "# Phos Rust source export\n\nExperimental local Cargo package, generated for the host prod profile. This is not a stable Rust API and is not publishable on crates.io. The included Phos runtime is covered by MPL-2.0 (see PHOS-LICENSE and deps/phos_runtime/LICENSE); source-packages contains the external source modules and selected local license/notice texts when present. Source licensing and permission to redistribute remain the author's responsibility; this export does not relicense code. Existing fatal runtime checks can terminate the entire Rust host process. Build with Cargo offline, only use trusted source. The phos-export.json inventory records source package identities, inline modules, resolved imports and the runtime dependency. Its fingerprints are not authentication.\n",
     )?;
     // Only the last operation creates the root Cargo manifest. Earlier write
     // failures may leave an incomplete directory but no usable root manifest.
@@ -139,6 +151,74 @@ fn write_export_with(
             "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nphos_runtime = {{ path = \"deps/phos_runtime\" }}\n"
         ),
     )
+}
+
+/// Preserve each actually used external package's source and explicitly
+/// selected local license/notice material, separately from the runtime.
+fn external_artifacts(
+    graph: &packages::Graph,
+    modules: &[ParsedModule],
+    allowed: Option<&Path>,
+) -> Result<Vec<(PathBuf, String)>, CompileError> {
+    let mut artifacts = Vec::new();
+    let mut packages = std::collections::BTreeSet::new();
+    for module in modules {
+        let path = Path::new(&module.hl_display);
+        let owner = graph
+            .export_owner(path)
+            .ok_or_else(|| error("Export-Paket fehlt."))?;
+        if owner.prefix.is_empty() {
+            continue;
+        }
+        let base = PathBuf::from("source-packages").join(&owner.prefix);
+        let relative = inventory::relative_source(path, &owner.manifest.root_dir)?;
+        artifacts.push((base.join("source").join(relative), module.hl_source.clone()));
+        if packages.insert(owner.prefix.clone()) {
+            let root = allowed.ok_or_else(|| error("Lokale Bibliothekswurzel fehlt."))?;
+            let package_license = owner.manifest.root_dir.join("LICENSE");
+            let license_root = match fs::symlink_metadata(&package_license) {
+                Ok(_) => owner.manifest.root_dir.as_path(),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => root,
+                Err(e) => return Err(error(e)),
+            };
+            let license =
+                crate::templ::read_export_text(&license_root.join("LICENSE"), license_root)
+                    .map_err(|e| {
+                        error(format!(
+                            "Export-Paket {} benötigt lokale LICENSE: {e}",
+                            owner.manifest.name
+                        ))
+                    })?;
+            if license.trim().is_empty() {
+                return Err(error("Leere Export-Paketlizenz."));
+            }
+            artifacts.push((base.join("LICENSE"), license));
+            for notice_root in [root, owner.manifest.root_dir.as_path()] {
+                for file in ["NOTICE", "NOTICE.txt", "COPYRIGHT"] {
+                    let path = notice_root.join(file);
+                    match fs::symlink_metadata(&path) {
+                        Ok(_) => {
+                            let text = crate::templ::read_export_text(&path, notice_root)
+                                .map_err(error)?;
+                            let scope = if notice_root == root {
+                                "library-root"
+                            } else {
+                                "package"
+                            };
+                            artifacts.push((base.join(scope).join(file), text));
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                        Err(e) => return Err(error(e)),
+                    }
+                }
+            }
+        }
+    }
+    artifacts.sort_by(|left, right| left.0.cmp(&right.0));
+    if artifacts.windows(2).any(|p| p[0].0 == p[1].0) {
+        return Err(error("Mehrdeutige Export-Quelldateien."));
+    }
+    Ok(artifacts)
 }
 
 /// Read only a regular project manifest in the already selected directory.
@@ -161,7 +241,8 @@ fn export_manifest_at(dir: &Path) -> Result<Option<PackageManifest>, CompileErro
             "Das Export-Manifest muss im ausgewählten Projektordner liegen.",
         ));
     }
-    crate::manifest::parse_manifest(&canonical)
+    let text = crate::templ::read_export_text(&canonical, dir).map_err(error)?;
+    crate::manifest::parse_manifest_text(&canonical, &text)
         .map(Some)
         .map_err(CompileError::Frontend)
 }
@@ -187,7 +268,16 @@ fn discover_export_manifest(target: &Path) -> Result<PackageManifest, CompileErr
 impl Driver {
     /// Export a host Prod library and the compiler's runtime source. Only an
     /// ordinary local project with internal modules is supported at this stage.
-    pub fn rustify(mut self, target: &Path, dest: &Path) -> Result<(), CompileError> {
+    pub fn rustify(self, target: &Path, dest: &Path) -> Result<(), CompileError> {
+        self.rustify_with_local_libraries(target, dest, None)
+    }
+
+    pub fn rustify_with_local_libraries(
+        mut self,
+        target: &Path,
+        dest: &Path,
+        allowed: Option<&Path>,
+    ) -> Result<(), CompileError> {
         match fs::symlink_metadata(dest) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => return Err(error(format!("Ausgabeordner: {e}"))),
@@ -216,7 +306,15 @@ impl Driver {
         let root = manifest.root_dir.clone();
         // Construct a local graph without resolving named project dependencies,
         // fetching anything, or exporting dependencies from another package.
-        self.external = Some(packages::local_export_graph(manifest).map_err(error)?);
+        let allowed = allowed
+            .map(|path| path.canonicalize())
+            .transpose()
+            .map_err(error)?;
+        if allowed.as_ref().is_some_and(|path| !path.is_dir()) {
+            return Err(error("Lokale Bibliothekswurzel muss ein Verzeichnis sein."));
+        }
+        self.external =
+            Some(packages::local_export_graph(manifest, allowed.as_deref()).map_err(error)?);
         let ctx = BuildContext::prod();
         let (_, mut modules) = self.load_module_graph_with_source_policy(
             &path,
@@ -226,8 +324,9 @@ impl Driver {
             false,
             Some(&root),
         )?;
+        let graph = self.external.as_ref().expect("export graph");
         for module in &modules {
-            if !Path::new(&module.hl_display).starts_with(&root) {
+            if graph.export_owner(Path::new(&module.hl_display)).is_none() {
                 return Err(error(
                     "Nur Module unterhalb des Projekts werden unterstützt.",
                 ));
@@ -278,14 +377,16 @@ impl Driver {
         // delete a directory whose ownership might have changed.
         let inventory = inventory::render(
             &name,
-            &root,
+            graph,
             &modules,
             &ctx,
             self.rustc_version(),
             &source,
             RUNTIME_SOURCE,
         )?;
-        write_export(dest, &name, &source, &inventory).map_err(|e| error(format!("Ausgabe: {e}")))
+        let artifacts = external_artifacts(graph, &modules, allowed.as_deref())?;
+        write_export(dest, &name, &source, &inventory, &artifacts)
+            .map_err(|e| error(format!("Ausgabe: {e}")))
     }
 }
 
@@ -319,12 +420,13 @@ mod tests {
         for failed in ["phos-export.json", "README.md"] {
             let dest = dest.join(failed);
             fs::create_dir_all(dest.parent().unwrap()).unwrap();
-            let result = write_export_with(&dest, "export", "// fixture", "{}", |path, text| {
-                if path == dest.join(failed) {
-                    return Err(std::io::Error::other("synthetic write failure"));
-                }
-                write_new(path, text)
-            });
+            let result =
+                write_export_with(&dest, "export", "// fixture", "{}", &[], |path, text| {
+                    if path == dest.join(failed) {
+                        return Err(std::io::Error::other("synthetic write failure"));
+                    }
+                    write_new(path, text)
+                });
             assert!(result.is_err());
             assert!(!dest.join("Cargo.toml").exists());
             assert!(!dest.join(".Cargo.toml.pending").exists());

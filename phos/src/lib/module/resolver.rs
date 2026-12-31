@@ -322,16 +322,100 @@ impl<'a> Resolver<'a> {
         Err("Versionsauswahl konvergiert nicht".into())
     }
 }
-/// A source export intentionally does not resolve or fetch package dependencies.
-pub(crate) fn local_export_graph(manifest: PackageManifest) -> Result<Graph> {
-    let text = fs::read_to_string(&manifest.manifest_path)?;
-    if !manifest::dependencies(&text)?.is_empty() {
-        return Err("Paket-Abhängigkeiten werden beim Export noch nicht unterstützt.".into());
+/// Trusted stable local export inputs only. No package cache or Git resolver.
+pub(crate) fn local_export_graph(
+    manifest: PackageManifest,
+    allowed: Option<&Path>,
+) -> Result<Graph> {
+    let text = crate::templ::read_export_text(&manifest.manifest_path, &manifest.root_dir)?;
+    let deps = manifest::dependencies(&text)?;
+    let root = Package::local(manifest);
+    if deps.is_empty() {
+        return Ok(Graph {
+            root,
+            edges: BTreeMap::new(),
+        });
     }
-    Ok(Graph {
-        root: Package::local(manifest),
-        edges: BTreeMap::new(),
-    })
+    let allowed =
+        allowed.ok_or("Paket-Abhängigkeiten benötigen --local-library-root beim Export.")?;
+    if allowed.starts_with(&root.manifest.root_dir) || root.manifest.root_dir.starts_with(allowed) {
+        return Err("Bibliothekswurzel und Exportprojekt müssen getrennt sein.".into());
+    }
+    if deps.len() > 16 {
+        return Err("Zu viele direkte Paket-Abhängigkeiten beim Export.".into());
+    }
+    let mut edges = BTreeMap::new();
+    let mut instances = BTreeMap::<PathBuf, Package>::new();
+    for (alias, dep) in deps {
+        let Dependency::Path(path) = dep else {
+            return Err("Nur lokale path-Abhängigkeiten beim Export unterstützt.".into());
+        };
+        let path = Path::new(&path);
+        if path.as_os_str().len() > 4096 || path.is_absolute() || alias == root.manifest.name {
+            return Err("Absolute oder mehrdeutige Export-Abhängigkeit.".into());
+        }
+        let target = root.manifest.root_dir.join(path);
+        let canonical = target.canonicalize()?;
+        if !canonical.starts_with(allowed)
+            || canonical == allowed
+            || canonical.starts_with(&root.manifest.root_dir)
+            || root.manifest.root_dir.starts_with(&canonical)
+            || fs::symlink_metadata(&target)?.is_symlink()
+            || !canonical.is_dir()
+        {
+            return Err(
+                "Export-Abhängigkeit liegt nicht in einem getrennten lokalen Bibliothekspaket."
+                    .into(),
+            );
+        }
+        if instances.keys().any(|other| {
+            other != &canonical && (other.starts_with(&canonical) || canonical.starts_with(other))
+        }) {
+            return Err("Überlappende Export-Paketwurzeln.".into());
+        }
+        let package = if let Some(package) = instances.get(&canonical) {
+            package.clone()
+        } else {
+            let manifest_path = canonical.join("phos.toml");
+            let source = crate::templ::read_export_text(&manifest_path, &canonical)?;
+            if !manifest::dependencies(&source)?.is_empty() {
+                return Err(
+                    "Transitive Paket-Abhängigkeiten werden beim Export noch nicht unterstützt."
+                        .into(),
+                );
+            }
+            let manifest = crate::manifest::parse_manifest_text(&manifest_path, &source)?;
+            if !crate::manifest::valid_name(&manifest.name) || manifest.name.len() > 128 {
+                return Err("Ungültiger lokaler Export-Paketname.".into());
+            }
+            let entry = canonical.join(crate::source::INIT_FILE);
+            crate::templ::require_export_source(&entry, &canonical)?;
+            let package = Package {
+                manifest,
+                entry,
+                prefix: format!("export_dep_{:02}_", instances.len()),
+                boundary: Some(canonical.clone()),
+                manifestless_file: false,
+            };
+            instances.insert(canonical, package.clone());
+            package
+        };
+        edges.insert((String::new(), alias), package);
+    }
+    Ok(Graph { root, edges })
+}
+
+impl Graph {
+    /// Resolve an already admitted, disjoint export owner from the source path.
+    pub(crate) fn export_owner(&self, path: &Path) -> Option<&Package> {
+        if path.starts_with(&self.root.manifest.root_dir) {
+            Some(&self.root)
+        } else {
+            self.edges
+                .values()
+                .find(|p| path.starts_with(&p.manifest.root_dir))
+        }
+    }
 }
 
 pub(crate) fn local(manifest: PackageManifest, cache: &Path, offline: bool) -> Result<Graph> {
