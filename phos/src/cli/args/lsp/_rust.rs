@@ -9,6 +9,7 @@ mod frame;
 mod hover;
 mod outline;
 mod references;
+mod semantic;
 mod workspace;
 
 pub const SKILL: &str = r#"phos lsp [--stdio]
@@ -79,7 +80,10 @@ geprüfte Bindungsnachweise müssen alle Bezeichnertoken derselben Schreibweise
 erklären; andere lexikalische Gruppen werden niemals zusammengeführt.
 includeDeclaration steuert die Ausgabe der Deklaration. Keine allgemeinen
 Funktionswert- oder Projekt-Referenzen, kein Rename. Keine Paketauflösung und
-keine dynamischen Projektwurzeln."#;
+keine dynamischen Projektwurzeln.
+semanticTokens/full liefert nur bei kompatibler Client-Legende belegte
+Funktions-, lokale Variablen- und Parametertoken im eindeutigen geöffneten
+importfreien Puffer. Keine Delta-/Bereichsanfragen oder allgemeine Typprüfung."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -210,6 +214,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut roots = workspace::Roots::default();
     let mut symbol_kinds = outline::Kinds::default();
     let mut hover_enabled = false;
+    let mut semantic_enabled = false;
     while let Some(bytes) = frame::read(&mut input)? {
         let message = match std::str::from_utf8(&bytes)
             .ok()
@@ -249,6 +254,12 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     roots = workspace::Roots::from_initialize(params);
                     symbol_kinds = outline::Kinds::from_initialize(params);
                     hover_enabled = hover::supports_plaintext(params);
+                    semantic_enabled = roots.has_roots() && semantic::supported(params);
+                    let semantic_provider = if semantic_enabled {
+                        semantic::PROVIDER
+                    } else {
+                        ""
+                    };
                     state = State::Ready;
                     let definition_provider = if roots.has_roots() {
                         r#","definitionProvider":true,"signatureHelpProvider":{},"referencesProvider":true"#
@@ -259,7 +270,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         &mut output,
                         request_id,
                         &format!(
-                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}}}}}"#
+                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}{semantic_provider}}}}}"#
                         ),
                     )?;
                 }
@@ -341,6 +352,24 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let result = roots
                         .signature_help(&docs, uri, position)
                         .unwrap_or_else(|| "null".to_owned());
+                    send_result(&mut output, request_id, &result)?;
+                }
+                ("textDocument/semanticTokens/full", State::Ready) => {
+                    let Some(uri) = message
+                        .get("params")
+                        .and_then(|params| params.get("textDocument"))
+                        .and_then(document::uri)
+                    else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let result = if semantic_enabled && roots.unique_document(&docs, uri) {
+                        docs.view(uri)
+                            .and_then(|view| view.2)
+                            .map_or_else(|| "null".to_owned(), semantic::tokens)
+                    } else {
+                        "null".to_owned()
+                    };
                     send_result(&mut output, request_id, &result)?;
                 }
                 ("textDocument/references", State::Ready) if roots.has_roots() => {

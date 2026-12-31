@@ -3177,3 +3177,143 @@ fn lsp_direct_function_references_require_complete_exact_occurrences() {
     }
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_semantic_tokens_use_exact_categories_and_current_rooted_text() {
+    let project = Project::new("lsp-semantic-tokens");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let source = concat!(
+        "# answer 😀\r\n",
+        "def choose(item Int) -> Int:\r\n",
+        "    value := answer(item)\r\n",
+        "    return answer(value)\r\n",
+        "def answer(value Int) -> Int:\r\n",
+        "    return value\r\n"
+    );
+    let request = |id, uri: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/semanticTokens/full","params":{{"textDocument":{{"uri":{}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let caps = r#"{"textDocument":{"semanticTokens":{"requests":{"full":{"delta":true}},"formats":["relative"],"tokenTypes":["function","variable","parameter","type"],"tokenModifiers":["declaration"]}}}"#;
+    let frames = graph_session_frames_with_caps(&project,&[root],vec![
+        request(10,uri), opened(uri,1,source), request(11,uri),
+        opened(alias,1,source), request(12,uri), closed(alias), request(13,uri),
+        changed(uri,"2","[]"), request(14,uri), replaced(uri,3,source), request(15,uri),
+        replaced(uri,4,"import .leaf\ndef choose(item Int) -> Int:\n    return item\n"), request(16,uri),
+        replaced(uri,5,"def use_it(item Int) -> Int:\n    return helper(\"😀\", item)\ndef helper(label Str, item Int) -> Int:\n    return item\n"), request(17,uri),
+        closed(uri),request(18,uri),
+        r#"{"jsonrpc":"2.0","id":19,"method":"textDocument/semanticTokens/full","params":{"textDocument":{}}}"#.to_owned(),
+    ],caps);
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let provider = response(1)
+        .get("result")
+        .unwrap()
+        .get("capabilities")
+        .unwrap()
+        .get("semanticTokensProvider")
+        .unwrap();
+    assert_eq!(
+        provider.get("full").and_then(JsonValue::as_bool),
+        Some(true)
+    );
+    assert!(provider.get("range").is_none());
+    let legend = provider.get("legend").unwrap();
+    for (field, expected) in [
+        ("tokenTypes", &["function", "variable", "parameter"][..]),
+        ("tokenModifiers", &["declaration"][..]),
+    ] {
+        let values = legend
+            .get(field)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(values, expected);
+    }
+    let decode = |id| {
+        let result = response(id).get("result").unwrap();
+        assert!(result.get("resultId").is_none());
+        let data = result
+            .get("data")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect::<Vec<_>>();
+        let (mut row, mut start) = (0, 0);
+        data.chunks_exact(5)
+            .map(|d| {
+                row += d[0];
+                start = if d[0] == 0 { start + d[1] } else { d[1] };
+                (row, start, d[2], d[3], d[4])
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        (1, 4, 6, 0, 1),
+        (1, 11, 4, 2, 1),
+        (2, 4, 5, 1, 1),
+        (2, 13, 6, 0, 0),
+        (2, 20, 4, 2, 0),
+        (3, 11, 6, 0, 0),
+        (3, 18, 5, 1, 0),
+        (4, 4, 6, 0, 1),
+        (4, 11, 5, 2, 1),
+        (5, 11, 5, 2, 0),
+    ];
+    for id in [11, 13, 15] {
+        assert_eq!(decode(id), expected);
+    }
+    for id in [10, 12, 14, 16, 18] {
+        assert!(
+            matches!(response(id).get("result"), Some(JsonValue::Null)),
+            "id {id}"
+        );
+    }
+    assert!(decode(17).contains(&(1, 24, 4, 2, 0)), "{:?}", decode(17));
+    assert!(response(19).get("error").unwrap().get("code").is_some());
+    for (roots, caps) in [
+        (&[][..], caps),
+        (&[root][..], "{}"),
+        (
+            &[root][..],
+            r#"{"textDocument":{"semanticTokens":{"requests":{"full":false},"formats":["relative"],"tokenTypes":["function","variable","parameter"],"tokenModifiers":["declaration"]}}}"#,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            roots,
+            vec![opened(uri, 1, source), request(20, uri)],
+            caps,
+        );
+        assert!(
+            frames[0]
+                .get("result")
+                .unwrap()
+                .get("capabilities")
+                .unwrap()
+                .get("semanticTokensProvider")
+                .is_none()
+        );
+        assert!(matches!(
+            frames
+                .iter()
+                .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(20))
+                .unwrap()
+                .get("result"),
+            Some(JsonValue::Null)
+        ));
+    }
+}

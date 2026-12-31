@@ -18,7 +18,7 @@ fn hit(range: Range, position: (usize, usize)) -> bool {
 // Positive definition evidence is not by itself a complete reference set.
 // Establish a selected lexical identity, then certify every exact token
 // with that spelling against the disjoint checker-resolved groups.
-fn complete_group(
+pub(super) fn complete_group(
     text: &str,
     position: (usize, usize),
     facts: &[LocalDefinition],

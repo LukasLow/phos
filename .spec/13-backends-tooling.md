@@ -177,6 +177,11 @@ nicht aus dem Namen; `includeDeclaration` steuert die Ausgabe.
 Bei ausgelassenen oder unklaren Verweisen, allgemeinen Funktionswerten und
 allgemeiner projektweiter Analyse gibt es keinen Treffer. Kein Rename
 und keine ungeöffneten Dateien.
+`semanticTokens/full` liefert bei logischer Wurzel und explizit kompatibler
+Client-Legende nachweisbare Funktions-, Variablen- und Parametertoken,
+mit Deklarationsmarkierung und relativen UTF-16-Positionen im eindeutigen
+importfreien geöffneten Puffer. Keine Bereichs-/Delta-Anfragen, Typprüfung
+oder allgemeine Syntaxfarbgebung.
 
 ## Weitere Entwicklung
 
