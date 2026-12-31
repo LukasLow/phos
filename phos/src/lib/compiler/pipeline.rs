@@ -358,6 +358,9 @@ mod libraries;
 #[path = "../backend/rust/emit.rs"]
 mod emit;
 
+#[path = "../backend/rust/export.rs"]
+mod export;
+
 #[path = "check.rs"]
 mod check;
 

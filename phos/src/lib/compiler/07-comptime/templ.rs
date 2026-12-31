@@ -137,6 +137,7 @@ struct Expander<'a> {
     registry: &'a crate::registry::Registry,
     module: &'a Path,
     used: u64,
+    allow_embed: bool,
     assets: HashMap<String, embed::Asset>,
     serial: usize,
     prefix: String,
@@ -176,6 +177,9 @@ impl Expander<'_> {
             let Call { name, input, tail } = call(&line[at + 1..])
                 .map_err(|e| format!("{}:{number}: {e}", self.module.display()))?;
             if name == "embed" {
+                if !self.allow_embed {
+                    return Err("@embed wird beim Rust-Export noch nicht unterstützt.".into());
+                }
                 if !direct {
                     return Err("@embed ist nur direkt im Quelltext erlaubt".into());
                 }
@@ -343,11 +347,39 @@ pub(crate) fn expand_module(
     registry: &crate::registry::Registry,
     include_tests: bool,
 ) -> Result<Program, String> {
+    expand_module_with_policy(path, src, registry, include_tests, None)
+}
+
+/// Resolve the canonical source path before opening it when Rust export
+/// restricts project reads to its own root. Not a sandbox for mutable trees.
+pub(crate) fn require_export_source(
+    path: &Path,
+    root: &Path,
+) -> Result<std::path::PathBuf, String> {
+    let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+    if !canonical.starts_with(root) {
+        return Err(
+            "Beim Rust-Export sind nur Quelldateien unterhalb des Projekts erlaubt.".into(),
+        );
+    }
+    Ok(canonical)
+}
+
+pub(crate) fn expand_module_with_policy(
+    path: &Path,
+    src: &str,
+    registry: &crate::registry::Registry,
+    include_tests: bool,
+    export_root: Option<&Path>,
+) -> Result<Program, String> {
     let _timing = crate::timings::span("source-expansion");
     let file = path.display().to_string();
-    let root = path.canonicalize().map_err(|e| e.to_string())?;
+    let root = match export_root {
+        Some(project) => require_export_source(path, project)?,
+        None => path.canonicalize().map_err(|e| e.to_string())?,
+    };
     let mut loader = Loader::default();
-    loader.load(&root, src)?;
+    loader.load(&root, src, export_root)?;
     // Never expand a test's @calls into a regular build or the shared registry.
     if src.contains('@') && src.contains("test") {
         let lines = &mut loader.modules.get_mut(&root).unwrap().lines;
@@ -367,6 +399,7 @@ pub(crate) fn expand_module(
         registry,
         module: path,
         used: 0,
+        allow_embed: export_root.is_none(),
         assets: HashMap::new(),
         serial: 0,
         prefix,

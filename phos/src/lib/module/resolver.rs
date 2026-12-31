@@ -322,6 +322,18 @@ impl<'a> Resolver<'a> {
         Err("Versionsauswahl konvergiert nicht".into())
     }
 }
+/// A source export intentionally does not resolve or fetch package dependencies.
+pub(crate) fn local_export_graph(manifest: PackageManifest) -> Result<Graph> {
+    let text = fs::read_to_string(&manifest.manifest_path)?;
+    if !manifest::dependencies(&text)?.is_empty() {
+        return Err("Paket-Abhängigkeiten werden beim Export noch nicht unterstützt.".into());
+    }
+    Ok(Graph {
+        root: Package::local(manifest),
+        edges: BTreeMap::new(),
+    })
+}
+
 pub(crate) fn local(manifest: PackageManifest, cache: &Path, offline: bool) -> Result<Graph> {
     let text = fs::read_to_string(&manifest.manifest_path)?;
     let mut resolver = Resolver::new(cache, Lock::read(&manifest.root_dir)?);

@@ -19,6 +19,25 @@ impl Driver {
         offline: bool,
         allow_standalone_file: bool,
     ) -> Result<(PackageManifest, Vec<ParsedModule>), CompileError> {
+        self.load_module_graph_with_source_policy(
+            target,
+            ctx,
+            include_tests,
+            offline,
+            allow_standalone_file,
+            None,
+        )
+    }
+
+    pub(super) fn load_module_graph_with_source_policy(
+        &self,
+        target: &Path,
+        ctx: &BuildContext,
+        include_tests: bool,
+        offline: bool,
+        allow_standalone_file: bool,
+        export_root: Option<&Path>,
+    ) -> Result<(PackageManifest, Vec<ParsedModule>), CompileError> {
         let _timing = crate::timings::span("module-graph");
         let entry_path = resolve_entry_path(target)?;
         let local;
@@ -79,16 +98,18 @@ impl Driver {
             &mut ordered,
             &registry,
             &mut readers,
+            export_root,
         )?;
 
         registry.freeze();
         for module in &mut ordered {
             if readers.contains(&module.name) {
-                module.program = crate::templ::expand_module(
+                module.program = crate::templ::expand_module_with_policy(
                     Path::new(&module.hl_display),
                     &module.hl_source,
                     &registry,
                     include_tests && module.is_entry,
+                    export_root,
                 )
                 .map_err(CompileError::Frontend)?;
                 evaluate_program(&mut module.program, ctx, &module.hl_display)
@@ -115,6 +136,7 @@ impl Driver {
         ordered: &mut Vec<ParsedModule>,
         registry: &crate::registry::Registry,
         readers: &mut HashSet<String>,
+        export_root: Option<&Path>,
     ) -> Result<(), CompileError> {
         if visited.contains(mod_id) {
             return Ok(());
@@ -125,11 +147,27 @@ impl Driver {
             )));
         }
 
+        // Template expansion can open imported sources before the ordinary graph
+        // sees them; pass the same root restriction into both phases.
+        let canonical;
+        let hl_path = if let Some(root) = export_root {
+            canonical = crate::templ::require_export_source(hl_path, root)
+                .map_err(CompileError::Frontend)?;
+            canonical.as_path()
+        } else {
+            hl_path
+        };
         let hl_display = hl_path.display().to_string();
         let hl_source = fs::read_to_string(hl_path)
             .map_err(|e| CompileError::Io(format!("Konnte `{hl_display}` nicht lesen: {e}")))?;
-        let mut program = crate::templ::expand_module(hl_path, &hl_source, registry, include_tests)
-            .map_err(CompileError::Frontend)?;
+        let mut program = crate::templ::expand_module_with_policy(
+            hl_path,
+            &hl_source,
+            registry,
+            include_tests,
+            export_root,
+        )
+        .map_err(CompileError::Frontend)?;
         if registry.take_query() {
             readers.insert(mod_id.to_owned());
         }
@@ -167,8 +205,20 @@ impl Driver {
                         local_deps.push(dep_id.clone());
                     }
                     self.visit_module(
-                        ctx, &dep_id, &file_path, false, false, graph, child, std_names, visited,
-                        visiting, ordered, registry, readers,
+                        ctx,
+                        &dep_id,
+                        &file_path,
+                        false,
+                        false,
+                        graph,
+                        child,
+                        std_names,
+                        visited,
+                        visiting,
+                        ordered,
+                        registry,
+                        readers,
+                        export_root,
                     )?;
                     ResolvedTarget::Local(dep_id)
                 }
@@ -214,8 +264,20 @@ impl Driver {
                         local_deps.push(dep_id.clone());
                     }
                     self.visit_module(
-                        ctx, &dep_id, &file_path, false, false, graph, child, std_names, visited,
-                        visiting, ordered, registry, readers,
+                        ctx,
+                        &dep_id,
+                        &file_path,
+                        false,
+                        false,
+                        graph,
+                        child,
+                        std_names,
+                        visited,
+                        visiting,
+                        ordered,
+                        registry,
+                        readers,
+                        export_root,
                     )?;
                     ResolvedTarget::Local(dep_id)
                 }

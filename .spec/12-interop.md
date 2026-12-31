@@ -84,6 +84,22 @@ Für komplexe Werte wie Varianten oder `Result` sollte der C-Block einen einfach
 
 Der Fremdblock enthält direkt kompilierten nativen Code. Weder die Eingabeliste noch ein Berechtigungseintrag in einer API-Deklaration ist eine Sandbox. Auch importierter Code kann native Funktionen enthalten. Die Verantwortung für korrekte Zeiger, Lebensdauern und Aufrufkonventionen bleibt beim Autor der Fremdfunktion.
 
+## Eine lokale Bibliothek als Rust-Quellen exportieren
+
+`phos rustify ./library.phos -o ./exported` erzeugt ein lokales,
+unveröffentlichbares Cargo-Paket aus einer Bibliothek im aktuellen
+Host-Prod-Profil. Der Compiler prüft die erzeugte Bibliothek vor der
+Ausgabe mit `rustc`. Ein gewöhnlicher Cargo-Aufrufer kann die Quellen
+und mitgelieferte Runtime anschließend offline bauen.
+
+Der Export benötigt ein reguläres Projektmanifest ohne Symlink und eine
+Bibliothek ohne eigenen `def main()`. Er umfasst nur projektinterne Module, keine Paket- oder
+Stdlib-Abhängigkeiten, nativen Fremdfunktionen oder eingebetteten Dateien.
+Der Ausgabeordner darf nicht existieren. Die generierte Rust-API ist
+experimentell; fatale Laufzeitprüfungen können noch den gesamten aufrufenden
+Rust-Prozess beenden. Vertraue der Quelle und ändere den Projektbaum während
+des Exports nicht parallel.
+
 ## Weitere Entwicklung
 
 Der [Plan für Python und Rust](interop-python-rust.md) beschreibt die

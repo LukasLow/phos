@@ -33,7 +33,12 @@ pub(super) struct Loader {
     pub(super) modules: HashMap<PathBuf, Module>,
 }
 impl Loader {
-    pub(super) fn load(&mut self, path: &Path, source: &str) -> Result<(), String> {
+    pub(super) fn load(
+        &mut self,
+        path: &Path,
+        source: &str,
+        export_root: Option<&Path>,
+    ) -> Result<(), String> {
         if self.modules.contains_key(path) {
             return Ok(());
         }
@@ -93,10 +98,13 @@ impl Loader {
                 .ok_or_else(|| {
                     format!("{}:{}: Modul {name} nicht gefunden", path.display(), i + 1)
                 })?;
-                let dep = dep.canonicalize().map_err(|e| e.to_string())?;
+                let dep = match export_root {
+                    Some(root) => super::require_export_source(&dep, root)?,
+                    None => dep.canonicalize().map_err(|e| e.to_string())?,
+                };
                 if !self.modules.contains_key(&dep) {
                     let src = fs::read_to_string(&dep).map_err(|e| e.to_string())?;
-                    self.load(&dep, &src)?;
+                    self.load(&dep, &src, export_root)?;
                 }
                 let other = &self.modules[&dep];
                 let template_only = !other.scope.is_empty()
