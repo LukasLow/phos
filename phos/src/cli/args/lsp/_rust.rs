@@ -64,8 +64,9 @@ Funktion mit einfacher skalarer Signatur und passender positionaler
 Stelligkeit. Keine verschachtelten Aufrufargumente, Namenskollisionen,
 allgemeine Typprüfung oder Reexportverfolgung.
 signatureHelp zeigt bei ausdrücklich angegebener logischer Wurzel auf
-manuellen Aufruf am exakten positionalen Argument eines qualifizierten
-direkten importierten Aufrufs die beobachtete deklarierte Signatur und
+manuellen Aufruf am exakten positionalen Argument eines gewöhnlichen
+freien Aufrufs im importfreien Puffer oder eines qualifizierten direkten
+importierten Aufrufs die beobachtete deklarierte Signatur und
 den aktiven Parameter. Nur vollständige eindeutige einzeilige Aufrufe
 mit nachgewiesenen Argumentgrenzen und bereitem beobachtetem Graphen,
 keine automatische Auslösung, keine Benennung von Ausdrücken oder

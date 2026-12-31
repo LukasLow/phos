@@ -159,13 +159,14 @@ Namenskollisionen, verschachtelte Aufrufargumente, Reexports, Feldnavigation,
 Paketauflösung und allgemeine Typ- oder projektweite Referenzanalyse sind
 weiterhin ausgeschlossen; ungeöffnete Dateien werden nicht gelesen.
 Bei logischer Wurzel steht außerdem manuelles `signatureHelp` an einem
-exakt nachgewiesenen positionalen Argument eines qualifizierten direkten
+exakt nachgewiesenen positionalen Argument eines gewöhnlichen freien
+Aufrufs im importfreien Puffer oder eines qualifizierten direkten
 importierten Aufrufs bereit. Aufruf- und Argumentspannen müssen zusammen
 mit den tatsächlichen Klammern und Trennzeichen eine vollständige
 einzeilige Form belegen. Die beobachtete eindeutige skalare Deklaration
 und ihr aktiver Parameter werden ohne allgemeine Typprüfung angezeigt;
 keine automatische Auslösung, unvollständigen Aufrufe, from-Aliase oder
-lokalen Aufrufe in diesem Modus.
+lokalen Aufrufe in importierenden Puffern.
 
 ## Weitere Entwicklung
 

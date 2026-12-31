@@ -490,16 +490,36 @@ fn active_positional_argument(
     position: (usize, usize),
     fact: &phos::checker::ImportedCallSite,
 ) -> Option<usize> {
-    if fact.module.is_none()
-        || fact.arity == 0
-        || fact.arity > 128
-        || fact.argument_spans.len() != fact.arity
-        || fact.call_span.line != fact.span.line
-        || fact.call_span.col_start != fact.span.col_start
+    if fact.module.is_none() {
+        return None;
+    }
+    active_argument_spans(
+        text,
+        position,
+        fact.span,
+        fact.call_span,
+        fact.arity,
+        &fact.argument_spans,
+    )
+}
+
+fn active_argument_spans(
+    text: &str,
+    position: (usize, usize),
+    callee: Span,
+    call: Span,
+    arity: usize,
+    arguments: &[Span],
+) -> Option<usize> {
+    if arity == 0
+        || arity > 128
+        || arguments.len() != arity
+        || call.line != callee.line
+        || call.col_start != callee.col_start
     {
         return None;
     }
-    let row = fact.span.line.checked_sub(1)?;
+    let row = callee.line.checked_sub(1)?;
     if position.0 != row {
         return None;
     }
@@ -507,11 +527,11 @@ fn active_positional_argument(
     let line = line.strip_suffix('\r').unwrap_or(line);
     let offset = document::text_offset(text, position)?
         .checked_sub(document::text_offset(text, (row, 0))?)?;
-    let mut cursor = fact.span.col_end.checked_sub(1)?;
-    let call_end = fact.call_span.col_end.checked_sub(1)?;
+    let mut cursor = callee.col_end.checked_sub(1)?;
+    let call_end = call.col_end.checked_sub(1)?;
     let mut selected = None;
-    for (index, span) in fact.argument_spans.iter().enumerate() {
-        if span.line != fact.span.line {
+    for (index, span) in arguments.iter().enumerate() {
+        if span.line != callee.line {
             return None;
         }
         let start = span.col_start.checked_sub(1)?;
@@ -781,10 +801,25 @@ fn observed_signature(text: &str, name: &str, arity: usize) -> Option<ObservedSi
 // The import-free mode already proves exact ordinary local free-call
 // occurrences and arity; independently tie the declaration token to the
 // actual observed signature, without reconstructing a definition response.
+struct LocalCallRequest {
+    signature: ObservedSignature,
+    range: (usize, usize, usize),
+    active: Option<usize>,
+}
+
 fn local_call_signature(
     text: &str,
     position: (usize, usize),
 ) -> Option<(String, (usize, usize, usize))> {
+    let request = local_call_request(text, position, false)?;
+    Some((request.signature.label, request.range))
+}
+
+fn local_call_request(
+    text: &str,
+    position: (usize, usize),
+    argument: bool,
+) -> Option<LocalCallRequest> {
     let program = analysis::bounded_syntax(text).ok()?;
     let facts = phos::checker::local_definitions(&program, "buffer.phos")?;
     let mut selected = None;
@@ -794,7 +829,7 @@ fn local_call_signature(
         }
         let range = super::outline::name_range(text, &fact.name, fact.occurrence_span)?;
         super::outline::name_range(text, &fact.name, fact.declaration_span)?;
-        if range.0 != position.0 || !(range.1..range.2).contains(&position.1) {
+        if !argument && (range.0 != position.0 || !(range.1..range.2).contains(&position.1)) {
             continue;
         }
         let mut functions = program.items.iter().filter_map(|item| match item {
@@ -805,8 +840,31 @@ fn local_call_signature(
         if functions.next().is_some() {
             return None;
         }
-        let signature = observed_call_signature(text, &fact.name, f.params.len())?;
-        if selected.replace((signature, range)).is_some() {
+        let active = if argument {
+            let call = fact.call.as_ref()?;
+            let Some(active) = active_argument_spans(
+                text,
+                position,
+                fact.occurrence_span,
+                call.call_span,
+                f.params.len(),
+                &call.argument_spans,
+            ) else {
+                continue;
+            };
+            Some(active)
+        } else {
+            None
+        };
+        let signature = observed_signature(text, &fact.name, f.params.len())?;
+        if selected
+            .replace(LocalCallRequest {
+                signature,
+                range,
+                active,
+            })
+            .is_some()
+        {
             return None;
         }
     }
@@ -820,6 +878,28 @@ fn call_hover_response(signature: &str, (row, start, end): (usize, usize, usize)
             "Deklaration (beobachtet, nicht typgeprüft):\n{signature}"
         ))
     )
+}
+
+fn signature_help_response(signature: &ObservedSignature, active: usize) -> Option<String> {
+    if active >= signature.parameters.len()
+        || signature
+            .parameters
+            .iter()
+            .any(|label| signature.label.match_indices(label).count() != 1)
+    {
+        return None;
+    }
+    let parameters = signature
+        .parameters
+        .iter()
+        .map(|label| format!(r#"{{"label":{}}}"#, super::quote(label)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let response = format!(
+        r#"{{"signatures":[{{"label":{},"parameters":[{parameters}]}}],"activeSignature":0,"activeParameter":{active}}}"#,
+        super::quote(&signature.label)
+    );
+    (response.len() <= 64 * 1024).then_some(response)
 }
 
 fn same_import_path(observed: &ModulePath, path: &ModulePath) -> bool {
@@ -900,7 +980,7 @@ impl Roots {
     }
 
     /// Manual observed signature help only at an exact positional argument
-    /// in a qualified ordinary call. No trigger or context-derived guess.
+    /// in an ordinary import-free or qualified call. No trigger or context guess.
     pub(super) fn signature_help(
         &self,
         docs: &Documents,
@@ -920,6 +1000,22 @@ impl Roots {
         let source_analysis = nodes[source].analysis.as_ref()?;
         if source_analysis.status != analysis::Status::Parsed {
             return None;
+        }
+        if source_analysis.imports.is_empty() {
+            let edges = self.graph_edges(root, &nodes)?;
+            let reachable = reachability(&edges);
+            if statuses(&nodes, &edges, &reachable)[source] != DependencyStatus::Parsed {
+                return None;
+            }
+            let request = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(scope, || local_call_request(text, position, true))
+                    .ok()
+                    .and_then(|thread| thread.join().ok())
+                    .flatten()
+            })?;
+            return signature_help_response(&request.signature, request.active?);
         }
         let request = std::thread::scope(|scope| {
             std::thread::Builder::new()
@@ -948,25 +1044,7 @@ impl Roots {
                 .and_then(|thread| thread.join().ok())
                 .flatten()
         })?;
-        if active >= signature.parameters.len()
-            || signature
-                .parameters
-                .iter()
-                .any(|label| signature.label.match_indices(label).count() != 1)
-        {
-            return None;
-        }
-        let parameters = signature
-            .parameters
-            .iter()
-            .map(|label| format!(r#"{{"label":{}}}"#, super::quote(label)))
-            .collect::<Vec<_>>()
-            .join(",");
-        let response = format!(
-            r#"{{"signatures":[{{"label":{},"parameters":[{parameters}]}}],"activeSignature":0,"activeParameter":{active}}}"#,
-            super::quote(&signature.label)
-        );
-        (response.len() <= 64 * 1024).then_some(response)
+        signature_help_response(&signature, active)
     }
 
     pub(super) fn call_hover(

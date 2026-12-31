@@ -138,11 +138,18 @@ pub enum DefinitionKind {
 /// A positive ordinary occurrence, resolved in the same checker scope as
 /// compilation. The ranges belong to the same original parsed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectCallSpans {
+    pub call_span: Span,
+    pub argument_spans: Vec<Span>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalDefinition {
     pub name: String,
     pub occurrence_span: Span,
     pub declaration_span: Span,
     pub kind: DefinitionKind,
+    pub call: Option<DirectCallSpans>,
 }
 
 /// Direct imported call evidence only; the observed workspace graph must
@@ -1562,7 +1569,7 @@ impl<'a> Checker<'a> {
                 .filter(|binding| !assignment || !binding.is_param)
                 .and_then(|binding| binding.definition_span)
         {
-            self.push_definition(name, span, declaration_span, DefinitionKind::Local);
+            self.push_definition(name, span, declaration_span, DefinitionKind::Local, None);
         }
     }
 
@@ -1572,6 +1579,7 @@ impl<'a> Checker<'a> {
         span: Span,
         declaration_span: Span,
         kind: DefinitionKind,
+        call: Option<DirectCallSpans>,
     ) {
         let Some(facts) = self.local_definitions.as_mut() else {
             return;
@@ -1584,11 +1592,12 @@ impl<'a> Checker<'a> {
                 occurrence_span: span,
                 declaration_span,
                 kind,
+                call,
             });
         }
     }
 
-    fn record_direct_call(&mut self, callee: &Expr, args: &[CallArg]) {
+    fn record_direct_call(&mut self, callee: &Expr, args: &[CallArg], call_span: Span) {
         if self.local_definitions.is_none() {
             return;
         }
@@ -1613,7 +1622,16 @@ impl<'a> Checker<'a> {
             self.local_definitions = None;
             return;
         }
-        self.push_definition(name, *span, declaration_span, DefinitionKind::Function);
+        self.push_definition(
+            name,
+            *span,
+            declaration_span,
+            DefinitionKind::Function,
+            Some(DirectCallSpans {
+                call_span,
+                argument_spans: args.iter().map(|arg| arg.span).collect(),
+            }),
+        );
     }
 
     fn record_imported_call(&mut self, callee: &Expr, args: &[CallArg], call_span: Span) {
@@ -1751,7 +1769,7 @@ impl<'a> Checker<'a> {
                 self.check_expr(object)
             }
             Expr::Call { callee, args, span } => {
-                self.record_direct_call(callee, args);
+                self.record_direct_call(callee, args, *span);
                 self.record_imported_call(callee, args, *span);
                 self.check_expr(callee)?;
                 for arg in args {

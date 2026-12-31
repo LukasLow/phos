@@ -344,6 +344,10 @@ mod call_tests {
         assert_eq!(facts.len(), 3);
         assert_eq!(facts[0].name, "answer");
         assert_eq!(facts[0].kind, DefinitionKind::Function);
+        let call = facts[0].call.as_ref().unwrap();
+        assert_eq!(call.call_span, phos::span::Span::new(2, 12, 24));
+        assert_eq!(call.argument_spans, vec![phos::span::Span::new(2, 19, 23)]);
+        assert!(facts[1..].iter().all(|fact| fact.call.is_none()));
         assert_eq!(facts[0].occurrence_span, phos::span::Span::new(2, 12, 18));
         assert_eq!(facts[0].declaration_span, phos::span::Span::new(3, 5, 11));
         assert_eq!(facts[1].name, "item");

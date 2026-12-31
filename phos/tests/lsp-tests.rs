@@ -2754,3 +2754,170 @@ fn lsp_qualified_signature_help_uses_exact_observed_active_argument() {
     }
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_importfree_signature_help_proves_local_positional_argument_and_scope() {
+    let project = Project::new("lsp-local-signature-help");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let source = concat!(
+        "def use_it(item Int) -> Int:\r\n",
+        "    return helper(\"😀\", item)\r\n",
+        "def helper(value Str, count Int) -> Int:\r\n",
+        "    return count\r\n"
+    );
+    let caps = r#"{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}"#;
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            signature_request(10, uri, 1, 18),
+            signature_request(11, uri, 1, 19),
+            signature_request(12, uri, 1, 21),
+            signature_request(13, uri, 1, 24),
+            signature_request(14, uri, 1, 27),
+            signature_request(15, uri, 1, 20), // surrogate half
+            signature_request(16, uri, 1, 17), // opening
+            signature_request(17, uri, 1, 22), // comma
+            signature_request(18, uri, 1, 23), // gap
+            signature_request(19, uri, 1, 28), // close
+            signature_request(20, uri, 1, 11), // callee
+            hover_request(21, uri, 1, 11),
+            definition_request(22, uri, 1, 11),
+            definition_request(23, uri, 1, 24), // parameter read independently
+            opened(alias, 1, source),
+            signature_request(24, uri, 1, 24),
+            changed(alias, "2", "[]"),
+            signature_request(25, uri, 1, 24),
+            closed(alias),
+            signature_request(26, uri, 1, 24),
+            replaced(
+                uri,
+                2,
+                "def use_it(item Int) -> Int:\n    return helper(\"😀\", item)\ndef helper(item Str, myitem Str) -> Int:\n    return 1\n",
+            ),
+            signature_request(27, uri, 1, 24), // string label ambiguity
+            hover_request(28, uri, 1, 11),     // hover unaffected
+            replaced(uri, 3, &format!("import .leaf\r\n{source}")),
+            opened(leaf, 1, "def other() -> Int:\n    return 17\n"),
+            signature_request(29, uri, 2, 24),
+            replaced(
+                uri,
+                4,
+                "def use_it(helper Int) -> Int:\n    return helper(1,2)\ndef helper(value Int, count Int) -> Int:\n    return count\n",
+            ),
+            signature_request(30, uri, 1, 18),
+            replaced(
+                uri,
+                5,
+                "def use_it() -> Int:\n    return helper(1)\ndef helper(value Int,count Int) -> Int:\n    return count\n",
+            ),
+            signature_request(31, uri, 1, 18),
+            replaced(
+                uri,
+                6,
+                "def use_it() -> Int:\n    return helper(\n        1,2\n    )\ndef helper(value Int,count Int) -> Int:\n    return count\n",
+            ),
+            signature_request(32, uri, 2, 8),
+            replaced(
+                uri,
+                7,
+                "def use_it() -> Int:\n    return helper()\ndef helper() -> Int:\n    return 1\n",
+            ),
+            signature_request(33, uri, 1, 18),
+            replaced(uri, 8, source),
+            changed(uri, "9", "[]"),
+            signature_request(34, uri, 1, 24),
+            replaced(uri, 8, source),
+            signature_request(35, uri, 1, 24),
+            replaced(uri, 10, source),
+            signature_request(36, uri, 1, 24),
+            closed(uri),
+            signature_request(37, uri, 1, 24),
+        ],
+        caps,
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let reply = |id| response(id).get("result").unwrap();
+    for (id, index) in [
+        (10, 0),
+        (11, 0),
+        (12, 0),
+        (13, 1),
+        (14, 1),
+        (26, 1),
+        (36, 1),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("activeSignature").and_then(JsonValue::as_u64),
+            Some(0),
+            "{id}: {result:?}"
+        );
+        assert_eq!(
+            result.get("activeParameter").and_then(JsonValue::as_u64),
+            Some(index),
+            "{id}"
+        );
+        let sigs = result
+            .get("signatures")
+            .and_then(JsonValue::as_array)
+            .unwrap();
+        assert_eq!(sigs.len(), 1);
+        assert_eq!(
+            sigs[0].get("label").and_then(JsonValue::as_str),
+            Some("def helper(value Str, count Int) -> Int")
+        );
+        let params = sigs[0]
+            .get("parameters")
+            .and_then(JsonValue::as_array)
+            .unwrap();
+        assert_eq!(params.len(), 2);
+        assert_eq!(
+            params[0].get("label").and_then(JsonValue::as_str),
+            Some("value Str")
+        );
+        assert_eq!(
+            params[1].get("label").and_then(JsonValue::as_str),
+            Some("count Int")
+        );
+    }
+    for id in [
+        15, 16, 17, 18, 19, 20, 24, 25, 27, 29, 30, 31, 32, 33, 34, 35, 37,
+    ] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    for id in [21, 28] {
+        assert!(reply(id).get("contents").is_some());
+    }
+    for id in [22, 23] {
+        assert_eq!(reply(id).get("uri").and_then(JsonValue::as_str), Some(uri));
+    }
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![opened(uri, 1, source), signature_request(10, uri, 1, 24)],
+        r#"{"textDocument":{"hover":{"contentFormat":["markdown"]}}}"#,
+    );
+    assert!(frames.iter().any(|frame| {
+        frame.get("id").and_then(JsonValue::as_u64) == Some(10)
+            && frame
+                .get("result")
+                .and_then(|v| v.get("activeParameter"))
+                .and_then(JsonValue::as_u64)
+                == Some(1)
+    }));
+    assert!(!project.0.join("no-cache").exists());
+}
