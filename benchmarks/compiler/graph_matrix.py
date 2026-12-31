@@ -229,6 +229,7 @@ def main(argv=None):
     with options.report.open("x", encoding="utf-8") as destination:
         report = {"schema": 1, "experiment": "local-graph-matrix", "complete": False,
                   "cold_means": "empty Phos compiler cache, not cold OS page cache",
+                  "compiler_timing_scope": measure.COMPILER_TIMING_SCOPE,
                   "case": options.case, "lines": options.lines, "graph_size": options.graph_size,
                   "profile": options.profile, "command": options.command,
                   "repeat": options.repeat, "timeout_seconds": options.timeout, "samples": []}

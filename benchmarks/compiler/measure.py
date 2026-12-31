@@ -12,11 +12,17 @@ import tempfile
 import time
 
 MAX_OUTPUT = 256 * 1024
+COMPILER_TIMING_SCOPE = ("direct process wall time with --timings; current Phos runs "
+                         "fingerprinting and Rust codegen serially in this mode")
 NUMBER = r"[0-9]+(?:\.[0-9]+)?"
 PHASE = re.compile(rf"timing (\S+) (\d+) ({NUMBER}) ({NUMBER})")
 PROCESS = re.compile(r"process (\S+) attempted=(\d+) launched=(\d+) completed=(\d+) failed=(\d+)")
 CACHE = re.compile(r"cache-total (\S+) hits=(\d+) misses=(\d+) invalidated=(\d+)")
 WALL = re.compile(rf"Timings \(ms, wall\): ({NUMBER})")
+CHECK_OK = re.compile(
+    r"OK \[compiler_measurement\] \(main\.phos\) \| module: (\d+)/3 neu"
+    r" \| rustc: \d+ ms \| cache: \d+(?:\.\d+)? (?:B|KB|MB)\n"
+)
 
 
 def digest(path):
@@ -24,15 +30,19 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def fixture(root, changed=False):
-    """Only trusted, generated source is executed; no external dependencies."""
+def fixture_sources(changed=False):
     value = 8 if changed else 7
-    sources = {
+    return {
         "phos.toml": 'name = "compiler_measurement"\n',
         "helper.phos": f"def number() -> Int:\n    return {value}\n",
         "middle.phos": "from .helper import number\ndef wrapped() -> Int:\n    return number()\n",
         "main.phos": 'from .middle import wrapped\ndef main():\n    print(wrapped())\ntest "positive result":\n    assert wrapped() == 7\n',
     }
+
+
+def fixture(root, changed=False):
+    """Only trusted, generated source is executed; no external dependencies."""
+    sources = fixture_sources(changed)
     joined = hashlib.sha256()
     for name, content in sorted(sources.items()):
         raw = content.encode("utf-8")
@@ -40,7 +50,24 @@ def fixture(root, changed=False):
         if not path.is_file() or path.read_bytes() != raw:
             path.write_bytes(raw)
         joined.update(name.encode("ascii") + b"\0" + raw + b"\0")
-    return joined.hexdigest(), f"{value}\n"
+    return joined.hexdigest(), f"{8 if changed else 7}\n"
+
+
+def source_snapshot(root, changed=False):
+    sources = fixture_sources(changed)
+    if {path.name for path in root.iterdir()} != sources.keys():
+        return None
+    mtimes = {}
+    for name, content in sorted(sources.items()):
+        raw = content.encode("utf-8")
+        path = root / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != len(raw):
+            return None
+        with path.open("rb") as stream:
+            if stream.read(len(raw) + 1) != raw:
+                return None
+        mtimes[name] = path.stat().st_mtime_ns
+    return mtimes
 
 
 def observed(args, cwd, env, timeout):
@@ -101,6 +128,11 @@ def healthy(sample):
     return not sample["timeout"] and not sample["output_truncated"] and sample["returncode"] == 0
 
 
+def expected_check(sample):
+    match = CHECK_OK.fullmatch(sample["stdout"].replace("\r\n", "\n"))
+    return healthy(sample) and match is not None and int(match[1]) <= 3
+
+
 def expected_test(sample, changed=False):
     if sample["timeout"] or sample["output_truncated"]:
         return False
@@ -132,6 +164,10 @@ def run_case(binary, root, stdlib, command, profile, timeout):
     project.mkdir()
     artifact = root / "program.exe"
     baseline, baseline_output = fixture(project)
+    current_changed = False
+    current_snapshot = source_snapshot(project)
+    if current_snapshot is None:
+        raise RuntimeError("initial source identity failed")
     phases = [
         ("cold", "base", False),
         ("warm", "base", False),
@@ -141,7 +177,16 @@ def run_case(binary, root, stdlib, command, profile, timeout):
     ]
     rows = []
     for label, cache, changed in phases:
+        if source_snapshot(project, current_changed) != current_snapshot:
+            raise RuntimeError("source identity changed between samples")
+        prior_snapshot = current_snapshot
         source_hash, expected = fixture(project, changed)
+        current_snapshot = source_snapshot(project, changed)
+        if current_snapshot is None or any(
+                current_snapshot[name] != prior_snapshot[name]
+                for name in prior_snapshot if name != "helper.phos" or changed == current_changed):
+            raise RuntimeError("fixture edit changed unexpected source markers")
+        current_changed = changed
         if artifact.exists():
             artifact.unlink()
         env = environment(root / cache, stdlib)
@@ -150,9 +195,12 @@ def run_case(binary, root, stdlib, command, profile, timeout):
             args += ["-o", str(artifact)]
         sample = observed(args, project, env, timeout)
         parsed = timings(sample["stderr"])
-        validity = healthy(sample) and parsed is not None
-        if command == "test":
-            validity = parsed is not None and expected_test(sample, changed)
+        source_ok = source_snapshot(project, changed) == current_snapshot
+        validity = healthy(sample) and parsed is not None and source_ok
+        if command == "check":
+            validity = validity and expected_check(sample)
+        elif command == "test":
+            validity = parsed is not None and source_ok and expected_test(sample, changed)
             sample["expected_returncode"] = 1 if changed else 0
         elif command == "build":
             # The output must match the generated fixture, not merely exit 0.
@@ -160,7 +208,8 @@ def run_case(binary, root, stdlib, command, profile, timeout):
             if healthy(sample) and artifact.is_file() and not artifact.is_symlink():
                 run = observed([str(artifact)], project, env, timeout)
             sample["program"] = run
-            validity = validity and run is not None and expected_program(run, expected)
+            validity = (validity and run is not None and expected_program(run, expected)
+                        and source_snapshot(project, changed) == current_snapshot)
         sample.update(
             phase=label, source_sha256=source_hash, profile=profile,
             command=command, timings=parsed, valid=bool(validity),
@@ -221,9 +270,11 @@ def main(argv=None):
     # retain a structured error marker rather than overwriting another file.
     with options.report.open("x", encoding="utf-8") as destination:
         report = {"schema": 1, "cold_means": "empty Phos cache, not cold OS page cache",
+                  "compiler_timing_scope": COMPILER_TIMING_SCOPE,
                   "samples": [], "complete": False}
         try:
-            report["compiler_sha256"] = digest(options.phos)
+            identity = digest(options.phos)
+            report["compiler_sha256"] = identity
             report["harness_sha256"] = digest(Path(__file__).resolve())
             report["platform"] = {"os": platform.system(), "arch": platform.machine(),
                                   "python": platform.python_version()}
@@ -262,9 +313,13 @@ def main(argv=None):
                             report["baseline_sha256"] = baseline
                             report["baseline_output"] = expected
                             complete &= len(rows) == 5 and all(row["valid"] for row in rows)
+                if digest(options.phos) != identity:
+                    raise RuntimeError("compiler identity changed")
                 report["complete"] = complete
         except (OSError, RuntimeError) as error:
             report["error"] = type(error).__name__
+            for row in report["samples"]:
+                row["valid"] = False
         report["summary"] = summarize(report["samples"])
         json.dump(report, destination, indent=2, ensure_ascii=False)
         destination.write("\n")

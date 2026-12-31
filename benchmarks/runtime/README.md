@@ -56,7 +56,10 @@ empty clean cache. The compiled artifact is run **separately** after each
 successful timed build. The report records compiler and harness digests,
 fixture/input/artifact digests, exact expected outputs, observed compiler
 phase/process/cache data, compiler process wall time, and program process wall
-time. Compiler and program summaries are separate. A missing timing protocol,
+time. Compiler and program summaries are separate. Compiler intervals invoke
+`--timings`; current Phos runs fingerprint calculation and Rust code generation
+serially in this mode. This is recorded as `compiler_timing_scope`, not an
+ordinary parallel compiler speed measurement. A missing timing protocol,
 incorrect output, failed command or timeout marks the sample invalid; only
 valid samples appear in either speed summary. Nonzero exit means incomplete.
 Cold means empty Phos cache, not cold OS page cache.

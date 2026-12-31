@@ -761,6 +761,7 @@ def main(argv=None):
             "input_count": len(VALUES), "input_sha256": INPUT_SHA256, "inputs": INPUTS,
             "fixture_sha256": source_digest(), "expected_results": list(EXPECTED),
             "cold_means": "empty Phos cache, not cold OS page cache",
+            "compiler_timing_scope": compiler.COMPILER_TIMING_SCOPE,
             "program_timing_scope": "direct process wall time including startup, all fifty formulas, six contrast cases, five order witnesses and output",
             "samples": [], "complete": False,
         }

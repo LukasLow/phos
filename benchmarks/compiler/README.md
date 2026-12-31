@@ -28,6 +28,13 @@ changes only the helper. The series measures:
   assertion after the helper changes; a stale cached success or unrelated
   failure is invalid. The expected-negative sample records exit 1.
 
+The phase/edit and graph-matrix experiments run compiler commands with
+`--timings`. On the current compiler this serializes fingerprint calculation
+and Rust code generation, so their whole-process wall times are instrumented
+serial-mode observations, not ordinary parallel compiler throughput. The report
+records the invocation mode in `compiler_timing_scope`. The separate import-cost
+experiment below measures without `--timings`; do not combine these modes.
+
 Cold means **empty compiler cache**, not a cold OS page cache. The report
 records local compiler and harness digests, actual version strings, fixture
 hashes, direct process wall time, observed phase/process/cache counters, and

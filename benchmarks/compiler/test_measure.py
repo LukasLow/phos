@@ -19,6 +19,24 @@ class MeasurementTests(unittest.TestCase):
             self.assertNotEqual(base[0], new[0])
             self.assertEqual((base[1], new[1]), ("7\n", "8\n"))
 
+    def test_source_snapshot_and_check_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            measure.fixture(root)
+            original = measure.source_snapshot(root)
+            self.assertIsNotNone(original)
+            self.assertEqual(measure.source_snapshot(root), original)
+            (root / "unexpected.phos").write_text("def extra():\n    print(1)\n")
+            self.assertIsNone(measure.source_snapshot(root))
+            (root / "unexpected.phos").unlink()
+            (root / "helper.phos").write_text("changed\n")
+            self.assertIsNone(measure.source_snapshot(root))
+        good = {"returncode": 0, "stdout": "OK [compiler_measurement] (main.phos) | module: 2/3 neu | rustc: 7 ms | cache: 12 KB\n", "stderr": "", "timeout": False, "output_truncated": False}
+        self.assertTrue(measure.expected_check(good))
+        self.assertFalse(measure.expected_check(dict(good, stdout="unrelated success\n")))
+        self.assertFalse(measure.expected_check(dict(good, stdout=good["stdout"].replace("2/3", "2/2"))))
+        self.assertFalse(measure.expected_check(dict(good, stdout=good["stdout"].replace("2/3", "4/3"))))
+
     def test_real_timing_format_and_missing_protocol(self):
         parsed = measure.timings(
             "Timings (ms, wall): 12.345\n"

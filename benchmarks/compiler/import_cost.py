@@ -229,6 +229,7 @@ def main(argv=None):
     options = arguments(argv)
     with options.report.open("x", encoding="utf-8") as destination:
         report = {"schema": 1, "experiment": "local-import-cost", "complete": False,
+                  "compiler_timing_scope": "direct process wall time without --timings",
                   "repeat": options.repeat, "profile": options.profile,
                   "timeout_seconds": options.timeout, "validations": [], "warmups": [], "samples": []}
         try:
