@@ -494,7 +494,13 @@ fn explicit_host_target_reuses_the_default_profile_artifact() {
 fn invalid_or_foreign_targets_do_not_touch_cache_or_output() {
     let p = Project::new("foreign-target");
     p.write("good-output", "unchanged");
+    let foreign = if env!("PHOS_COMPILED_TARGET") == "x86_64-unknown-linux-gnu" {
+        "aarch64-unknown-linux-gnu"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    };
     for (flags, detail) in [
+        (&["--target", foreign][..], foreign),
         (&["--wasm"][..], "wasm32-wasip1"),
         (
             &["--target", "wasm32-unknown-unknown"],
@@ -526,7 +532,9 @@ fn invalid_or_foreign_targets_do_not_touch_cache_or_output() {
             );
             let diagnostic = String::from_utf8_lossy(&failure.stderr);
             assert!(diagnostic.contains(detail), "{flags:?}: {diagnostic}");
-            if matches!(flags, ["--wasm"] | ["--target", "wasm32-unknown-unknown"]) {
+            if matches!(flags, ["--wasm"] | ["--target", "wasm32-unknown-unknown"])
+                || flags == ["--target", foreign]
+            {
                 assert!(diagnostic.contains("Kein Host-Fallback"), "{diagnostic}");
             }
             assert_eq!(
