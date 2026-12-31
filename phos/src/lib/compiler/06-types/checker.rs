@@ -128,12 +128,12 @@ struct VarInfo {
     suppress_unused: bool,
 }
 
-/// A positive ordinary local read, resolved in the same checker scope as
+/// A positive ordinary local occurrence, resolved in the same checker scope as
 /// compilation. The ranges belong to the same original parsed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalDefinition {
     pub name: String,
-    pub read_span: Span,
+    pub occurrence_span: Span,
     pub declaration_span: Span,
 }
 
@@ -170,6 +170,17 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: us
                 && !name.starts_with("__")
                 && !functions.contains(name.as_str())
                 && ty.as_ref().is_none_or(ordinary_definition_type)
+                && ordinary_definition_expr(value)
+        }
+        Stmt::Assign {
+            target: Expr::Ident(name, _),
+            ty: None,
+            value,
+            ..
+        } => {
+            is_lower_name(name)
+                && !name.starts_with("__")
+                && !functions.contains(name.as_str())
                 && ordinary_definition_expr(value)
         }
         Stmt::Return { value, .. } => value.as_ref().is_none_or(ordinary_definition_expr),
@@ -236,7 +247,8 @@ fn ordinary_definition_program(program: &Program) -> bool {
     })
 }
 
-/// Opt-in, bounded evidence for ordinary explicit local and parameter reads.
+/// Opt-in, bounded evidence for ordinary local/parameter reads and plain
+/// local assignment targets.
 /// Unsupported syntax, a binding-check error or overflow yields no evidence.
 /// This is not a full type check, reference index or general name resolver.
 pub fn local_definitions(program: &Program, file: &str) -> Option<Vec<LocalDefinition>> {
@@ -1036,7 +1048,13 @@ impl<'a> Checker<'a> {
                     )
                     .with_hint("Zum Anlegen einer neuen Variable nutze `:=` (z. B. `small u8 := 0`)."));
                 }
-                self.check_mutation_target(target, *span)
+                self.check_mutation_target(target, *span)?;
+                // Record a plain local assignment only after the actual
+                // mutation check succeeds. Do not mark the target used.
+                if let Expr::Ident(name, span) = target {
+                    self.record_local_occurrence(name, *span, true);
+                }
+                Ok(())
             }
             Stmt::CompoundAssign {
                 target,
@@ -1376,26 +1394,33 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn record_local_occurrence(&mut self, name: &str, span: Span, assignment: bool) {
+        if self.local_definitions.is_some()
+            && let Some(declaration_span) = self
+                .lookup(name)
+                // Parameter reads have exact provenance, but parameter
+                // assignment targets are outside this narrow write scope.
+                .filter(|binding| !assignment || !binding.is_param)
+                .and_then(|binding| binding.definition_span)
+            && let Some(facts) = self.local_definitions.as_mut()
+        {
+            if facts.len() == MAX_LOCAL_DEFINITIONS {
+                self.local_definition_overflow = true;
+            } else {
+                facts.push(LocalDefinition {
+                    name: name.into(),
+                    occurrence_span: span,
+                    declaration_span,
+                });
+            }
+        }
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
             Expr::Ident(name, span) => {
-                if self.local_definitions.is_some()
-                    && let Some(declaration_span) = self
-                        .lookup(name)
-                        .and_then(|binding| binding.definition_span)
-                    && let Some(facts) = self.local_definitions.as_mut()
-                {
-                    if facts.len() == MAX_LOCAL_DEFINITIONS {
-                        self.local_definition_overflow = true;
-                    } else {
-                        facts.push(LocalDefinition {
-                            name: name.clone(),
-                            read_span: *span,
-                            declaration_span,
-                        });
-                    }
-                }
+                self.record_local_occurrence(name, *span, false);
                 self.mark_used(name);
                 Ok(())
             }

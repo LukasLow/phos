@@ -1420,3 +1420,91 @@ fn lsp_definition_resolves_nested_and_sibling_if_scopes() {
         );
     }
 }
+
+#[test]
+fn lsp_definition_resolves_plain_local_assignment_targets_only() {
+    let project = Project::new("lsp-assignment-definition");
+    let root = "file:///virtual/work";
+    let uri = "file:///virtual/work/assignment.phos";
+    let source = concat!(
+        "def choose(item Int) -> Int:\r\n",
+        "    value := 1\r\n",
+        "    value = value + item\r\n",
+        "    item = 2\r\n",
+        "    return value\r\n",
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            definition_request(10, uri, 2, 4),
+            definition_request(11, uri, 2, 8),
+            definition_request(12, uri, 2, 9),
+            definition_request(13, uri, 2, 12),
+            definition_request(14, uri, 2, 20),
+            definition_request(15, uri, 3, 4),
+            definition_request(16, uri, 4, 11),
+            replaced(
+                uri,
+                2,
+                "def choose() -> Int:\n    value := 1\n    value = value + 1\n    missing = 0\n    return value\n",
+            ),
+            definition_request(17, uri, 2, 4),
+            replaced(
+                uri,
+                3,
+                "def choose() -> Int:\n    value := 1\n    value += 2\n    return value\n",
+            ),
+            definition_request(18, uri, 2, 4),
+            replaced(uri, 4, source),
+            definition_request(19, uri, 2, 4),
+            closed(uri),
+            definition_request(20, uri, 2, 4),
+        ],
+    );
+    let reply = |id| {
+        let matches: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        matches[0].get("result").unwrap()
+    };
+    for (id, line, start, end) in [
+        (10, 1, 4, 9),
+        (11, 1, 4, 9),
+        (13, 1, 4, 9),
+        (14, 0, 11, 15),
+        (16, 1, 4, 9),
+        (19, 1, 4, 9),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(uri),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for (key, character) in [("start", start), ("end", end)] {
+            let position = range.get(key).unwrap();
+            assert_eq!(
+                position.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                position.get("character").and_then(JsonValue::as_u64),
+                Some(character),
+                "{id}"
+            );
+        }
+    }
+    for id in [12, 15, 17, 18, 20] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+}

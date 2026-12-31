@@ -1,4 +1,4 @@
-//! Positive checker evidence for ordinary local binding and parameter reads.
+//! Positive checker evidence for ordinary local/parameter reads and plain local assignment targets.
 use super::{analysis, document, outline::name_range, quote};
 
 fn run(uri: &str, text: &str, position: (usize, usize)) -> Option<String> {
@@ -7,9 +7,9 @@ fn run(uri: &str, text: &str, position: (usize, usize)) -> Option<String> {
     let facts = phos::checker::local_definitions(&program, "buffer.phos")?;
     let mut selected = None;
     for fact in facts {
-        let (row, start, end) = name_range(text, &fact.name, fact.read_span)?;
+        let (row, start, end) = name_range(text, &fact.name, fact.occurrence_span)?;
         let (decl_row, decl_start, decl_end) = name_range(text, &fact.name, fact.declaration_span)?;
-        // A local binding or formal parameter must precede its read. Do not repair
+        // A local binding or formal parameter must precede its occurrence. Do not repair
         // synthetic or inconsistent ranges, even when the name matches.
         if (decl_row, decl_end) > (row, start) {
             return None;
@@ -59,10 +59,10 @@ mod tests {
         assert_eq!(facts.len(), 4);
         assert_eq!(facts[0].name, "item");
         assert_eq!(facts[0].declaration_span, phos::span::Span::new(1, 12, 16));
-        assert_eq!(facts[0].read_span.line, 2);
+        assert_eq!(facts[0].occurrence_span.line, 2);
         assert_eq!(facts[1].name, "value");
         assert_eq!(facts[1].declaration_span.line, 2);
-        assert_eq!(facts[1].read_span.line, 3);
+        assert_eq!(facts[1].occurrence_span.line, 3);
         assert_eq!(facts[2].name, "other");
         assert_eq!(facts[2].declaration_span.line, 3);
         assert_eq!(facts[3].name, "value");
@@ -71,7 +71,7 @@ mod tests {
             "def broken() -> Int:\n    value := 1\n    other := value\n    value := 2\n    return other\n",
             "def unsupported() -> Int:\n    value := 1\n    return call(value)\n",
             "def unsupported() -> Int:\n    value := 1\n    return value.field\n",
-            "def unsupported() -> Int:\n    value := 1\n    value = 2\n    return value\n",
+            "def unsupported() -> Int:\n    value := 1\n    value += 2\n    return value\n",
             "import .leaf\ndef choose() -> Int:\n    value := 1\n    return value\n",
         ] {
             let program = analysis::bounded_syntax(source).ok().unwrap();
@@ -94,7 +94,7 @@ mod tests {
         assert_eq!(facts[0].name, "item");
         assert_eq!(facts[0].declaration_span, phos::span::Span::new(1, 12, 16));
         assert_eq!(facts[1].name, "value");
-        assert_eq!(facts[1].read_span.line, 3);
+        assert_eq!(facts[1].occurrence_span.line, 3);
         assert_eq!(facts[1].declaration_span.line, 2);
         // No guessed resolution of the initializer's same spelling.
         assert_eq!(local("file:///work/main.phos", source, (1, 13)), "null");
@@ -194,6 +194,68 @@ mod tests {
             "def choose(flag Bool) -> Int:\n    value := 1\n    while flag:\n        return value\n    return value\n",
         ] {
             let program = analysis::bounded_syntax(unsupported).ok().unwrap();
+            assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+        }
+    }
+
+    #[test]
+    fn plain_local_assignments_collect_proven_target_without_marking_it_used() {
+        let uri = "file:///work/main.phos";
+        let source = concat!(
+            "def choose(item Int) -> Int:\n",
+            "    value := 1\n",
+            "    value = value + item\n",
+            "    item = 2\n",
+            "    return value\n",
+        );
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        let facts = phos::checker::local_definitions(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 4);
+        assert_eq!(facts[0].name, "value"); // RHS read
+        assert_eq!(facts[1].name, "item");
+        assert_eq!(facts[2].name, "value"); // actual checked LHS
+        assert_eq!(facts[2].occurrence_span, phos::span::Span::new(3, 5, 10));
+        assert_eq!(facts[2].declaration_span, phos::span::Span::new(2, 5, 10));
+        assert_ne!(local(uri, source, (2, 4)), "null");
+        assert_eq!(local(uri, source, (3, 4)), "null"); // parameter write unsupported
+        let unused = "def choose() -> Int:\n    value := 1\n    value = 2\n    return 0\n";
+        let program = analysis::bounded_syntax(unused).ok().unwrap();
+        let normal = phos::checker::check_program(&program, "buffer.phos").unwrap();
+        assert_eq!(normal.warnings.len(), 1);
+        assert!(normal.warnings[0].message.contains("Ungenutzte Variable"));
+        assert_eq!(
+            phos::checker::local_definitions(&program, "buffer.phos")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            phos::checker::check_program(&program, "buffer.phos")
+                .unwrap()
+                .warnings
+                .len(),
+            1
+        );
+        let writes = "    value = 2\n".repeat(128);
+        let source = format!("def choose() -> Int:\n    value := 1\n{writes}    return 0\n");
+        let program = analysis::bounded_syntax(&source).ok().unwrap();
+        assert_eq!(
+            phos::checker::local_definitions(&program, "buffer.phos")
+                .unwrap()
+                .len(),
+            128
+        );
+        let source = format!("def choose() -> Int:\n    value := 1\n{writes}    return value\n");
+        let program = analysis::bounded_syntax(&source).ok().unwrap();
+        assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+        for source in [
+            "def choose() -> Int:\n    value := 1\n    value = value + 1\n    missing = 2\n    return value\n",
+            "def choose() -> Int:\n    value := 1\n    value Int = 2\n    return value\n",
+            "def choose() -> Int:\n    VALUE := 1\n    VALUE = 2\n    return VALUE\n",
+            "def choose() -> Int:\n    value := 1\n    value += 2\n    return value\n",
+            "def choose() -> Int:\n    value := 1\n    value.field = 2\n    return value\n",
+        ] {
+            let program = analysis::bounded_syntax(source).ok().unwrap();
             assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
         }
     }
