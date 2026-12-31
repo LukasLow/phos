@@ -1,0 +1,3 @@
+kind: Fixed
+body: Report structured native linker failures without an invented source location and explain evidenced LLD LLVM attribute incompatibilities.
+time: 2026-12-31T03:46:00Z

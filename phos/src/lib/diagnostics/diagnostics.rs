@@ -1,3 +1,8 @@
+#[path = "linker.rs"]
+mod linker;
+
+pub(crate) use linker::native_linker_diagnostic;
+
 use crate::json_mini::{JsonValue, parse_json};
 use crate::span::SourceMap;
 
@@ -35,10 +40,14 @@ impl MappedDiagnostic {
             Some(c) => format!(" ({c})"),
             None => String::new(),
         };
-        out.push_str(&format!(
-            "{kind}{code_tag} [{}:{}]: {}\n",
-            self.file, self.line, self.message
-        ));
+        if self.file.is_empty() && self.line == 0 {
+            out.push_str(&format!("{kind}{code_tag}: {}\n", self.message));
+        } else {
+            out.push_str(&format!(
+                "{kind}{code_tag} [{}:{}]: {}\n",
+                self.file, self.line, self.message
+            ));
+        }
         if let Some(src) = &self.source_line {
             let gutter = format!("{}", self.line);
             out.push_str(&format!("  {} | {}\n", gutter, src));
