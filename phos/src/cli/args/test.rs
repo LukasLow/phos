@@ -22,6 +22,7 @@ die Produktionszweige und führst die Tests optimiert aus. Tests in _tests/ impo
     phos test --list
     phos test main.phos -f "positive Zahl" --exact
     phos test . --timeout 1000 --slowest 5 --timings
+    phos test --since HEAD --explain
 
 --list liefert je Fall drei tabgetrennte Felder mit stabiler ID, Testname
 und Quelle samt Zeile. Die ID enthält Paket oder absoluten Skriptpfad,
@@ -61,9 +62,10 @@ GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen
 pull_request-/pull_request_target-Ereignis mit überprüften Basis- und
 Head-Commits und passendem Checkout stammen. Andere CI-Umgebungen,
 fehlende oder uneindeutige Basisdaten bewahren den vollständigen Umfang.
-Es gibt keinen Fetch. --list --explain nennt den aufgelösten Commit, gemeinsamen
-Vorfahren, die Zahl geänderter Pfade und ausgewählter Tests sowie die
-Auswahlentscheidung auf stderr; stdout bleibt die ID-Liste.
+Es gibt keinen Fetch. --explain verlangt --since und nennt den aufgelösten
+Commit, gemeinsamen Vorfahren, die Zahl geänderter Pfade und ausgewählter
+Tests sowie die Auswahlentscheidung auf stderr, auch bei der Testausführung.
+Mit --list bleibt stdout die ID-Liste, sonst die normale Testausgabe.
 
 Jeder Test läuft als separates natives Programm mit deinen Rechten.
 Verwende nur vertrauenswürdige Projekte. --timeout MS begrenzt die Laufzeit
@@ -224,7 +226,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     if (exact && name.is_none())
         || (list && (slowest.is_some() || timeout.is_some()))
-        || (explain && (!list || revision.is_none()))
+        || (explain && revision.is_none())
     {
         return Err(EXPECTED.into());
     }

@@ -1,0 +1,3 @@
+kind: Changed
+body: Explain affected-test selection during test execution as well as listing, without changing test output.
+time: 2026-12-31T13:28:00Z

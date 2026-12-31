@@ -165,10 +165,12 @@ den beiden Eltern Basis und PR-Head entsprechen. Ein reiner Basis-Checkout
 fehlende, veränderte oder uneindeutige Daten bewahren den vollständigen
 gewählten Umfang (einschließlich Namensfilter). Weder ein Branchname wird
 geraten noch wird ein Fetch ausgelöst. Diese Prüfung setzt einen
-vertrauenswürdigen stabilen Launcher voraus und ist keine Dateisystem-Sandbox. `--list --explain` zeigt auf stderr den aufgelösten
-Basis-Commit, den gemeinsamen Vorfahren, die Anzahl geänderter Pfade, die
-Anzahl ausgewählter Tests im gefilterten Umfang und die Auswahlentscheidungen;
-die stabilen Test-IDs bleiben auf stdout. Die Auswahl ist keine atomare
+vertrauenswürdigen stabilen Launcher voraus und ist keine Dateisystem-Sandbox.
+`--explain` verlangt `--since` und zeigt bei der Auflistung und der Ausführung
+auf stderr den aufgelösten Basis-Commit, den gemeinsamen Vorfahren, die Anzahl
+geänderter Pfade, die Anzahl ausgewählter Tests im gefilterten Umfang und die
+Auswahlentscheidungen. Mit `--list` bleiben die stabilen Test-IDs auf stdout,
+sonst die normale Testausgabe. Die Auswahl ist keine atomare
 Momentaufnahme eines gleichzeitig bearbeiteten Projekts.
 
 

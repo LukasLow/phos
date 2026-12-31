@@ -86,6 +86,37 @@ fn affected_local_tests_keep_transitive_dependencies_filter_and_profile() {
             String::from_utf8_lossy(&failure.stdout).contains("1 Tests, 1 fehlgeschlagen"),
             "{failure:?}"
         );
+        let explained = invoke(&[
+            "-p",
+            profile,
+            "--since",
+            "HEAD",
+            "--explain",
+            "--timeout",
+            "1000",
+            "--slowest",
+            "1",
+        ]);
+        assert_eq!(
+            explained.status.code(),
+            failure.status.code(),
+            "{explained:?}"
+        );
+        let output = String::from_utf8_lossy(&explained.stdout);
+        assert!(output.contains("1 Tests, 1 fehlgeschlagen"), "{output}");
+        assert!(!output.contains("--since: Basis"), "{output}");
+        let report = String::from_utf8_lossy(&explained.stderr);
+        assert!(report.contains("1 von 2 Tests ausgewählt."), "{report}");
+        assert!(report.contains("gemeinsamer Vorfahr"), "{report}");
+        let ranking: Vec<_> = report
+            .lines()
+            .filter(|line| line.starts_with("slowest\t"))
+            .collect();
+        assert_eq!(ranking.len(), 1, "{report}");
+        assert!(
+            ranking[0].ends_with("affected.phos::affected#1"),
+            "{report}"
+        );
         let filtered = invoke(&[
             "-p",
             profile,
