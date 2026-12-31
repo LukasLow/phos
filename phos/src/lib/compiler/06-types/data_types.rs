@@ -493,7 +493,7 @@ impl State<'_> {
                         }
                         return Err(self.error(
                             value.span(),
-                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral, eine geprüfte Funktionsrückgabe oder direkte gleichartige Operanden für +, - oder *, bzw. ein direktes vorzeichenbehaftetes Negationsargument.",
+                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral, eine geprüfte Funktionsrückgabe oder direkte gleichartige Operanden für +, -, *, // oder %, bzw. ein direktes vorzeichenbehaftetes Negationsargument.",
                         ));
                     }
                     // Only the explicit Bool binding can consume a newly
@@ -757,7 +757,7 @@ impl State<'_> {
             })
         {
             return Err(self.error(span,
-                "I256/U256 bis I4096/U4096: Vergleiche nur in expliziter Bool-Bindung, +, -, * nur in expliziter gleichartiger Bindung mit direkten gleichartigen Operanden."));
+                "I256/U256 bis I4096/U4096: Vergleiche nur in expliziter Bool-Bindung, +,-,*,//,% nur in expliziter gleichartiger Bindung mit direkten gleichartigen Operanden."));
         }
         if let Expr::Unary { expr, .. } = e
             && ident(expr).is_some_and(|name| self.wide_values.contains_key(name))

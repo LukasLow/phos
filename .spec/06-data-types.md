@@ -100,7 +100,7 @@ def main():
     print(lower, first, second)
 ```
 
-Addition, Subtraktion und Multiplikation zweier gleichartiger, bereits typisierter direkter
+Addition, Subtraktion, Multiplikation, Ganzzahldivision (//) und Rest (%) zweier gleichartiger, bereits typisierter direkter
 Bezeichner sind in beiden flachen Modi über eine neue explizit gleichartig
 typisierte Bindung verfügbar. Die Operanden werden unveränderlich gelesen
 und bleiben verfügbar; das Ergebnis ist ein eigenständiger Wert. Über- und
@@ -108,7 +108,10 @@ Unterlauf dynamischer Operationen beenden das Programm in Dev und Prod
 mit einem Fehler. Die Negation eines direkten vorzeichenbehafteten Bezeichners
 ist ebenso in einer expliziten gleichartigen Bindung verfügbar; das Negieren
 des kleinsten vorzeichenbehafteten Wertes führt zum Überlauf. Vorzeichenlose
-Negation ist nicht verfügbar. Literale als Operanden werden zunächst separat typisiert.
+Negation ist nicht verfügbar. Ganzzahldivision schneidet Richtung null ab;
+der Rest trägt das Vorzeichen des Dividenden. Nullteiler und der Fall
+kleinster vorzeichenbehafteter Wert mit -1 führen bei Division und Rest
+zu einem Laufzeitfehler. Literale als Operanden werden zunächst separat typisiert.
 
 ```phos
 def main():

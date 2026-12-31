@@ -792,8 +792,6 @@ fn fixed_wide_add_sub_rejects_unproven_contexts_before_lowering() {
         "result U256 := first!read - second",
         "result U256 := first - second.value",
         "result U256 := first + second[0]",
-        "result U256 := first // second",
-        "result U256 := first % second",
         "result U256 := first & second",
         "first = first + second",
         "first += second",
@@ -984,6 +982,154 @@ fn fixed_wide_multiplication_and_signed_negation_reject_unproven_contexts() {
     p.both(
         "def main():\n    first Int := 4\n    second Int := 2\n    print(first * second, -first)\n",
         "8 -4\n",
+    );
+}
+
+const WIDE_QUOT_REM_VECTORS: &str = include_str!("wide-fixed-quot-rem-vectors.tsv");
+
+fn wide_quot_rem_vectors() -> impl Iterator<Item = [&'static str; 5]> {
+    WIDE_QUOT_REM_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            line.split('\t')
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("five independent vector fields")
+        })
+}
+
+#[test]
+fn fixed_wide_quotient_and_remainder_are_truncating_owned_results() {
+    let mut groups = std::collections::BTreeMap::<&str, Vec<[&str; 5]>>::new();
+    for row in wide_quot_rem_vectors().filter(|row| !matches!(row[4], "zero" | "overflow")) {
+        groups.entry(row[0]).or_default().push(row);
+    }
+    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 140);
+    let p = Project::new();
+    for (kind, rows) in groups {
+        let mut local = "def main():\n".to_owned();
+        let mut signature = local.clone();
+        let mut expected = String::new();
+        let mut signature_expected = String::new();
+        for (index, [_, a, b, q, r]) in rows.iter().enumerate() {
+            let code = format!(
+                "    first_{index} {kind} := {a}\n    second_{index} {kind} := {b}\n    left_view_{index} := first_{index}!read\n    right_view_{index} := second_{index}!read\n    quotient_{index} {kind} := first_{index} // right_view_{index}\n    remainder_{index} {kind} := left_view_{index} % second_{index}\n    product_{index} {kind} := quotient_{index} * second_{index}\n    reconstructed_{index} {kind} := product_{index} + remainder_{index}\n    same_{index} Bool := reconstructed_{index} == left_view_{index}\n    print(quotient_{index}, remainder_{index}, same_{index}, first_{index}, second_{index})\n"
+            );
+            local.push_str(&code);
+            signature.push_str(&code);
+            signature.push_str(&format!("    saved_q_{index} {kind} := divide_pair(left_view_{index}, second_{index})\n    saved_r_{index} {kind} := residue_pair(first_{index}, right_view_{index})\n    print(saved_q_{index}, saved_r_{index}, first_{index}, second_{index})\n"));
+            let row = format!("{q} {r} true {a} {b}\n");
+            expected.push_str(&row);
+            signature_expected.push_str(&row);
+            signature_expected.push_str(&format!("{q} {r} {a} {b}\n"));
+        }
+        local.push_str(&format!("    one {kind} := 1\n    self_q {kind} := one // one\n    self_r {kind} := one % one\n    print(self_q,self_r,one)\n"));
+        signature.push_str(&format!("    one {kind} := 1\n    self_q {kind} := one // one\n    self_r {kind} := one % one\n    print(self_q,self_r,one)\n\ndef divide_pair(first {kind}, second {kind}!read) -> {kind}:\n    result {kind} := first // second\n    return result\n\ndef residue_pair(first {kind}, second {kind}!read) -> {kind}:\n    result {kind} := first % second\n    return result\n"));
+        expected.push_str("1 0 1\n");
+        signature_expected.push_str("1 0 1\n");
+        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
+            p.both(source, output);
+            for prod in [false, true] {
+                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+                assert!(generated.contains(&format!(
+                    "{kind}::quotient_checked(&first_0, &*right_view_0)"
+                )));
+                assert!(generated.contains(&format!(
+                    "{kind}::remainder_checked(&*left_view_0, &second_0)"
+                )));
+                if source == &signature {
+                    assert!(
+                        generated.contains(&format!("{kind}::quotient_checked(&*first, &*second)"))
+                    );
+                    assert!(
+                        generated
+                            .contains(&format!("{kind}::remainder_checked(&*first, &*second)"))
+                    );
+                }
+                assert!(!generated.contains("Integer::"));
+                assert!(!generated.contains("Arithmetic::"));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_quotient_and_remainder_check_zero_and_signed_min_overflow() {
+    let p = Project::new();
+    let mut count = 0;
+    for [kind, a, b, q, r] in wide_quot_rem_vectors() {
+        for (op, expected) in [("//", q), ("%", r)] {
+            let message = match expected {
+                "zero" => "Phos: Division durch 0\n",
+                "overflow" => "Phos: Ganzzahl-Überlauf (overflow)\n",
+                _ => continue,
+            };
+            count += 1;
+            let source = format!(
+                "def main():\n    first {kind} := {a}\n    second {kind} := {b}\n    view := second!read\n    result {kind} := first {op} view\n    print(result)\n"
+            );
+            for prod in [false, true] {
+                let out = p.run(&source, prod);
+                assert_eq!(out.status.code(), Some(1), "{source}");
+                assert!(out.stdout.is_empty());
+                assert_eq!(String::from_utf8_lossy(&out.stderr), message, "{source}");
+            }
+        }
+    }
+    assert_eq!(count, 40);
+}
+
+#[test]
+fn fixed_wide_quotient_remainder_reject_unproven_contexts() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for error in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend error: {profile} {source}")
+                };
+                assert!(
+                    text.contains("I256/U256") && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    for stmt in [
+        "result := first // second",
+        "result U512 := first % second",
+        "result U256 := first / second",
+        "result U256 := first // 1",
+        "result U256 := 1 % second",
+        "result U256 := 1 // 2",
+        "result U256 := first % signed",
+        "result U256 := first // larger",
+        "result U256 := first % unknown",
+        "result U256 := first // second % first",
+        "result U256 := first!read // second",
+        "result U256 := first % second.value",
+        "result U256 := first // second[0]",
+        "result I256 := first // second",
+        "print(first // second)",
+        "print(first % second)",
+        "first = first // second",
+    ] {
+        reject(&format!(
+            "def main():\n    first U256 := 1\n    second U256 := 2\n    signed I256 := -1\n    larger U512 := 1\n    {stmt}\n"
+        ));
+    }
+    p.both(
+        "def main():\n    print(-7 // 3, -7 % 3, 7 // -3, 7 % -3)\n",
+        "-2 -1 -2 1\n",
     );
 }
 

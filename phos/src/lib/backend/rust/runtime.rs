@@ -158,6 +158,31 @@ pub mod prelude {
             Some(Self(result))
         }
 
+        fn div_rem(&self, divisor: &Self) -> Option<(Self, Self)> {
+            if divisor.is_zero() { return None; }
+            let mut quotient = Self([0_u64; N]);
+            let mut remainder = Self([0_u64; N]);
+            for bit in (0..N * 64).rev() {
+                let mut carry = (self.0[bit / 64] >> (bit % 64)) & 1;
+                // The remainder is at most the processed dividend prefix.
+                // Appending its next bit therefore fits the original width,
+                // even if the divisor has its highest bit set.
+                for limb in &mut remainder.0 {
+                    let next = *limb >> 63;
+                    *limb = (*limb << 1) | carry;
+                    carry = next;
+                }
+                if carry != 0 { return None; }
+                // The old remainder is strictly below divisor, so this
+                // single subtraction is sufficient after appending a bit.
+                if remainder.compare(divisor) != std::cmp::Ordering::Less {
+                    remainder = remainder.checked_sub(divisor)?;
+                    quotient.0[bit / 64] |= 1_u64 << (bit % 64);
+                }
+            }
+            Some((quotient, remainder))
+        }
+
         fn fits_signed(&self, negative: bool) -> bool {
             let Some((&high, rest)) = self.0.split_last() else { return false };
             high < (1_u64 << 63)
@@ -250,6 +275,32 @@ pub mod prelude {
                     Self { magnitude, negative }
                 }
 
+                fn div_rem_checked(&self, other: &Self) -> (Self, Self) {
+                    if other.magnitude.is_zero() { fail("Division durch 0"); }
+                    let (quotient, remainder) = checked(self.magnitude.div_rem(&other.magnitude));
+                    let quotient_negative = self.negative ^ other.negative;
+                    let remainder_negative = self.negative;
+                    // Both operations reject signed MIN / -1, even though
+                    // the mathematical remainder in that case would be zero.
+                    checked((quotient.fits_signed(quotient_negative)
+                        && remainder.fits_signed(remainder_negative)).then(|| {
+                        let quotient_negative = quotient_negative && !quotient.is_zero();
+                        let remainder_negative = remainder_negative && !remainder.is_zero();
+                        (
+                            Self { magnitude: quotient, negative: quotient_negative },
+                            Self { magnitude: remainder, negative: remainder_negative },
+                        )
+                    }))
+                }
+
+                pub fn quotient_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).0
+                }
+
+                pub fn remainder_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).1
+                }
+
                 pub fn neg_checked(&self) -> Self {
                     let negative = !self.negative && !self.magnitude.is_zero();
                     checked(self.magnitude.fits_signed(negative).then(|| Self {
@@ -290,6 +341,20 @@ pub mod prelude {
 
                 pub fn mul_checked(&self, other: &Self) -> Self {
                     Self(checked(self.0.checked_mul(&other.0)))
+                }
+
+                fn div_rem_checked(&self, other: &Self) -> (Self, Self) {
+                    if other.0.is_zero() { fail("Division durch 0"); }
+                    let (quotient, remainder) = checked(self.0.div_rem(&other.0));
+                    (Self(quotient), Self(remainder))
+                }
+
+                pub fn quotient_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).0
+                }
+
+                pub fn remainder_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).1
                 }
             }
 

@@ -321,7 +321,10 @@ impl Expr {
         else {
             return None;
         };
-        if !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+        if !matches!(
+            op,
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::FloorDiv | BinaryOp::Rem
+        ) {
             return None;
         }
         let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
