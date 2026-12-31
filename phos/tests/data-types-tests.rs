@@ -502,6 +502,145 @@ fn standalone_wide_literal_returns_reject_adjacent_bounds_before_lowering() {
 }
 
 #[test]
+fn standalone_wide_signatures_borrow_direct_literal_arguments_for_all_widths() {
+    let p = Project::new();
+    let mut cases = vec![(
+        "256",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    )];
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [bits, min, max, unsigned_max, ..] = fields.as_slice() else {
+            panic!("Invalid golden fixture")
+        };
+        cases.push((bits, min, max, unsigned_max));
+    }
+    for (bits, minimum, maximum, unsigned_max) in cases {
+        let mut source = String::from("def main():\n");
+        let mut providers = String::new();
+        let mut expected = String::new();
+        let mut literals = Vec::new();
+        for (suffix, ty, literal, upper) in [
+            ("signed", format!("I{bits}"), minimum, maximum),
+            ("unsigned", format!("U{bits}"), unsigned_max, "0"),
+        ] {
+            let zero = if suffix == "signed" { "-0" } else { "0" };
+            source.push_str(&format!(
+                "    show_{suffix}({literal})\n    saved_{suffix} {ty} := identify_{suffix}({upper})\n    pair_{suffix}(saved_{suffix}, {literal})\n    pair_{suffix}({zero}, saved_{suffix})\n    print(saved_{suffix})\n"
+            ));
+            // Header order deliberately follows main, with both ordinary
+            // and !read annotations and a multiline parameter list.
+            providers.push_str(&format!(
+                "\n# provider for {suffix}\ndef show_{suffix}(value {ty}):\n    print(value)\n\ndef identify_{suffix}(value {ty}!read) -> {ty}:\n    return value\n\ndef pair_{suffix}(\n    first {ty},\n    second {ty}!read\n):\n    print(first, second)\n"
+            ));
+            expected.push_str(&format!(
+                "{literal}\n{upper} {literal}\n0 {upper}\n{upper}\n"
+            ));
+            literals.push((suffix, ty, literal, upper));
+        }
+        let leading_zeros = "0_".repeat(1300);
+        source.push_str(&format!(
+            "    show_unsigned({leading_zeros}1)\n    show_signed(1)\n"
+        ));
+        expected.push_str("1\n1\n");
+        // Even an unused parameterless helper must be checked, and can call
+        // a provider that appears later in source order.
+        source.push_str("\ndef unused():\n    show_unsigned(1)\n");
+        source.push_str(&providers);
+        p.both(&source, &expected);
+        for prod in [false, true] {
+            let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+            for (suffix, ty, literal, upper) in &literals {
+                assert!(generated.contains(&format!(
+                    "fn show_{suffix}(value: &phos_runtime::prelude::{ty})"
+                )));
+                assert!(
+                    generated.contains(&format!(
+                        "show_{suffix}(&phos_runtime::prelude::{ty}::from_decimal(\"{literal}\"))"
+                    )),
+                    "{generated}"
+                );
+                assert!(
+                    generated.contains(&format!(
+                        "identify_{suffix}(&phos_runtime::prelude::{ty}::from_decimal(\"{upper}\"))"
+                    )),
+                    "{generated}"
+                );
+                assert!(
+                    generated.contains(&format!(
+                        "&phos_runtime::prelude::{ty}::from_decimal(\"0\")"
+                    )),
+                    "{generated}"
+                );
+            }
+            assert!(generated.contains("return (*value).clone();"));
+        }
+    }
+}
+
+#[test]
+fn standalone_wide_literal_arguments_reject_adjacent_bounds_before_lowering() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let mut cases = vec![(
+        "256",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819969",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+    )];
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [bits, _, _, _, below, above, above_unsigned, ..] = fields.as_slice() else {
+            panic!("Invalid golden fixture")
+        };
+        cases.push((bits, below, above, above_unsigned));
+    }
+    for (bits, below, above, above_unsigned) in cases {
+        for (ty, literal) in [
+            (format!("I{bits}"), below),
+            (format!("I{bits}"), above),
+            (format!("U{bits}"), above_unsigned),
+            (format!("U{bits}"), "-0"),
+            (format!("U{bits}"), "-1"),
+        ] {
+            let source = format!(
+                "def main():\n    show({literal})\n\ndef show(value {ty}!read):\n    print(value)\n"
+            );
+            fs::write(&path, &source).unwrap();
+            for profile in ["dev", "prod"] {
+                let ctx = BuildContext::for_host(profile);
+                for error in [
+                    p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                    p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+                ] {
+                    let CompileError::Frontend(text) = error else {
+                        panic!("expected frontend error: {profile} {source}")
+                    };
+                    assert!(
+                        text.contains(&format!("Ganzzahl außerhalb des {ty}-Bereichs."))
+                            && text.contains("main.phos:2:"),
+                        "{profile}: {text}"
+                    );
+                }
+            }
+        }
+    }
+    p.both(
+        "def small(value I8) -> I8:\n    return value\n\ndef main():\n    print(small(-1))\n",
+        "-1\n",
+    );
+}
+
+#[test]
 fn standalone_wide_signatures_reject_unproven_callers_and_unsupported_contexts() {
     use phos::comptime::BuildContext;
     let p = Project::new();
@@ -1244,143 +1383,4 @@ def main():
         );
         p.rejects(&source, "Indexgrenze");
     }
-}
-
-#[test]
-fn standalone_wide_signatures_borrow_direct_literal_arguments_for_all_widths() {
-    let p = Project::new();
-    let mut cases = vec![(
-        "256",
-        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
-        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
-        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
-    )];
-    for line in WIDE_FIXED_VECTORS
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-    {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        let [bits, min, max, unsigned_max, ..] = fields.as_slice() else {
-            panic!("Invalid golden fixture")
-        };
-        cases.push((bits, min, max, unsigned_max));
-    }
-    for (bits, minimum, maximum, unsigned_max) in cases {
-        let mut source = String::from("def main():\n");
-        let mut providers = String::new();
-        let mut expected = String::new();
-        let mut literals = Vec::new();
-        for (suffix, ty, literal, upper) in [
-            ("signed", format!("I{bits}"), minimum, maximum),
-            ("unsigned", format!("U{bits}"), unsigned_max, "0"),
-        ] {
-            let zero = if suffix == "signed" { "-0" } else { "0" };
-            source.push_str(&format!(
-                "    show_{suffix}({literal})\n    saved_{suffix} {ty} := identify_{suffix}({upper})\n    pair_{suffix}(saved_{suffix}, {literal})\n    pair_{suffix}({zero}, saved_{suffix})\n    print(saved_{suffix})\n"
-            ));
-            // Header order deliberately follows main, with both ordinary
-            // and !read annotations and a multiline parameter list.
-            providers.push_str(&format!(
-                "\n# provider for {suffix}\ndef show_{suffix}(value {ty}):\n    print(value)\n\ndef identify_{suffix}(value {ty}!read) -> {ty}:\n    return value\n\ndef pair_{suffix}(\n    first {ty},\n    second {ty}!read\n):\n    print(first, second)\n"
-            ));
-            expected.push_str(&format!(
-                "{literal}\n{upper} {literal}\n0 {upper}\n{upper}\n"
-            ));
-            literals.push((suffix, ty, literal, upper));
-        }
-        let leading_zeros = "0_".repeat(1300);
-        source.push_str(&format!(
-            "    show_unsigned({leading_zeros}1)\n    show_signed(1)\n"
-        ));
-        expected.push_str("1\n1\n");
-        // Even an unused parameterless helper must be checked, and can call
-        // a provider that appears later in source order.
-        source.push_str("\ndef unused():\n    show_unsigned(1)\n");
-        source.push_str(&providers);
-        p.both(&source, &expected);
-        for prod in [false, true] {
-            let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
-            for (suffix, ty, literal, upper) in &literals {
-                assert!(generated.contains(&format!(
-                    "fn show_{suffix}(value: &phos_runtime::prelude::{ty})"
-                )));
-                assert!(
-                    generated.contains(&format!(
-                        "show_{suffix}(&phos_runtime::prelude::{ty}::from_decimal(\"{literal}\"))"
-                    )),
-                    "{generated}"
-                );
-                assert!(
-                    generated.contains(&format!(
-                        "identify_{suffix}(&phos_runtime::prelude::{ty}::from_decimal(\"{upper}\"))"
-                    )),
-                    "{generated}"
-                );
-                assert!(
-                    generated.contains(&format!(
-                        "&phos_runtime::prelude::{ty}::from_decimal(\"0\")"
-                    )),
-                    "{generated}"
-                );
-            }
-            assert!(generated.contains("return (*value).clone();"));
-        }
-    }
-}
-
-#[test]
-fn standalone_wide_literal_arguments_reject_adjacent_bounds_before_lowering() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let mut cases = vec![(
-        "256",
-        "-57896044618658097711785492504343953926634992332820282019728792003956564819969",
-        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
-        "115792089237316195423570985008687907853269984665640564039457584007913129639936",
-    )];
-    for line in WIDE_FIXED_VECTORS
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-    {
-        let fields = line.split('\t').collect::<Vec<_>>();
-        let [bits, _, _, _, below, above, above_unsigned, ..] = fields.as_slice() else {
-            panic!("Invalid golden fixture")
-        };
-        cases.push((bits, below, above, above_unsigned));
-    }
-    for (bits, below, above, above_unsigned) in cases {
-        for (ty, literal) in [
-            (format!("I{bits}"), below),
-            (format!("I{bits}"), above),
-            (format!("U{bits}"), above_unsigned),
-            (format!("U{bits}"), "-0"),
-            (format!("U{bits}"), "-1"),
-        ] {
-            let source = format!(
-                "def main():\n    show({literal})\n\ndef show(value {ty}!read):\n    print(value)\n"
-            );
-            fs::write(&path, &source).unwrap();
-            for profile in ["dev", "prod"] {
-                let ctx = BuildContext::for_host(profile);
-                for error in [
-                    p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                    p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-                ] {
-                    let CompileError::Frontend(text) = error else {
-                        panic!("expected frontend error: {profile} {source}")
-                    };
-                    assert!(
-                        text.contains(&format!("Ganzzahl außerhalb des {ty}-Bereichs."))
-                            && text.contains("main.phos:2:"),
-                        "{profile}: {text}"
-                    );
-                }
-            }
-        }
-    }
-    p.both(
-        "def small(value I8) -> I8:\n    return value\n\ndef main():\n    print(small(-1))\n",
-        "-1\n",
-    );
 }
