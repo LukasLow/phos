@@ -87,6 +87,7 @@ impl Scan<'_> {
                 };
                 params.push(Param {
                     name: String::new(),
+                    name_span: None,
                     is_self: false,
                     ty: Some(ty),
                     attach,

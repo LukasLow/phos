@@ -119,12 +119,563 @@ pub struct CheckOutput {
 #[derive(Debug, Clone)]
 struct VarInfo {
     span: Span,
+    definition_span: Option<Span>,
     is_const: bool,
     is_read_borrowed: bool,
     is_mut_borrow: bool,
     is_param: bool,
     used: bool,
     suppress_unused: bool,
+}
+
+/// Distinguishes lexical declarations from forward-visible function names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionKind {
+    Local,
+    Function,
+}
+
+/// A positive ordinary occurrence, resolved in the same checker scope as
+/// compilation. The ranges belong to the same original parsed program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectCallSpans {
+    pub call_span: Span,
+    pub argument_spans: Vec<Span>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalDefinition {
+    pub name: String,
+    pub occurrence_span: Span,
+    pub declaration_span: Span,
+    pub kind: DefinitionKind,
+    pub call: Option<DirectCallSpans>,
+}
+
+/// Direct imported call evidence only; the observed workspace graph must
+/// separately prove the exact provider and target declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedCallSite {
+    pub module: Option<String>,
+    pub name: String,
+    pub span: Span,
+    pub arity: usize,
+    pub call_span: Span,
+    pub argument_spans: Vec<Span>,
+}
+
+/// Opt-in actual lexical evidence for completion at a whole ordinary bare call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BareCallPrefix {
+    pub name: String,
+    pub span: Span,
+    pub arity: usize,
+    pub shadows: Vec<String>,
+}
+
+/// Opt-in actual in-scope declarations for a whole ordinary value prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalValuePrefix {
+    pub name: String,
+    pub span: Span,
+    pub candidates: Vec<(String, Span)>,
+}
+
+#[derive(Default)]
+struct DefinitionImports {
+    modules: HashSet<String>,
+    symbols: HashSet<String>,
+}
+
+impl DefinitionImports {
+    fn contains(&self, name: &str) -> bool {
+        self.modules.contains(name) || self.symbols.contains(name)
+    }
+
+    fn from_program(program: &Program) -> Option<Self> {
+        let mut result = Self::default();
+        let relative = |p: &ModulePath| {
+            p.root.is_none()
+                && p.relative_dots == 1
+                && matches!(p.segments.as_slice(), [name] if direct_definition_function_name(name))
+        };
+        for import in &program.imports {
+            let name = import.local_name();
+            if !relative(&import.path)
+                || !direct_definition_function_name(name)
+                || result.contains(name)
+            {
+                return None;
+            }
+            result.modules.insert(name.to_owned());
+        }
+        for import in &program.from_imports {
+            if !relative(&import.path) {
+                return None;
+            }
+            for symbol in &import.symbols {
+                let name = symbol.local_name();
+                if !direct_definition_function_name(name)
+                    || !direct_definition_function_name(&symbol.name)
+                    || result.contains(name)
+                {
+                    return None;
+                }
+                result.symbols.insert(name.to_owned());
+            }
+        }
+        (!result.modules.is_empty() || !result.symbols.is_empty()).then_some(result)
+    }
+}
+
+const MAX_LOCAL_DEFINITIONS: usize = 128;
+
+fn ordinary_definition_type(ty: &TypeExpr) -> bool {
+    matches!(ty, TypeExpr::Named { path, args, .. }
+        if args.is_empty() && matches!(path.as_slice(), [name]
+            if matches!(name.as_str(), "Int" | "Str" | "Bool" | "F32" | "F64"
+                | "I8" | "I16" | "I32" | "I64" | "I128"
+                | "U8" | "U16" | "U32" | "U64" | "U128")))
+}
+
+type DefinitionFunctions = HashMap<String, (Span, usize)>;
+
+fn direct_definition_function_name(name: &str) -> bool {
+    is_lower_name(name) && !name.starts_with('_') && !matches!(name, "main" | "print" | "len")
+}
+
+fn ordinary_definition_expr(
+    expr: &Expr,
+    functions: &DefinitionFunctions,
+    imports: Option<&DefinitionImports>,
+    allow_call: bool,
+) -> bool {
+    match expr {
+        Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Ident(..) => true,
+        Expr::Unary { expr, .. } => ordinary_definition_expr(expr, functions, imports, allow_call),
+        Expr::Binary { left, right, .. } => {
+            ordinary_definition_expr(left, functions, imports, allow_call)
+                && ordinary_definition_expr(right, functions, imports, allow_call)
+        }
+        Expr::Call { callee, args, .. } if allow_call => {
+            let known = match callee.as_ref() {
+                Expr::Ident(name, _) => {
+                    direct_definition_function_name(name)
+                        && (functions
+                            .get(name)
+                            .is_some_and(|(_, arity)| *arity == args.len())
+                            || imports.is_some_and(|i| i.symbols.contains(name)))
+                }
+                Expr::ModuleAccess { module, member, .. } => imports.is_some_and(|i| {
+                    i.modules.contains(module) && direct_definition_function_name(member)
+                }),
+                _ => false,
+            };
+            known
+                && args.iter().all(|arg| {
+                    arg.name.is_none()
+                        && ordinary_definition_expr(&arg.value, functions, imports, false)
+                })
+        }
+        _ => false,
+    }
+}
+
+fn ordinary_definition_stmts(
+    body: &[Stmt],
+    functions: &DefinitionFunctions,
+    imports: Option<&DefinitionImports>,
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    body.iter().all(|stmt| match stmt {
+        Stmt::Bind {
+            name, ty, value, ..
+        } => {
+            is_lower_name(name)
+                && !name.starts_with("__")
+                && !functions.contains_key(name.as_str())
+                && !imports.is_some_and(|i| i.contains(name))
+                && ty.as_ref().is_none_or(ordinary_definition_type)
+                && ordinary_definition_expr(value, functions, imports, true)
+        }
+        Stmt::Assign {
+            target: Expr::Ident(name, _),
+            ty: None,
+            value,
+            ..
+        } => {
+            is_lower_name(name)
+                && !name.starts_with("__")
+                && !functions.contains_key(name.as_str())
+                && !imports.is_some_and(|i| i.contains(name))
+                && ordinary_definition_expr(value, functions, imports, true)
+        }
+        Stmt::Return { value, .. } => value
+            .as_ref()
+            .is_none_or(|value| ordinary_definition_expr(value, functions, imports, true)),
+        // A whole ordinary direct call in statement position has the same
+        // checked lexical/arity evidence as a direct binding or return.
+        // Do not admit compound expressions, nested calls or named/complex
+        // operands into this additional context.
+        Stmt::Expr { expr, .. } => {
+            matches!(expr,Expr::Call{args,..}
+            if args.iter().all(|arg|arg.name.is_none() && completion_atom(&arg.value)))
+                && ordinary_definition_expr(expr, functions, imports, true)
+        }
+        // The checker already evaluates each ordinary condition in the
+        // enclosing lexical scope and pushes/pops each branch separately.
+        // No compile-time or expression-valued branches are admitted.
+        Stmt::If {
+            branches,
+            else_body,
+            ..
+        } => {
+            !branches.is_empty()
+                && branches.iter().all(|(condition, statements)| {
+                    ordinary_definition_expr(condition, functions, imports, true)
+                        && ordinary_definition_stmts(statements, functions, imports, depth + 1)
+                })
+                && else_body.as_ref().is_none_or(|statements| {
+                    ordinary_definition_stmts(statements, functions, imports, depth + 1)
+                })
+        }
+        _ => false,
+    })
+}
+
+fn ordinary_definition_functions(
+    program: &Program,
+    imports: Option<&DefinitionImports>,
+) -> Option<DefinitionFunctions> {
+    if !program.contracts.is_empty()
+        || !program.requirements.is_empty()
+        || program.module_docs.is_some()
+        || !program.apis.is_empty()
+        || !program.tests.is_empty()
+        || !program.origins.is_empty()
+        || !program.constants.is_empty()
+        || !program.comptime_ifs.is_empty()
+        || !program.build_modules.is_empty()
+        || (imports.is_none() && (!program.imports.is_empty() || !program.from_imports.is_empty()))
+        || !program.symbol_origins.is_empty()
+    {
+        return None;
+    }
+    let mut functions = DefinitionFunctions::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else { return None };
+        if f.name_span.line == 0
+            || f.name_span.col_start == 0
+            || f.name_span.col_end.checked_sub(f.name_span.col_start) != Some(f.name.len())
+            || imports.is_some_and(|i| i.contains(&f.name))
+            || functions
+                .insert(f.name.clone(), (f.name_span, f.params.len()))
+                .is_some()
+        {
+            return None;
+        }
+    }
+    program
+        .items
+        .iter()
+        .all(|item| {
+            let Item::Fn(f) = item else { return false };
+            f.receiver.is_none()
+                && f.foreign.is_none()
+                && f.generics.is_empty()
+                && !f.name.starts_with("__")
+                && f.params.iter().all(|p| {
+                    !p.is_self
+                        && p.attach.is_none()
+                        && !functions.contains_key(p.name.as_str())
+                        && !imports.is_some_and(|i| i.contains(&p.name))
+                        && p.ty.as_ref().is_some_and(ordinary_definition_type)
+                })
+                && f.ret
+                    .as_ref()
+                    .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
+                && ordinary_definition_stmts(&f.body, &functions, imports, 0)
+        })
+        .then_some(functions)
+}
+
+// Completion deliberately has its own gate. An unresolved callee prefix
+// is not definition evidence, and candidate names may genuinely be shadowed.
+fn ordinary_completion_headers(program: &Program) -> bool {
+    if !program.contracts.is_empty()
+        || !program.requirements.is_empty()
+        || program.module_docs.is_some()
+        || !program.apis.is_empty()
+        || !program.tests.is_empty()
+        || !program.origins.is_empty()
+        || !program.constants.is_empty()
+        || !program.comptime_ifs.is_empty()
+        || !program.build_modules.is_empty()
+        || !program.imports.is_empty()
+        || !program.from_imports.is_empty()
+        || !program.symbol_origins.is_empty()
+    {
+        return false;
+    }
+    let mut names = HashSet::new();
+    program.items.iter().all(|item| {
+        let Item::Fn(f) = item else {
+            return false;
+        };
+        f.receiver.is_none()
+            && f.foreign.is_none()
+            && f.generics.is_empty()
+            && is_lower_name(&f.name)
+            && !f.name.starts_with("__")
+            && f.name_span.line != 0
+            && f.name_span.col_start != 0
+            && f.name_span.col_end.checked_sub(f.name_span.col_start) == Some(f.name.len())
+            && names.insert(f.name.as_str())
+            && f.params.iter().all(|p| {
+                !p.is_self
+                    && p.attach.is_none()
+                    && p.ty.as_ref().is_some_and(ordinary_definition_type)
+            })
+            && f.ret
+                .as_ref()
+                .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
+    })
+}
+
+fn completion_atom(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Ident(..)
+    )
+}
+
+fn completion_scalar(expr: &Expr, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match expr {
+        Expr::Unary { expr, .. } => completion_scalar(expr, depth + 1),
+        Expr::Binary { left, right, .. } => {
+            completion_scalar(left, depth + 1) && completion_scalar(right, depth + 1)
+        }
+        atom => completion_atom(atom),
+    }
+}
+
+fn bare_call_shape(expr: &Expr) -> bool {
+    matches!(expr,Expr::Call{callee,args,..} if matches!(callee.as_ref(),Expr::Ident(..)) && args.len()<=128 && args.iter().all(|arg|arg.name.is_none() && completion_atom(&arg.value)))
+}
+
+fn bare_completion_body(body: &[Stmt], depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    let value = |value: &Expr| completion_scalar(value, 0) || bare_call_shape(value);
+    body.iter().all(|stmt| match stmt {
+        Stmt::Bind {
+            name,
+            ty,
+            value: expr,
+            ..
+        } => {
+            matches!(
+                classify_name(name),
+                NameKind::Lower | NameKind::Const | NameKind::Wildcard
+            ) && !name.starts_with("__")
+                && ty.as_ref().is_none_or(ordinary_definition_type)
+                && value(expr)
+        }
+        Stmt::Return { value: expr, .. } => expr.as_ref().is_none_or(value),
+        Stmt::Expr { expr, .. } => bare_call_shape(expr),
+        Stmt::If {
+            branches,
+            else_body,
+            ..
+        } => {
+            !branches.is_empty()
+                && branches.iter().all(|(cond, stmts)| {
+                    completion_scalar(cond, 0) && bare_completion_body(stmts, depth + 1)
+                })
+                && else_body
+                    .as_ref()
+                    .is_none_or(|stmts| bare_completion_body(stmts, depth + 1))
+        }
+        _ => false,
+    })
+}
+
+/// Separate completion-only pass. The normal checker decides known local
+/// binding errors, and a prefix never becomes positive definition evidence.
+pub fn bare_call_completions(program: &Program, file: &str) -> Option<Vec<BareCallPrefix>> {
+    if !ordinary_completion_headers(program)
+        || !program
+            .items
+            .iter()
+            .all(|item| matches!(item,Item::Fn(f) if bare_completion_body(&f.body,0)))
+    {
+        return None;
+    }
+    let mut checker = Checker::new(file);
+    checker.bare_call_prefixes = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    checker.bare_call_prefixes
+}
+
+fn local_value_scalar(expr: &Expr, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match expr {
+        Expr::Unary { op, expr, .. } => {
+            matches!(op, UnaryOp::Neg | UnaryOp::Not) && local_value_scalar(expr, depth + 1)
+        }
+        Expr::Binary {
+            op, left, right, ..
+        } => {
+            matches!(
+                op,
+                BinaryOp::Add
+                    | BinaryOp::Sub
+                    | BinaryOp::Mul
+                    | BinaryOp::Div
+                    | BinaryOp::FloorDiv
+                    | BinaryOp::Rem
+                    | BinaryOp::Eq
+                    | BinaryOp::Ne
+                    | BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge
+                    | BinaryOp::And
+                    | BinaryOp::Or
+            ) && local_value_scalar(left, depth + 1)
+                && local_value_scalar(right, depth + 1)
+        }
+        atom => completion_atom(atom),
+    }
+}
+
+fn ordinary_local_value_body(body: &[Stmt]) -> bool {
+    body.iter().all(|stmt| match stmt {
+        Stmt::Bind {
+            name, ty, value, ..
+        } => {
+            is_lower_name(name)
+                && !name.starts_with("__")
+                && ty.as_ref().is_none_or(ordinary_definition_type)
+                && local_value_scalar(value, 0)
+        }
+        Stmt::Assign {
+            target: Expr::Ident(name, _),
+            ty: None,
+            value,
+            ..
+        } => direct_definition_function_name(name) && local_value_scalar(value, 0),
+        Stmt::Return { value, .. } => value
+            .as_ref()
+            .is_none_or(|value| local_value_scalar(value, 0)),
+        _ => false,
+    })
+}
+
+fn exact_plain_parameter(p: &Param) -> bool {
+    let (Some(name), Some(TypeExpr::Named { span, .. })) = (p.name_span, p.ty.as_ref()) else {
+        return false;
+    };
+    !p.is_self
+        && p.attach.is_none()
+        && direct_definition_function_name(&p.name)
+        && name.line > 0
+        && name.col_start > 0
+        && name.line == span.line
+        && name.col_end.checked_sub(name.col_start) == Some(p.name.len())
+        && name.col_start == p.span.col_start
+        && name.col_end < span.col_start
+        && span.col_end <= p.span.col_end
+}
+
+/// Separate straight-line value-prefix pass. Candidate declarations come
+/// from the actual checker scopes; an unbound prefix itself is not a read
+/// or a claim that the resulting program would compile.
+pub fn local_value_prefixes(program: &Program, file: &str) -> Option<Vec<LocalValuePrefix>> {
+    ordinary_definition_functions(program, None)?;
+    if !ordinary_completion_headers(program) || !program.items.iter().all(|item|matches!(item,Item::Fn(f) if f.params.iter().all(exact_plain_parameter) && ordinary_local_value_body(&f.body))) {return None;}
+    let mut checker = Checker::new(file);
+    checker.local_value_prefixes = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    checker.local_value_prefixes
+}
+
+/// Opt-in, bounded evidence for ordinary local/parameter reads, plain
+/// local assignment targets, and direct named ordinary free-function calls.
+/// Unsupported syntax, a binding-check error or overflow yields no evidence.
+/// This is not a full type check, reference index or general name resolver.
+pub fn local_definitions(program: &Program, file: &str) -> Option<Vec<LocalDefinition>> {
+    let functions = ordinary_definition_functions(program, None)?;
+    let mut checker = Checker::new(file);
+    checker.local_definitions = Some(Vec::new());
+    checker.definition_functions = Some(functions);
+    checker.run(program, std::iter::empty()).ok()?;
+    (!checker.local_definition_overflow).then_some(checker.local_definitions?)
+}
+
+/// Bounded direct call evidence for a program with only simple relative
+/// imports and ordinary scalar signatures. This does not resolve providers.
+pub fn imported_call_sites(program: &Program, file: &str) -> Option<Vec<ImportedCallSite>> {
+    let imports = DefinitionImports::from_program(program)?;
+    let functions = ordinary_definition_functions(program, Some(&imports))?;
+    let mut checker = Checker::new(file);
+    checker.definition_functions = Some(functions);
+    checker.definition_imports = Some(imports);
+    checker.imported_calls = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    (!checker.imported_call_overflow).then_some(checker.imported_calls?)
+}
+
+/// Only an ordinary scalar, receiverless, unattached exact-arity target
+/// can satisfy an imported direct-call fact. This is signature evidence,
+/// not a full argument type check or a general reference index.
+pub fn ordinary_imported_call_target(f: &FnDecl, arity: usize) -> bool {
+    direct_definition_function_name(&f.name)
+        && f.receiver.is_none()
+        && f.foreign.is_none()
+        && f.generics.is_empty()
+        && f.params.len() == arity
+        && f.params.iter().all(|p| {
+            !p.is_self && p.attach.is_none() && p.ty.as_ref().is_some_and(ordinary_definition_type)
+        })
+        && f.ret
+            .as_ref()
+            .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
+}
+
+/// Exact provenance of the first ordinary strict module-access error.
+#[derive(Debug, Clone)]
+pub struct EditorModuleDot {
+    pub span: Span,
+    pub module: String,
+    pub member: String,
+    pub error: PhosError,
+}
+
+/// Opt-in source-only probe; the ordinary checker remains strict and the
+/// lint-only fix collection is never enabled here.
+pub fn check_program_for_editor_module_dot(
+    program: &Program,
+    file: &str,
+) -> Option<EditorModuleDot> {
+    let mut checker = Checker::new(file);
+    checker.capture_module_dot = true;
+    let error = checker.run(program, std::iter::empty()).err()?;
+    let dot = checker.editor_module_dot?;
+    (error.span == dot.error.span
+        && error.file == dot.error.file
+        && error.message == dot.error.message
+        && error.hint == dot.error.hint)
+        .then_some(dot)
 }
 
 pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosError> {
@@ -196,6 +747,19 @@ pub(crate) fn module_dots(
 
 struct Checker<'a> {
     fixes: Option<Vec<ModuleDot>>,
+    capture_module_dot: bool,
+    editor_module_dot: Option<EditorModuleDot>,
+    local_definitions: Option<Vec<LocalDefinition>>,
+    local_definition_overflow: bool,
+    definition_functions: Option<DefinitionFunctions>,
+    definition_imports: Option<DefinitionImports>,
+    imported_calls: Option<Vec<ImportedCallSite>>,
+    imported_call_overflow: bool,
+    bare_call_prefixes: Option<Vec<BareCallPrefix>>,
+    local_value_prefixes: Option<Vec<LocalValuePrefix>>,
+    local_value_function: bool,
+    local_value_reads: usize,
+    bare_call_function: bool,
     file: &'a str,
     imported_modules: HashSet<String>,
     build_modules: HashSet<String>,
@@ -209,6 +773,19 @@ impl<'a> Checker<'a> {
     fn new(file: &'a str) -> Self {
         Self {
             fixes: None,
+            capture_module_dot: false,
+            editor_module_dot: None,
+            local_definitions: None,
+            local_definition_overflow: false,
+            definition_functions: None,
+            definition_imports: None,
+            imported_calls: None,
+            imported_call_overflow: false,
+            bare_call_prefixes: None,
+            local_value_prefixes: None,
+            local_value_function: false,
+            local_value_reads: 0,
+            bare_call_function: false,
             file,
             imported_modules: HashSet::new(),
             build_modules: HashSet::new(),
@@ -306,6 +883,7 @@ impl<'a> Checker<'a> {
                     c.name.clone(),
                     VarInfo {
                         span: c.name_span,
+                        definition_span: None,
                         is_const: true,
                         is_read_borrowed: false,
                         is_mut_borrow: false,
@@ -552,7 +1130,16 @@ impl<'a> Checker<'a> {
             fixes.push(dot);
             Ok(())
         } else {
-            Err(dot.error(self.file))
+            let error = dot.error(self.file);
+            if self.capture_module_dot {
+                self.editor_module_dot = Some(EditorModuleDot {
+                    span: dot.span,
+                    module: dot.module,
+                    member: dot.member,
+                    error: error.clone(),
+                });
+            }
+            Err(error)
         }
     }
 
@@ -719,6 +1306,7 @@ impl<'a> Checker<'a> {
                     "self".to_string(),
                     VarInfo {
                         span: p.span,
+                        definition_span: None,
                         is_const: false,
                         is_read_borrowed,
                         is_mut_borrow: p.attach == Some(AttachKind::Mut),
@@ -736,6 +1324,9 @@ impl<'a> Checker<'a> {
                         p.name.clone(),
                         VarInfo {
                             span: p.span,
+                            definition_span: p
+                                .name_span
+                                .filter(|_| is_lower_name(&p.name) && !p.name.starts_with("__")),
                             is_const: false,
                             is_read_borrowed,
                             is_mut_borrow: p.attach == Some(AttachKind::Mut),
@@ -748,9 +1339,14 @@ impl<'a> Checker<'a> {
             }
         }
 
-        for stmt in &f.body {
-            self.check_stmt(stmt)?;
-        }
+        let previous_bare_function = self.bare_call_function;
+        let previous_local_value_function = self.local_value_function;
+        self.local_value_function = self.local_value_prefixes.is_some() && !f.name.starts_with('_');
+        self.bare_call_function = self.bare_call_prefixes.is_some() && !f.name.starts_with('_');
+        let result = f.body.iter().try_for_each(|stmt| self.check_stmt(stmt));
+        self.bare_call_function = previous_bare_function;
+        self.local_value_function = previous_local_value_function;
+        result?;
 
         self.pop_scope();
         Ok(())
@@ -761,6 +1357,7 @@ impl<'a> Checker<'a> {
             name.to_owned(),
             VarInfo {
                 span,
+                definition_span: None,
                 is_const: false,
                 is_read_borrowed: false,
                 is_mut_borrow: false,
@@ -842,6 +1439,8 @@ impl<'a> Checker<'a> {
                 }
                 // Evaluate RHS before introducing the new binding.
                 self.check_expr(value)?;
+                self.record_bare_call_prefix(value);
+                self.record_local_value_prefix(value);
 
                 if name == "_" {
                     return Ok(());
@@ -878,6 +1477,7 @@ impl<'a> Checker<'a> {
                     name.clone(),
                     VarInfo {
                         span: *name_span,
+                        definition_span: Some(*name_span),
                         is_const,
                         is_read_borrowed: false,
                         is_mut_borrow: false,
@@ -903,7 +1503,21 @@ impl<'a> Checker<'a> {
                     )
                     .with_hint("Zum Anlegen einer neuen Variable nutze `:=` (z. B. `small u8 := 0`)."));
                 }
-                self.check_mutation_target(target, *span)
+                self.check_mutation_target(target, *span)?;
+                // Record a plain local assignment only after the actual
+                // mutation check succeeds. Do not mark the target used.
+                if let Expr::Ident(name, span) = target {
+                    self.record_local_occurrence(name, *span, true);
+                }
+                if self.local_value_prefixes.is_some() && self.local_value_function {
+                    let valid_target = matches!(target,Expr::Ident(name,_) if self.lookup(name).is_some_and(|info| !info.is_param && !info.is_const && !info.is_read_borrowed && !info.is_mut_borrow && info.definition_span.is_some()));
+                    if valid_target {
+                        self.record_local_value_prefix(value);
+                    } else {
+                        self.local_value_prefixes = None;
+                    }
+                }
+                Ok(())
             }
             Stmt::CompoundAssign {
                 target,
@@ -917,6 +1531,8 @@ impl<'a> Checker<'a> {
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {
                     self.check_expr(v)?;
+                    self.record_bare_call_prefix(v);
+                    self.record_local_value_prefix(v);
                 }
                 Ok(())
             }
@@ -974,6 +1590,7 @@ impl<'a> Checker<'a> {
                             var.clone(),
                             VarInfo {
                                 span: *var_span,
+                                definition_span: None,
                                 is_const: false,
                                 is_read_borrowed: false,
                                 is_mut_borrow: false,
@@ -1015,7 +1632,11 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Stmt::Drop { expr, .. } => self.check_expr(expr),
-            Stmt::Expr { expr, .. } => self.check_expr(expr),
+            Stmt::Expr { expr, .. } => {
+                self.check_expr(expr)?;
+                self.record_bare_call_prefix(expr);
+                Ok(())
+            }
         }
     }
 
@@ -1045,6 +1666,7 @@ impl<'a> Checker<'a> {
                     name.clone(),
                     VarInfo {
                         span: *span,
+                        definition_span: None,
                         is_const: false,
                         is_read_borrowed: false,
                         is_mut_borrow,
@@ -1241,10 +1863,261 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn record_local_occurrence(&mut self, name: &str, span: Span, assignment: bool) {
+        // A separate budget, never enabling or changing the navigation
+        // collector. The original completion contract also bounded actual
+        // local operands across an otherwise eligible document.
+        if self.local_value_prefixes.is_some()
+            && self.local_value_function
+            && direct_definition_function_name(name)
+            && self.lookup(name).is_some_and(|binding| {
+                binding.definition_span.is_some() && (!assignment || !binding.is_param)
+            })
+        {
+            if self.local_value_reads == MAX_LOCAL_DEFINITIONS {
+                self.local_value_prefixes = None;
+            } else {
+                self.local_value_reads += 1;
+            }
+        }
+        if self.local_definitions.is_some()
+            && let Some(declaration_span) = self
+                .lookup(name)
+                // Parameter reads have exact provenance, but parameter
+                // assignment targets are outside this narrow write scope.
+                .filter(|binding| !assignment || !binding.is_param)
+                .and_then(|binding| binding.definition_span)
+        {
+            self.push_definition(name, span, declaration_span, DefinitionKind::Local, None);
+        }
+    }
+
+    fn push_definition(
+        &mut self,
+        name: &str,
+        span: Span,
+        declaration_span: Span,
+        kind: DefinitionKind,
+        call: Option<DirectCallSpans>,
+    ) {
+        let Some(facts) = self.local_definitions.as_mut() else {
+            return;
+        };
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.local_definition_overflow = true;
+        } else {
+            facts.push(LocalDefinition {
+                name: name.into(),
+                occurrence_span: span,
+                declaration_span,
+                kind,
+                call,
+            });
+        }
+    }
+
+    fn record_local_value_prefix(&mut self, expr: &Expr) {
+        if self.local_value_prefixes.is_none() || !self.local_value_function {
+            return;
+        }
+        let Expr::Ident(name, span) = expr else {
+            return;
+        };
+        if !direct_definition_function_name(name) {
+            return;
+        }
+        let ordinary = |info: &VarInfo| {
+            !info.is_const
+                && (info.is_param || (!info.is_read_borrowed && !info.is_mut_borrow))
+                && info.definition_span.is_some()
+        };
+        if self.lookup(name).is_some_and(|info| !ordinary(info)) {
+            return;
+        }
+        let mut candidates = Vec::<(String, Span)>::new();
+        for (candidate, info) in self.scopes.iter().flat_map(|scope| scope.iter()) {
+            if candidate == name
+                || !candidate.starts_with(name)
+                || !direct_definition_function_name(candidate)
+                || !ordinary(info)
+            {
+                continue;
+            }
+            let Some(declaration) = info.definition_span else {
+                continue;
+            };
+            if !self
+                .lookup(candidate)
+                .is_some_and(|active| active.definition_span == Some(declaration))
+                || candidates.iter().any(|(existing, _)| existing == candidate)
+                || candidates.len() == MAX_LOCAL_DEFINITIONS
+            {
+                return;
+            }
+            candidates.push((candidate.clone(), declaration));
+        }
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+        let facts = self
+            .local_value_prefixes
+            .as_mut()
+            .expect("enabled collector");
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.local_value_prefixes = None;
+        } else {
+            facts.push(LocalValuePrefix {
+                name: name.clone(),
+                span: *span,
+                candidates,
+            });
+        }
+    }
+
+    // Called only for a checked entire RHS/return/expression statement,
+    // before introducing a new binding. No speculative lexical scan.
+    fn record_bare_call_prefix(&mut self, expr: &Expr) {
+        if self.bare_call_prefixes.is_none() || !self.bare_call_function || !bare_call_shape(expr) {
+            return;
+        }
+        let Expr::Call { callee, args, .. } = expr else {
+            return;
+        };
+        let Expr::Ident(name, span) = callee.as_ref() else {
+            return;
+        };
+        if !direct_definition_function_name(name) || self.lookup(name).is_some() {
+            return;
+        }
+        let mut shadows = Vec::new();
+        for candidate in self.scopes.iter().flat_map(|scope| scope.keys()) {
+            if candidate.starts_with(name) && !shadows.contains(candidate) {
+                if shadows.len() == MAX_LOCAL_DEFINITIONS {
+                    return;
+                }
+                shadows.push(candidate.clone());
+            }
+        }
+        shadows.sort();
+        let facts = self.bare_call_prefixes.as_mut().expect("enabled collector");
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.bare_call_prefixes = None;
+        } else {
+            facts.push(BareCallPrefix {
+                name: name.clone(),
+                span: *span,
+                arity: args.len(),
+                shadows,
+            });
+        }
+    }
+
+    fn record_direct_call(&mut self, callee: &Expr, args: &[CallArg], call_span: Span) {
+        if self.local_definitions.is_none() {
+            return;
+        }
+        let Expr::Ident(name, span) = callee else {
+            self.local_definitions = None;
+            return;
+        };
+        let Some((declaration_span, arity)) = self
+            .definition_functions
+            .as_ref()
+            .and_then(|functions| functions.get(name))
+            .copied()
+        else {
+            self.local_definitions = None;
+            return;
+        };
+        if !direct_definition_function_name(name)
+            || self.lookup(name).is_some()
+            || arity != args.len()
+            || args.iter().any(|arg| arg.name.is_some())
+        {
+            self.local_definitions = None;
+            return;
+        }
+        self.push_definition(
+            name,
+            *span,
+            declaration_span,
+            DefinitionKind::Function,
+            Some(DirectCallSpans {
+                call_span,
+                argument_spans: args.iter().map(|arg| arg.span).collect(),
+            }),
+        );
+    }
+
+    fn record_imported_call(&mut self, callee: &Expr, args: &[CallArg], call_span: Span) {
+        if self.imported_calls.is_none() {
+            return;
+        }
+        let Some(imports) = self.definition_imports.as_ref() else {
+            self.imported_calls = None;
+            return;
+        };
+        let fact = match callee {
+            Expr::Ident(name, span)
+                if self.lookup(name).is_none() && direct_definition_function_name(name) =>
+            {
+                if imports.symbols.contains(name) {
+                    Some(ImportedCallSite {
+                        module: None,
+                        name: name.clone(),
+                        span: *span,
+                        arity: args.len(),
+                        call_span,
+                        argument_spans: args.iter().map(|arg| arg.span).collect(),
+                    })
+                } else if self
+                    .definition_functions
+                    .as_ref()
+                    .and_then(|f| f.get(name))
+                    .is_some_and(|(_, arity)| *arity == args.len())
+                    && args.iter().all(|arg| arg.name.is_none())
+                {
+                    // Local calls in an importing document do not establish
+                    // imported provider evidence.
+                    return;
+                } else {
+                    None
+                }
+            }
+            Expr::ModuleAccess {
+                module,
+                member,
+                span,
+            } if imports.modules.contains(module)
+                && self.lookup(module).is_none()
+                && direct_definition_function_name(member) =>
+            {
+                Some(ImportedCallSite {
+                    module: Some(module.clone()),
+                    name: member.clone(),
+                    span: *span,
+                    arity: args.len(),
+                    call_span,
+                    argument_spans: args.iter().map(|arg| arg.span).collect(),
+                })
+            }
+            _ => None,
+        };
+        let Some(fact) = fact.filter(|_| args.iter().all(|arg| arg.name.is_none())) else {
+            self.imported_calls = None;
+            return;
+        };
+        let facts = self.imported_calls.as_mut().expect("checked above");
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.imported_call_overflow = true;
+        } else {
+            facts.push(fact);
+        }
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
-            Expr::Ident(name, _) => {
+            Expr::Ident(name, span) => {
+                self.record_local_occurrence(name, *span, false);
                 self.mark_used(name);
                 Ok(())
             }
@@ -1308,7 +2181,9 @@ impl<'a> Checker<'a> {
                 self.module_dot(object, field, *span)?;
                 self.check_expr(object)
             }
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, span } => {
+                self.record_direct_call(callee, args, *span);
+                self.record_imported_call(callee, args, *span);
                 self.check_expr(callee)?;
                 for arg in args {
                     self.check_expr(&arg.value)?;

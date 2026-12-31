@@ -83,6 +83,44 @@ def main():
 }
 
 #[test]
+fn parameter_name_spans_preserve_exact_tokens_and_broad_diagnostic_ranges() {
+    use phos::ast::Item;
+    use phos::span::Span;
+    for newline in ["\n", "\r\n"] {
+        let source =
+            format!("def choose(item Int, other Str) -> Int:{newline}    return item{newline}");
+        let program = lex(&source, "test.phos")
+            .and_then(|tokens| parse(tokens, "test.phos"))
+            .unwrap();
+        let Item::Fn(f) = &program.items[0] else {
+            panic!("function")
+        };
+        assert_eq!(f.params[0].name_span, Some(Span::new(1, 12, 16)));
+        assert_eq!(f.params[1].name_span, Some(Span::new(1, 22, 27)));
+        for p in &f.params {
+            let name = p.name_span.unwrap();
+            assert_eq!(&source[name.col_start - 1..name.col_end - 1], p.name);
+            assert_eq!(name.col_start, p.span.col_start);
+            assert!(p.span.col_end > name.col_end);
+        }
+    }
+    let source = "type Record all:\n    value Int\ndef Record.inspect(self!read, item Str!read) -> Int:\n    return 1\n";
+    let program = lex(source, "test.phos")
+        .and_then(|tokens| parse(tokens, "test.phos"))
+        .unwrap();
+    let Item::Fn(f) = &program.items[1] else {
+        panic!("method")
+    };
+    assert!(f.params[0].is_self);
+    for p in &f.params {
+        let name = p.name_span.unwrap();
+        let line = source.lines().nth(name.line - 1).unwrap();
+        assert_eq!(&line[name.col_start - 1..name.col_end - 1], p.name);
+        assert!(p.span.col_end > name.col_end);
+    }
+}
+
+#[test]
 fn rejects_invalid_import_forms() {
     let cases = [
         ("from math import *\n", "Wildcard-Imports"),
