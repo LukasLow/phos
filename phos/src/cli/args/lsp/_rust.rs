@@ -93,6 +93,9 @@ muss eindeutig sein; geänderter Text wird intern erneut geprüft.
 Keine Umbenennung von Funktionen oder Dateien, kein Schreibzugriff.
 completion bietet am exakten Ende eines gegebenen relativen Importpfads
 nur beobachtete eindeutige offene Modul- oder Paketnamen als Vorschläge.
+Bei einem gewöhnlichen qualifizierten Aufruf wird am exakten Memberende
+nur ein längerer eindeutiger Funktionsname mit passender Stelligkeit aus
+dem bereiten beobachteten Zielmodul vorgeschlagen.
 Kein Dateizugriff und keine allgemeine Vervollständigung."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -382,6 +385,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     };
                     let result = roots
                         .module_completion(&docs, uri, position)
+                        .or_else(|| roots.qualified_call_completion(&docs, uri, position))
                         .unwrap_or_else(|| completion::EMPTY.to_owned());
                     send_result(&mut output, request_id, &result)?;
                 }

@@ -3631,3 +3631,121 @@ fn lsp_relative_module_completion_uses_only_exact_open_ready_candidates() {
             .is_empty()
     );
 }
+
+#[test]
+fn lsp_qualified_call_completion_reuses_current_call_and_exact_provider_proof() {
+    let project = Project::new("lsp-qualified-call-completion");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let alias = "file:///virtual/project/%6ceaf.phos";
+    let source =
+        "import .leaf as local\r\ndef use_it(item Int) -> Int:\r\n    return local:hel(item)\r\n";
+    let target = concat!(
+        "def hel(item Int) -> Int:\n    return item\n",
+        "def helper(item Int) -> Int:\n    return item\n",
+        "def helpful(item Int) -> Int:\n    return item\n",
+        "def helix(item Int, other Int) -> Int:\n    return item + other\n",
+        "def _helper(item Int) -> Int:\n    return item\n"
+    );
+    let request = |id, line, character| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/completion","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            request(10, 2, 20),
+            opened(leaf, 1, target),
+            request(11, 2, 20),
+            request(12, 2, 19),
+            request(13, 2, 16),
+            request(14, 2, 21),
+            opened(alias, 1, target),
+            request(15, 2, 20),
+            closed(alias),
+            request(16, 2, 20),
+            replaced(leaf, 2, &format!("import .missing\n{target}")),
+            request(17, 2, 20),
+            replaced(leaf, 3, &format!("import .main\n{target}")),
+            request(18, 2, 20),
+            replaced(leaf, 4, target),
+            request(19, 2, 20),
+            replaced(uri, 2, &format!("import .missing\n{source}")),
+            request(20, 3, 20),
+            replaced(
+                uri,
+                3,
+                "import .leaf as local\ndef use_it(local Int) -> Int:\n    return local:hel(local)\n",
+            ),
+            request(21, 2, 20),
+            replaced(
+                uri,
+                4,
+                "from .leaf import helper as hel\ndef use_it(item Int) -> Int:\n    return hel(item)\n",
+            ),
+            request(22, 2, 14),
+            replaced(uri, 5, source),
+            changed(uri, "6", "[]"),
+            request(23, 2, 20),
+            replaced(uri, 7, source),
+            request(24, 2, 20),
+            replaced(
+                leaf,
+                5,
+                target
+                    .strip_prefix("def hel(item Int) -> Int:\n    return item\n")
+                    .unwrap(),
+            ),
+            request(26, 2, 20),
+            replaced(
+                leaf,
+                6,
+                "def helix(item Int, other Int) -> Int:\n    return item + other\n",
+            ),
+            request(27, 2, 20),
+            closed(leaf),
+            request(25, 2, 20),
+        ],
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let items = |id| {
+        let result = response(id).get("result").unwrap();
+        assert_eq!(
+            result.get("isIncomplete").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        result.get("items").unwrap().as_array().unwrap()
+    };
+    for id in [11, 16, 19, 24, 26] {
+        let actual = items(id)
+            .iter()
+            .map(|item| {
+                let label = item.get("label").and_then(JsonValue::as_str).unwrap();
+                assert_eq!(item.get("kind").and_then(JsonValue::as_u64), Some(3));
+                let edit = item.get("textEdit").unwrap();
+                assert_eq!(edit.get("newText").and_then(JsonValue::as_str), Some(label));
+                let range = edit.get("range").unwrap();
+                for (key, col) in [("start", 17), ("end", 20)] {
+                    let pos = range.get(key).unwrap();
+                    assert_eq!(pos.get("line").and_then(JsonValue::as_u64), Some(2));
+                    assert_eq!(pos.get("character").and_then(JsonValue::as_u64), Some(col));
+                }
+                label
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, ["helper", "helpful"], "id {id}");
+    }
+    for id in [10, 12, 13, 14, 15, 17, 18, 20, 21, 22, 23, 25, 27] {
+        assert!(items(id).is_empty(), "id {id}: {:?}", items(id));
+    }
+}

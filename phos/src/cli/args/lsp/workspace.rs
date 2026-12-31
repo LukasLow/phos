@@ -553,13 +553,20 @@ fn active_argument_spans(
 }
 
 fn imported_call_request(text: &str, position: (usize, usize)) -> Option<ImportedCallRequest> {
-    imported_call_request_at(text, position, false)
+    imported_call_request_at(text, position, ImportedCallSelection::Definition)
+}
+
+#[derive(Clone, Copy)]
+enum ImportedCallSelection {
+    Definition,
+    Argument,
+    Completion,
 }
 
 fn imported_call_request_at(
     text: &str,
     position: (usize, usize),
-    argument: bool,
+    selection: ImportedCallSelection,
 ) -> Option<ImportedCallRequest> {
     let program = analysis::bounded_syntax(text).ok()?;
     if !symbol_navigation_allowed(&program) {
@@ -579,16 +586,25 @@ fn imported_call_request_at(
             fact.span.col_end,
         );
         let (row, start, end) = super::outline::name_range(text, &fact.name, name_span)?;
-        let active_argument = if argument {
-            let Some(active) = active_positional_argument(text, position, &fact) else {
-                continue;
-            };
-            Some(active)
-        } else {
-            if row != position.0 || !(start..end).contains(&position.1) {
-                continue;
+        let active_argument = match selection {
+            ImportedCallSelection::Argument => {
+                let Some(active) = active_positional_argument(text, position, &fact) else {
+                    continue;
+                };
+                Some(active)
             }
-            None
+            ImportedCallSelection::Definition => {
+                if row != position.0 || !(start..end).contains(&position.1) {
+                    continue;
+                }
+                None
+            }
+            ImportedCallSelection::Completion => {
+                if fact.module.is_none() || position != (row, end) {
+                    continue;
+                }
+                None
+            }
         };
         let (index, path, original) = if let Some(module) = &fact.module {
             if binding_count(&program, module) != 1 {
@@ -657,6 +673,33 @@ fn checked_symbol_program(text: &str, name: &str, arity: Option<usize>) -> Optio
     }
     phos::checker::check_program(&program, "buffer.phos").ok()?;
     Some(program)
+}
+
+// Only actual direct ordinary target declarations with a unique binding,
+// exact name span, longer prefix, and the same positional arity.
+fn qualified_completion_names(text: &str, prefix: &str, arity: usize) -> Option<BTreeSet<String>> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    if !symbol_navigation_allowed(&program) || !program.tests.is_empty() {
+        return None;
+    }
+    phos::checker::check_program(&program, "buffer.phos").ok()?;
+    let mut names = BTreeSet::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else {
+            continue;
+        };
+        if f.name != prefix
+            && f.name.starts_with(prefix)
+            && phos::checker::ordinary_imported_call_target(f, arity)
+            && binding_count(&program, &f.name) == 1
+        {
+            super::outline::name_range(text, &f.name, f.name_span)?;
+            if !names.insert(f.name.clone()) {
+                return None;
+            }
+        }
+    }
+    Some(names)
 }
 
 fn direct_symbol_range(
@@ -1018,7 +1061,9 @@ impl Roots {
         let request = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(32 * 1024 * 1024)
-                .spawn_scoped(scope, || imported_call_request_at(text, position, true))
+                .spawn_scoped(scope, || {
+                    imported_call_request_at(text, position, ImportedCallSelection::Argument)
+                })
                 .ok()
                 .and_then(|thread| thread.join().ok())
                 .flatten()
@@ -1199,6 +1244,71 @@ impl Roots {
             }
         }
         completion::items(&names, range, 9)
+    }
+
+    /// Complete only the member at the exact end of a parsed ordinary
+    /// qualified call, using its current checker fact and observed provider.
+    pub(super) fn qualified_call_completion(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let root = self.root_for_uri(uri)?;
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        let nodes = self.observed_nodes(root, docs);
+        let source = nodes
+            .iter()
+            .position(|node| node.editor.is_some_and(|(name, _)| name == uri))?;
+        let request = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || {
+                    imported_call_request_at(text, position, ImportedCallSelection::Completion)
+                })
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        let source_analysis = nodes[source].analysis.as_ref()?;
+        if !request.qualified
+            || source_analysis.status != analysis::Status::Parsed
+            || !same_import_path(source_analysis.imports.get(request.index)?, &request.path)
+        {
+            return None;
+        }
+        let target = self.ready_target(root, &nodes, source, request.index, true)?;
+        let edges = self.graph_edges(root, &nodes)?;
+        let reachable = reachability(&edges);
+        // Unlike the diagnostic graph's syntax-only imported snapshots,
+        // verify known local binding errors throughout the observed source
+        // dependency graph before returning suggestions.
+        if !(0..nodes.len())
+            .filter(|&i| i == source || reachable[source][i])
+            .all(|i| {
+                nodes[i]
+                    .text
+                    .is_some_and(|text| completion::binding_ready(text, None))
+            })
+        {
+            return None;
+        }
+        let target_text = nodes[target].text?;
+        let names = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || {
+                    qualified_completion_names(target_text, &request.name, request.arity)
+                })
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        completion::items(&names, request.range, 3)
     }
 
     /// Relative import token navigation is intentionally independent of the

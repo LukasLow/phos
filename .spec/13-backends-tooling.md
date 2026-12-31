@@ -191,7 +191,11 @@ oder projektweite Umbenennung, keine automatische Anwendung.
 `completion` schlägt am exakten Ende einer vorhandenen relativen
 Importpfadkomponente ausschließlich passende eindeutig beobachtete
 Modul- oder Paketnamen mit bereitem Abhängigkeitsgraphen vor. Die Liste
-ist unvollständig; kein Dateizugriff oder allgemeine Vervollständigung.
+ist unvollständig. Am exakten Ende des Members eines gewöhnlichen
+qualifizierten Aufrufs werden außerdem eindeutige längere gewöhnliche
+Funktionsnamen mit passender positionaler Stelligkeit aus dem bereit
+beobachteten Zielmodul angeboten. Kein Dateizugriff oder allgemeine
+Vervollständigung.
 
 ## Weitere Entwicklung
 
