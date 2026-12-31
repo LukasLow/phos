@@ -556,13 +556,12 @@ fn single_dependency_deletion(
         if current.mode != old.mode || current.mode != committed.mode {
             return Err(FALLBACK);
         }
-        if old != committed || committed != current {
-            if current.mode != "100644"
+        if (old != committed || committed != current)
+            && (current.mode != "100644"
                 || !isolated_root(path)
-                || survivor.replace(path.clone()).is_some()
-            {
-                return Err(FALLBACK);
-            }
+                || survivor.replace(path.clone()).is_some())
+        {
+            return Err(FALLBACK);
         }
     }
     Ok(((removed.clone(), entry.clone()), survivor.ok_or(FALLBACK)?))
