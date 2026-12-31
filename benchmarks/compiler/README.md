@@ -55,3 +55,18 @@ benchmarks; an archived measurement is not a substitute for a fresh run.
 
 For the separate deterministic scalar workload (build intervals and native
 program execution reported independently), see [local runtime measurements](../runtime/README.md).
+
+## Warm local import-cost experiment
+
+Run this separate opt-in matrix (the phase/edit harness above is unchanged):
+
+```sh
+python3 -B -m benchmarks.compiler.import_cost \
+    --phos "$PWD/phos/target/debug/phos" \
+    --report /tmp/phos-import-cost.json \
+    --repeat 2 --profile both --timeout 60
+```
+
+Four generated, dependency-free projects hold identical auxiliary local module files: a baseline without imports, one unused import, three unused imports, and one actually called import. They all print `7`. Each profile/variant is independently built and executed outside the measurement intervals, and a separate empty compiler cache supplies an exact emitted Rust reference for that same variant and profile. Each `check` and `emit` case then receives one explicit discarded warmup in its own isolated Phos cache; subsequent samples retain that cache and rotate variant order by repetition and command.
+
+Every measured `check` must report successful checking of the expected module count (1, 2, 4 or 2); every `emit` must match its complete UTF-8 Rust reference exactly. These checks do not claim that Rust emitted for Dev is a standalone translation of every imported module. The report records whole command wall time, output byte lengths and output digests, compiler/harness/fixture identity, validation and warmup status, and valid-only timing summaries. No source is rewritten for warmups or samples; source bytes and modification markers are checked before and after each invocation. Incorrect output, changed source, failed command or timeout makes the report incomplete and never contributes a speed sample. It uses no package downloads, native FFI, external toolchain provisioning, CI, or cross-language comparison. The report is written exclusively to a new path outside the checkout; timing differences are local observations, not historical comparisons or performance promises.
