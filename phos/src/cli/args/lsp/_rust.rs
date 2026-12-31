@@ -73,11 +73,12 @@ mit nachgewiesenen Argumentgrenzen und bereitem beobachtetem Graphen,
 keine automatische Auslösung, keine benannten Argumente oder
 allgemeine Typprüfung.
 references liefert bei logischer Wurzel nur die vollständige nachweisbare
-lokale Namensgruppe im eindeutigen geöffneten importfreien Puffer. Exakte
+lokale Namensgruppe oder gewöhnliche direkte freie Funktionsaufrufe
+im eindeutigen geöffneten importfreien Puffer. Exakte
 geprüfte Bindungsnachweise müssen alle Bezeichnertoken derselben Schreibweise
 erklären; andere lexikalische Gruppen werden niemals zusammengeführt.
-includeDeclaration steuert die Ausgabe der Deklaration. Keine Funktions-
-oder allgemeinen Projekt-Referenzen, kein Rename. Keine Paketauflösung und
+includeDeclaration steuert die Ausgabe der Deklaration. Keine allgemeinen
+Funktionswert- oder Projekt-Referenzen, kein Rename. Keine Paketauflösung und
 keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {

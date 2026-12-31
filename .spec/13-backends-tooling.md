@@ -168,12 +168,13 @@ und ihr aktiver Parameter werden ohne allgemeine Typprüfung angezeigt;
 keine automatische Auslösung, unvollständigen Aufrufe, from-Aliase oder
 lokalen Aufrufe in importierenden Puffern.
 `references` liefert bei logischer Wurzel exakte lokale Lese- und
-einfache Zuweisungsreferenzen im eindeutigen importfreien Puffer,
+einfache Zuweisungsreferenzen oder direkte gewöhnliche freie Aufrufe
+im eindeutigen importfreien Puffer,
 wenn alle Bezeichnertoken derselben Schreibweise durch disjunkte
 geprüfte lokale Bindungsgruppen vollständig erklärt sind.
 Die Identität entsteht aus der tatsächlichen lexikalischen Deklaration,
 nicht aus dem Namen; `includeDeclaration` steuert die Ausgabe.
-Bei ausgelassenen oder unklaren Verweisen, Funktionsreferenzen und
+Bei ausgelassenen oder unklaren Verweisen, allgemeinen Funktionswerten und
 allgemeiner projektweiter Analyse gibt es keinen Treffer. Kein Rename
 und keine ungeöffneten Dateien.
 

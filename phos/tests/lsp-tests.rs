@@ -3073,3 +3073,107 @@ fn lsp_local_references_returns_complete_disjoint_identity_groups_only() {
     }));
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_direct_function_references_require_complete_exact_occurrences() {
+    let project = Project::new("lsp-direct-function-references");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let source = concat!(
+        "# answer 😀\r\n",
+        "def choose(item Int) -> Int:\r\n",
+        "    value := answer(item)\r\n",
+        "    return answer(value)\r\n",
+        "def answer(value Int) -> Int:\r\n",
+        "    return value\r\n"
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            references_request(10, uri, 2, 13, true),
+            references_request(11, uri, 4, 4, false),
+            references_request(12, uri, 3, 11, true),
+            references_request(13, uri, 2, 19, true), // half-open function end
+            references_request(14, uri, 0, 2, true),  // comment
+            references_request(15, uri, 2, 4, true),  // local value identity
+            opened(alias, 1, source),
+            references_request(16, uri, 2, 13, true),
+            closed(alias),
+            references_request(17, uri, 2, 13, true),
+            replaced(
+                uri,
+                2,
+                "def answer(value Int) -> Int:\n    return value\ndef choose() -> Int:\n    callback := answer\n    return answer(1)\n",
+            ),
+            references_request(18, uri, 4, 11, true), // incomplete bare function use
+            replaced(
+                uri,
+                3,
+                "def answer(value Int) -> Int:\n    return value\ndef choose(answer Int) -> Int:\n    return answer(1)\n",
+            ),
+            references_request(19, uri, 3, 11, true),
+            replaced(
+                uri,
+                4,
+                "def answer(value Int) -> Int:\n    return value\ndef choose() -> Int:\n    return answer()\n",
+            ),
+            references_request(20, uri, 3, 11, true),
+            replaced(uri, 5, "def answer(value Int) -> Int:\n    return value\n"),
+            references_request(21, uri, 0, 4, true), // no positive call fact
+            replaced(uri, 6, source),
+            changed(uri, "7", "[]"),
+            references_request(22, uri, 2, 13, true),
+            replaced(uri, 8, source),
+            references_request(23, uri, 2, 13, true),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for (id, expected) in [
+        (10, vec![(2, 13, 19), (3, 11, 17), (4, 4, 10)]),
+        (11, vec![(2, 13, 19), (3, 11, 17)]),
+        (12, vec![(2, 13, 19), (3, 11, 17), (4, 4, 10)]),
+        (15, vec![(2, 4, 9), (3, 18, 23)]),
+        (17, vec![(2, 13, 19), (3, 11, 17), (4, 4, 10)]),
+        (23, vec![(2, 13, 19), (3, 11, 17), (4, 4, 10)]),
+    ] {
+        let locations = reply(id)
+            .as_array()
+            .unwrap_or_else(|| panic!("{id}: {:?}", reply(id)));
+        assert_eq!(locations.len(), expected.len(), "{id}: {locations:?}");
+        for (location, (line, start, end)) in locations.iter().zip(expected) {
+            assert_eq!(location.get("uri").and_then(JsonValue::as_str), Some(uri));
+            let range = location.get("range").unwrap();
+            for (key, col) in [("start", start), ("end", end)] {
+                let point = range.get(key).unwrap();
+                assert_eq!(
+                    point.get("line").and_then(JsonValue::as_u64),
+                    Some(line),
+                    "{id}"
+                );
+                assert_eq!(
+                    point.get("character").and_then(JsonValue::as_u64),
+                    Some(col),
+                    "{id}"
+                );
+            }
+        }
+    }
+    for id in [13, 14, 16, 18, 19, 20, 21, 22] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert!(!project.0.join("no-cache").exists());
+}

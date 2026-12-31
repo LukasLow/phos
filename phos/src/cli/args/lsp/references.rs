@@ -1,4 +1,4 @@
-//! Complete bounded reference groups for proven ordinary local identities.
+//! Complete bounded reference groups for proven ordinary local or direct-call identities.
 use super::{analysis, document, outline::name_range, quote};
 use phos::{
     checker::{DefinitionKind, LocalDefinition},
@@ -25,29 +25,28 @@ fn complete_group(
     include_declaration: bool,
 ) -> Option<Vec<Range>> {
     document::text_offset(text, position)?;
-    let mut selected: Option<(&str, Range)> = None;
+    let mut selected: Option<(&str, Range, DefinitionKind)> = None;
     for fact in facts {
-        if fact.kind != DefinitionKind::Local {
-            continue;
-        }
         let occurrence = name_range(text, &fact.name, fact.occurrence_span)?;
         let declaration = name_range(text, &fact.name, fact.declaration_span)?;
-        if (declaration.0, declaration.2) > (occurrence.0, occurrence.1) {
+        if fact.kind == DefinitionKind::Local
+            && (declaration.0, declaration.2) > (occurrence.0, occurrence.1)
+        {
             return None;
         }
         if hit(occurrence, position) || hit(declaration, position) {
-            let identity = (fact.name.as_str(), declaration);
+            let identity = (fact.name.as_str(), declaration, fact.kind);
             if selected.is_some_and(|prior| prior != identity) {
                 return None;
             }
             selected = Some(identity);
         }
     }
-    let (name, declaration) = selected?;
+    let (name, declaration, kind) = selected?;
     let mut groups = BTreeMap::<Range, BTreeSet<Range>>::new();
     for fact in facts
         .iter()
-        .filter(|fact| fact.kind == DefinitionKind::Local && fact.name == name)
+        .filter(|fact| fact.kind == kind && fact.name == name)
     {
         let occurrence = name_range(text, name, fact.occurrence_span)?;
         let group = name_range(text, name, fact.declaration_span)?;
@@ -197,8 +196,8 @@ mod tests {
                 (1, 4),
             ),
             (
-                "def helper(item Int) -> Int:\n    return item\ndef choose() -> Int:\n    return helper(1)\n",
-                (3, 11),
+                "def helper(item Int) -> Int:\n    return item\ndef choose() -> Int:\n    callback := helper\n    return helper(1)\n",
+                (4, 11),
             ),
             (
                 "import .leaf\ndef choose(item Int) -> Int:\n    return item\n",
