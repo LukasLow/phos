@@ -15,6 +15,7 @@ pub struct Parser<'a> {
     current_foreign: Option<ForeignLang>,
     wide_locals: Option<usize>,
     wide_return: Option<WideIntKind>,
+    wide_call_signatures: std::collections::HashMap<String, WideSignature>,
     wide_body_errors: Vec<PhosError>,
     in_test: bool,
     dotted_paths: Vec<ModuleDot>,
@@ -35,19 +36,29 @@ pub(crate) fn parse_for_lint(
     file: &str,
 ) -> Result<(Program, Vec<ModuleDot>), PhosError> {
     let _timing = crate::timings::span("parsing");
-    let mut p = Parser {
-        tokens,
-        pos: 0,
-        file,
-        current_foreign: None,
-        wide_locals: None,
-        wide_return: None,
-        wide_body_errors: Vec::new(),
-        in_test: false,
-        dotted_paths: Vec::new(),
+    // Move the existing token vector through the isolated header scan once.
+    // No original parser state or speculative source ranges survive it.
+    let mut header_parser = Parser::new(tokens, file);
+    let signatures = if header_parser.tokens.iter().any(|token| {
+        matches!(&token.kind, TokenKind::Ident(name) if WideIntKind::from_name(name).is_some())
+    }) {
+        header_parser.wide_header_prepass().unwrap_or_default()
+    } else {
+        Default::default()
     };
+    let mut p = Parser::new(header_parser.tokens, file);
+    p.wide_call_signatures = signatures;
     let program = p.parse_program()?;
     p.validate_wide_program(&program, true)?;
+    if !p.wide_call_signatures.is_empty()
+        && p.wide_call_signatures != wide_signatures(&program, file)?
+    {
+        return Err(PhosError::new(
+            file,
+            Span::point(1, 1),
+            "I256/U256: Funktionssignaturen stimmen nicht mit dem Header überein.",
+        ));
+    }
     if !has_wide_signature(&program) && !p.wide_body_errors.is_empty() {
         return Err(p.wide_body_errors.remove(0));
     }
@@ -55,6 +66,21 @@ pub(crate) fn parse_for_lint(
 }
 
 impl<'a> Parser<'a> {
+    fn new(tokens: Vec<Token>, file: &'a str) -> Self {
+        Self {
+            tokens,
+            pos: 0,
+            file,
+            current_foreign: None,
+            wide_locals: None,
+            wide_return: None,
+            wide_call_signatures: Default::default(),
+            wide_body_errors: Vec::new(),
+            in_test: false,
+            dotted_paths: Vec::new(),
+        }
+    }
+
     fn peek(&self) -> &Token {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
     }
@@ -394,17 +420,7 @@ impl Pattern {
 
 pub(crate) fn constant_expr(source: &str) -> Result<Expr, String> {
     let tokens = crate::lexer::lex(source, "templ").map_err(|e| e.message)?;
-    let mut parser = Parser {
-        tokens,
-        pos: 0,
-        file: "templ",
-        current_foreign: None,
-        wide_locals: None,
-        wide_return: None,
-        wide_body_errors: Vec::new(),
-        in_test: false,
-        dotted_paths: Vec::new(),
-    };
+    let mut parser = Parser::new(tokens, "templ");
     let expr = parser.parse_expr().map_err(|e| e.message)?;
     parser.skip_newlines();
     parser
@@ -432,4 +448,6 @@ mod statements;
 mod types;
 mod units;
 mod wide_locals;
-pub(crate) use wide_locals::{has_wide_signature, validate_signature_module};
+pub(crate) use wide_locals::{
+    WideSignature, has_wide_signature, validate_signature_module, wide_signatures,
+};

@@ -3,6 +3,75 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 
 impl Parser<'_> {
+    /// Header-only prepass over lexer tokens. All declarations must use
+    /// exactly the same ordinary header grammar and each body must have a
+    /// balanced indentation envelope. Actual parsing/validation still runs.
+    pub(super) fn wide_header_prepass(&mut self) -> Option<HashMap<String, WideSignature>> {
+        let mut program = Program::default();
+        self.skip_newlines();
+        while !self.check(&TokenKind::Eof) {
+            if !self.check(&TokenKind::Fn) {
+                return None;
+            }
+            let header = self.parse_fn_header(false).ok()?;
+            self.expect(&TokenKind::Newline, "Zeilenumbruch nach `:`")
+                .ok()?;
+            self.expect(&TokenKind::Indent, "eingerückter Block").ok()?;
+            let mut depth = 1usize;
+            while depth != 0 {
+                match self.peek().kind {
+                    TokenKind::Indent => depth += 1,
+                    TokenKind::Dedent => depth -= 1,
+                    TokenKind::Eof => return None,
+                    _ => {}
+                }
+                // Do not clone literal/foreign body tokens merely to skip them.
+                self.pos += 1;
+            }
+            program.items.push(Item::Fn(header));
+            self.skip_newlines();
+        }
+        wide_signatures(&program, self.file).ok()
+    }
+
+    pub(super) fn try_wide_call_literal(
+        &mut self,
+        kind: WideIntKind,
+    ) -> Result<Option<Expr>, PhosError> {
+        let negative = self.check(&TokenKind::Minus);
+        let offset = usize::from(negative);
+        if !matches!(
+            self.peek_n(offset).kind,
+            TokenKind::Int(_) | TokenKind::WideDecimal(_)
+        ) || !matches!(
+            self.peek_n(offset + 1).kind,
+            TokenKind::Comma | TokenKind::RParen
+        ) {
+            return Ok(None);
+        }
+        self.parse_wide_decimal(kind).map(Some)
+    }
+
+    pub(super) fn parse_wide_decimal(&mut self, kind: WideIntKind) -> Result<Expr, PhosError> {
+        let start = self.peek().span;
+        let negative = self.eat(&TokenKind::Minus);
+        let token = self.bump();
+        let digits = match token.kind {
+            TokenKind::Int(value) => value.to_string(),
+            TokenKind::WideDecimal(value) => value,
+            _ => return Err(self.wide_error(token.span)),
+        };
+        let span = start.merge(token.span);
+        let decimal = kind.literal(&digits, negative).ok_or_else(|| {
+            PhosError::new(
+                self.file,
+                span,
+                format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
+            )
+        })?;
+        Ok(Expr::WideInt(kind, decimal, span))
+    }
+
     pub(super) fn parse_wide_binding(&mut self, kind: WideIntKind) -> Result<Stmt, PhosError> {
         if self.wide_locals.is_none() {
             return Err(self.wide_error(self.peek().span));
@@ -206,9 +275,9 @@ fn scalar_expr(expr: &Expr, locals: &HashSet<String>) -> bool {
     }
 }
 
-#[derive(Clone)]
-struct WideSignature {
-    parameters: Vec<WideIntKind>,
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct WideSignature {
+    pub(crate) parameters: Vec<WideIntKind>,
     result: Option<WideIntKind>,
 }
 
@@ -242,9 +311,12 @@ fn signature_error(file: &str, span: Span) -> PhosError {
 /// every function body, even one containing no wide literal, is validated.
 /// The resolved compiler import boundary separately rejects signature modules
 /// as dependencies, so a caller cannot escape this validation via an alias.
-pub(crate) fn validate_signature_module(program: &Program, file: &str) -> Result<(), PhosError> {
+pub(crate) fn wide_signatures(
+    program: &Program,
+    file: &str,
+) -> Result<HashMap<String, WideSignature>, PhosError> {
     if !has_wide_signature(program) {
-        return Ok(());
+        return Ok(HashMap::new());
     }
     let error = |span| signature_error(file, span);
     if !program.imports.is_empty()
@@ -315,6 +387,14 @@ pub(crate) fn validate_signature_module(program: &Program, file: &str) -> Result
             },
         );
     }
+    Ok(signatures)
+}
+
+pub(crate) fn validate_signature_module(program: &Program, file: &str) -> Result<(), PhosError> {
+    let signatures = wide_signatures(program, file)?;
+    if signatures.is_empty() {
+        return Ok(());
+    }
     for item in &program.items {
         let Item::Fn(f) = item else {
             unreachable!("checked above")
@@ -342,9 +422,17 @@ fn wide_call(
         return Err(error(*span));
     }
     for (arg, expected) in args.iter().zip(&signature.parameters) {
-        if arg.name.is_some()
-            || !matches!(&arg.value, Expr::Ident(name, _) if wide.get(name) == Some(expected))
-        {
+        let valid = match &arg.value {
+            Expr::Ident(name, _) => wide.get(name) == Some(expected),
+            Expr::WideInt(actual, decimal, _) => {
+                let (negative, digits) = decimal
+                    .strip_prefix('-')
+                    .map_or((false, decimal.as_str()), |s| (true, s));
+                actual == expected && expected.literal(digits, negative).as_ref() == Some(decimal)
+            }
+            _ => false,
+        };
+        if arg.name.is_some() || !valid {
             return Err(error(arg.span));
         }
     }

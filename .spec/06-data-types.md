@@ -63,9 +63,13 @@ typisierten Dezimalliterals als letzte Anweisung ist ein eigenständiger
 Wert, der direkt in einer explizit typisierten lokalen Bindung aufgenommen wird. Das Modul darf
 zunächst weder Importe enthalten noch selbst importiert werden, und enthält
 keine weiteren Deklarations-, API-, Test- oder Kompilierzeitblöcke. Der Aufruf
-verwendet nur bereits typisierte lokale Werte oder unveränderliche Aliase;
-Literale als Argumente, indirekte Aufrufe und allgemeine Signaturen sind noch
-nicht verfügbar.
+verwendet bereits typisierte lokale Werte, unveränderliche Aliase oder direkte
+positionale Dezimalliterale. Bei einem direkt benannten Aufruf wird jedes
+Literal im exakten Parametertyp geprüft (auch bei einer später deklarierten
+Funktion); der temporäre Wert wird für den Aufruf unveränderlich ausgeliehen.
+Erlaubt sind ein einzelnes Literal mit optionalem Minus und keine benannten,
+angehängten, geklammerten oder zusammengesetzten Literalargumente. Indirekte
+Aufrufe und allgemeine Signaturen sind noch nicht verfügbar.
 
 ```phos
 def identity(value U256!read) -> U256:
@@ -74,7 +78,8 @@ def identity(value U256!read) -> U256:
 def main():
     original U256 := 340282366920938463463374607431768211456
     saved U256 := identity(original)
-    print(original, saved)
+    direct U256 := identity(340282366920938463463374607431768211456)
+    print(original, saved, direct)
 ```
 
 Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,

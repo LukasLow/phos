@@ -177,28 +177,12 @@ impl Parser<'_> {
                 TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
             )
         {
-            let value_start = self.peek().span;
-            if negative {
-                self.bump();
-            }
-            let token = self.bump();
-            let digits = match token.kind {
-                TokenKind::Int(value) => value.to_string(),
-                TokenKind::WideDecimal(value) => value,
-                _ => unreachable!("checked above"),
-            };
-            let span = value_start.merge(token.span);
-            let decimal = kind.literal(&digits, negative).ok_or_else(|| {
-                PhosError::new(
-                    self.file,
-                    span,
-                    format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
-                )
-            })?;
+            let value = self.parse_wide_decimal(kind)?;
+            let span = start.merge(value.span());
             self.eat(&TokenKind::Newline);
             return Ok(Stmt::Return {
-                value: Some(Expr::WideInt(kind, decimal, span)),
-                span: start.merge(span),
+                value: Some(value),
+                span,
             });
         }
         let value = self.parse_stmt_expr()?;

@@ -144,6 +144,7 @@ type Signature = (Vec<Option<String>>, Option<String>);
 struct State<'a> {
     file: &'a str,
     functions: &'a HashMap<String, Signature>,
+    wide_functions: &'a HashMap<String, crate::parser::WideSignature>,
     types: HashMap<String, String>,
     constants: HashMap<String, Expr>,
     lengths: HashMap<String, usize>,
@@ -164,6 +165,7 @@ pub fn check<'a>(
     let _timing = crate::timings::span("type-analysis");
     crate::parser::validate_signature_module(program, file)?;
     let wide_signature_module = crate::parser::has_wide_signature(program);
+    let wide_functions = crate::parser::wide_signatures(program, file)?;
     let mut functions = HashMap::new();
     let mut collect = |prefix: &str, p: &Program| {
         for item in &p.items {
@@ -198,6 +200,7 @@ pub fn check<'a>(
             let mut state = State {
                 file,
                 functions: &functions,
+                wide_functions: &wide_functions,
                 ret: f.ret.as_ref().and_then(|r| numeric(&r.ty)),
                 wide_ret: f
                     .ret
@@ -820,7 +823,28 @@ impl State<'_> {
             Expr::Call { callee, args, .. } => {
                 self.expr(callee, None)?;
                 let sig = self.signature(callee).cloned();
+                let wide_sig = match callee.as_ref() {
+                    Expr::Ident(name, _) => self.wide_functions.get(name),
+                    _ => None,
+                }
+                .filter(|signature| signature.parameters.len() == args.len());
                 for (i, a) in args.iter_mut().enumerate() {
+                    if let Expr::WideInt(actual, decimal, literal_span) = &a.value {
+                        let (negative, digits) = decimal
+                            .strip_prefix('-')
+                            .map_or((false, decimal.as_str()), |s| (true, s));
+                        if a.name.is_some()
+                            || wide_sig.and_then(|signature| signature.parameters.get(i))
+                                != Some(actual)
+                            || actual.literal(digits, negative).as_ref() != Some(decimal)
+                        {
+                            return Err(self.error(
+                                *literal_span,
+                                "Ungültiges direktes I256/U256- bis I4096/U4096-Literalargument.",
+                            ));
+                        }
+                        continue;
+                    }
                     let dst = sig
                         .as_ref()
                         .and_then(|s| s.0.get(i))

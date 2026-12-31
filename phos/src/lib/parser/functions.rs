@@ -19,7 +19,9 @@ impl Parser<'_> {
         self.parse_type()
     }
 
-    pub(super) fn parse_fn(&mut self, signature_only: bool) -> Result<FnDecl, PhosError> {
+    /// The one header grammar shared by ordinary parsing and the isolated
+    /// signature prepass. A body header consumes its colon, not its body.
+    pub(super) fn parse_fn_header(&mut self, signature_only: bool) -> Result<FnDecl, PhosError> {
         let start = self.expect(&TokenKind::Fn, "`def`/`fn`")?.span;
 
         let foreign = if self.eat(&TokenKind::Bang) {
@@ -108,20 +110,32 @@ impl Parser<'_> {
         };
         if signature_only {
             self.expect(&TokenKind::Newline, "Zeilenende nach Methodensignatur")?;
-            return Ok(FnDecl {
-                receiver,
-                name,
-                name_span,
-                foreign,
-                generics,
-                params,
-                ret,
-                body: vec![],
-                span: start,
-            });
+        } else {
+            self.expect(&TokenKind::Colon, "`:` vor Funktionsrumpf")?;
         }
-        self.expect(&TokenKind::Colon, "`:` vor Funktionsrumpf")?;
+        Ok(FnDecl {
+            receiver,
+            name,
+            name_span,
+            foreign,
+            generics,
+            params,
+            ret,
+            body: vec![],
+            span: start,
+        })
+    }
 
+    pub(super) fn parse_fn(&mut self, signature_only: bool) -> Result<FnDecl, PhosError> {
+        let mut f = self.parse_fn_header(signature_only)?;
+        if signature_only {
+            return Ok(f);
+        }
+        let ordinary = f.receiver.is_none() && f.foreign.is_none() && f.generics.is_empty();
+        let params = &f.params;
+        let ret = &f.ret;
+        let start = f.span;
+        let foreign = f.foreign;
         let wide_signature = params
             .iter()
             .any(|p| p.ty.as_ref().and_then(WideIntKind::from_type).is_some())
@@ -157,16 +171,7 @@ impl Parser<'_> {
             self.wide_body_errors.push(error);
         }
 
-        Ok(FnDecl {
-            receiver,
-            name,
-            name_span,
-            foreign,
-            generics,
-            params,
-            ret,
-            body,
-            span: start,
-        })
+        f.body = body;
+        Ok(f)
     }
 }
