@@ -125,6 +125,8 @@ mod tests {
             "    return hel(item)\n",
             "def hidden(hel Int) -> Int:\n",
             "    return hel(1)\n",
+            "def _hidden(item Int) -> Int:\n",
+            "    return hel(item)\n",
             "def helper(item Int) -> Int:\n",
             "    return item\n"
         );

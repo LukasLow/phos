@@ -3828,6 +3828,15 @@ fn lsp_bare_call_completion_uses_checked_lexical_shadow_at_exact_callee_end() {
                 ),
             ),
             request(27, 1, 14),
+            replaced(
+                uri,
+                8,
+                &format!(
+                    "def _hidden(item Int) -> Int:\r\n    return hel(item)\r\ndef choose(item Int) -> Int:\r\n    return hel(item)\r\n{targets}"
+                ),
+            ),
+            request(29, 1, 14),
+            request(30, 3, 14),
             closed(uri),
             request(28, 1, 14),
         ],
@@ -3854,6 +3863,7 @@ fn lsp_bare_call_completion_uses_checked_lexical_shadow_at_exact_callee_end() {
         (23, 4, 14, vec!["helper", "helpful"]),
         (24, 1, 11, vec!["helpful"]),
         (27, 1, 11, vec!["helper", "helpful"]),
+        (30, 3, 11, vec!["helper", "helpful"]),
     ] {
         let actual = items(id)
             .iter()
@@ -3876,7 +3886,7 @@ fn lsp_bare_call_completion_uses_checked_lexical_shadow_at_exact_callee_end() {
             .collect::<Vec<_>>();
         assert_eq!(actual, expected, "request {id}");
     }
-    for id in [10, 14, 15, 16, 19, 21, 22, 25, 26, 28] {
+    for id in [10, 14, 15, 16, 19, 21, 22, 25, 26, 28, 29] {
         assert!(items(id).is_empty(), "id {id}: {:?}", items(id));
     }
     for id in [17, 18] {

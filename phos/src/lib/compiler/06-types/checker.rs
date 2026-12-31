@@ -626,6 +626,7 @@ struct Checker<'a> {
     imported_calls: Option<Vec<ImportedCallSite>>,
     imported_call_overflow: bool,
     bare_call_prefixes: Option<Vec<BareCallPrefix>>,
+    bare_call_function: bool,
     file: &'a str,
     imported_modules: HashSet<String>,
     build_modules: HashSet<String>,
@@ -646,6 +647,7 @@ impl<'a> Checker<'a> {
             imported_calls: None,
             imported_call_overflow: false,
             bare_call_prefixes: None,
+            bare_call_function: false,
             file,
             imported_modules: HashSet::new(),
             build_modules: HashSet::new(),
@@ -1190,9 +1192,11 @@ impl<'a> Checker<'a> {
             }
         }
 
-        for stmt in &f.body {
-            self.check_stmt(stmt)?;
-        }
+        let previous_bare_function = self.bare_call_function;
+        self.bare_call_function = self.bare_call_prefixes.is_some() && !f.name.starts_with('_');
+        let result = f.body.iter().try_for_each(|stmt| self.check_stmt(stmt));
+        self.bare_call_function = previous_bare_function;
+        result?;
 
         self.pop_scope();
         Ok(())
@@ -1739,7 +1743,7 @@ impl<'a> Checker<'a> {
     // Called only for a checked entire RHS/return/expression statement,
     // before introducing a new binding. No speculative lexical scan.
     fn record_bare_call_prefix(&mut self, expr: &Expr) {
-        if self.bare_call_prefixes.is_none() || !bare_call_shape(expr) {
+        if self.bare_call_prefixes.is_none() || !self.bare_call_function || !bare_call_shape(expr) {
             return;
         }
         let Expr::Call { callee, args, .. } = expr else {
