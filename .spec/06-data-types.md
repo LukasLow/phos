@@ -123,8 +123,13 @@ def main():
     print(total, difference, first, second)
 ```
 
+Die bitweisen Operatoren &, | und ^ sind für direkte gleichartige
+Bezeichner in expliziten gleichartigen Bindungen verfügbar. Vorzeichenbehaftete
+Werte folgen dem logischen Zweierkomplement-Bitmuster der deklarierten Breite,
+ohne daraus ein Speicherlayout oder eine ABI abzuleiten.
+
 Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,
-weitere Arithmetik, Bitoperationen, variable Breiten und Fremd-ABI sind für
+weitere Arithmetik, Verschiebungen, variable Breiten und Fremd-ABI sind für
 diese Werte noch nicht verfügbar. Es gibt keine Zusage
 über Speicherlayout oder automatische Skalarkonvertierung.
 

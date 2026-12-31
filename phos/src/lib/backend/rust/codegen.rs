@@ -3859,7 +3859,10 @@ impl Codegen {
                         BinaryOp::Mul => "mul_checked",
                         BinaryOp::FloorDiv => "quotient_checked",
                         BinaryOp::Rem => "remainder_checked",
-                        _ => unreachable!("checked direct wide arithmetic"),
+                        BinaryOp::BitAnd => "bit_and",
+                        BinaryOp::BitOr => "bit_or",
+                        BinaryOp::BitXor => "bit_xor",
+                        _ => unreachable!("checked direct wide operation"),
                     };
                     let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
                     let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));

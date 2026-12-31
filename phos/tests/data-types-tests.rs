@@ -792,7 +792,6 @@ fn fixed_wide_add_sub_rejects_unproven_contexts_before_lowering() {
         "result U256 := first!read - second",
         "result U256 := first - second.value",
         "result U256 := first + second[0]",
-        "result U256 := first & second",
         "first = first + second",
         "first += second",
         "print(first + second)",
@@ -1130,6 +1129,121 @@ fn fixed_wide_quotient_remainder_reject_unproven_contexts() {
     p.both(
         "def main():\n    print(-7 // 3, -7 % 3, 7 // -3, 7 % -3)\n",
         "-2 -1 -2 1\n",
+    );
+}
+
+const WIDE_BITWISE_VECTORS: &str = include_str!("wide-fixed-bitwise-vectors.tsv");
+
+#[test]
+fn fixed_wide_bitwise_uses_declared_width_signed_patterns_and_owned_results() {
+    let mut groups = std::collections::BTreeMap::<&str, Vec<[&str; 6]>>::new();
+    for line in WIDE_BITWISE_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let row: [&str; 6] = line
+            .split('\t')
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("six independent vector fields");
+        groups.entry(row[0]).or_default().push(row);
+    }
+    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 130);
+    let p = Project::new();
+    for (kind, rows) in groups {
+        let mut local = "def main():\n".to_owned();
+        let mut signature = local.clone();
+        let mut expected = String::new();
+        let mut signature_expected = String::new();
+        for (index, [_, a, b, and, or, xor]) in rows.iter().enumerate() {
+            let code = format!(
+                "    first_{index} {kind} := {a}\n    second_{index} {kind} := {b}\n    left_view_{index} := first_{index}!read\n    right_view_{index} := second_{index}!read\n    combined_and_{index} {kind} := first_{index} & right_view_{index}\n    combined_or_{index} {kind} := left_view_{index} | second_{index}\n    combined_xor_{index} {kind} := left_view_{index} ^ right_view_{index}\n    self_zero_{index} {kind} := left_view_{index} ^ left_view_{index}\n    reconstructed_{index} {kind} := combined_xor_{index} ^ second_{index}\n    same_{index} Bool := reconstructed_{index} == left_view_{index}\n    print(combined_and_{index}, combined_or_{index}, combined_xor_{index}, self_zero_{index}, same_{index}, first_{index}, second_{index})\n"
+            );
+            local.push_str(&code);
+            signature.push_str(&code);
+            signature.push_str(&format!("    saved_and_{index} {kind} := and_pair(left_view_{index}, second_{index})\n    saved_or_{index} {kind} := or_pair(first_{index}, right_view_{index})\n    saved_xor_{index} {kind} := xor_pair(left_view_{index}, right_view_{index})\n    print(saved_and_{index}, saved_or_{index}, saved_xor_{index}, first_{index}, second_{index})\n"));
+            let row = format!("{and} {or} {xor} 0 true {a} {b}\n");
+            expected.push_str(&row);
+            signature_expected.push_str(&row);
+            signature_expected.push_str(&format!("{and} {or} {xor} {a} {b}\n"));
+        }
+        for (name, op) in [("and_pair", "&"), ("or_pair", "|"), ("xor_pair", "^")] {
+            signature.push_str(&format!("\ndef {name}(first {kind}, second {kind}!read) -> {kind}:\n    result {kind} := first {op} second\n    return result\n"));
+        }
+        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
+            p.both(source, output);
+            for prod in [false, true] {
+                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+                for (method, left, right) in [
+                    ("bit_and", "&first_0", "&*right_view_0"),
+                    ("bit_or", "&*left_view_0", "&second_0"),
+                    ("bit_xor", "&*left_view_0", "&*right_view_0"),
+                ] {
+                    assert!(generated.contains(&format!("{kind}::{method}({left}, {right})")));
+                    if source == &signature {
+                        assert!(
+                            generated.contains(&format!("{kind}::{method}(&*first, &*second)"))
+                        );
+                    }
+                }
+                assert!(
+                    generated.contains(&format!("{kind}::bit_xor(&*left_view_0, &*left_view_0)"))
+                );
+                assert!(!generated.contains("Arithmetic::") && !generated.contains("Integer::"));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_bitwise_declines_unproven_contexts_and_leaves_scalar_operations_unchanged() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for error in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend error: {profile} {source}")
+                };
+                assert!(
+                    text.contains("I256/U256") && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    for stmt in [
+        "result := first & second",
+        "result Bool := first | second",
+        "result U512 := first ^ second",
+        "result U256 := first & 1",
+        "result U256 := 1 | second",
+        "result U256 := first & signed",
+        "result U256 := first | larger",
+        "result U256 := first ^ unknown",
+        "result U256 := first & second | first",
+        "result U256 := first!read ^ second",
+        "result U256 := first | second.value",
+        "result U256 := first & second[0]",
+        "result U256 := first << second",
+        "result U256 := first >> 1",
+        "print(first ^ second)",
+        "first = first | second",
+    ] {
+        reject(&format!(
+            "def main():\n    first U256 := 1\n    second U256 := 2\n    signed I256 := -1\n    larger U512 := 1\n    {stmt}\n"
+        ));
+    }
+    p.both(
+        "def main():\n    print(7 & 3, 5 | 2, 3 ^ 1, 1 << 4, 16 >> 2)\n",
+        "3 7 2 16 4\n",
     );
 }
 

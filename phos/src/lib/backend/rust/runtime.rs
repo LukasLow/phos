@@ -183,6 +183,28 @@ pub mod prelude {
             Some((quotient, remainder))
         }
 
+        // A temporary declared-width bit pattern, not the signed storage
+        // representation or a wrapping arithmetic rule for source values.
+        fn twos_complement_bits(&self) -> Self {
+            let mut result = self.0;
+            let mut carry = true;
+            for limb in &mut result {
+                let (value, overflow) = (!*limb).overflowing_add(u64::from(carry));
+                *limb = value;
+                carry = overflow;
+            }
+            // The final carry is discarded only for this modular bit pattern.
+            Self(result)
+        }
+
+        fn bitwise(&self, other: &Self, operation: fn(u64, u64) -> u64) -> Self {
+            let mut result = [0_u64; N];
+            for (i, limb) in result.iter_mut().enumerate() {
+                *limb = operation(self.0[i], other.0[i]);
+            }
+            Self(result)
+        }
+
         fn fits_signed(&self, negative: bool) -> bool {
             let Some((&high, rest)) = self.0.split_last() else { return false };
             high < (1_u64 << 63)
@@ -301,6 +323,39 @@ pub mod prelude {
                     self.div_rem_checked(other).1
                 }
 
+                fn bits(&self) -> Magnitude<$limbs> {
+                    if self.negative {
+                        self.magnitude.twos_complement_bits()
+                    } else {
+                        Magnitude(self.magnitude.0)
+                    }
+                }
+
+                fn from_bits(bits: Magnitude<$limbs>) -> Self {
+                    // Every declared-width bit pattern is a valid signed
+                    // value: high bit set means magnitude 2^W - pattern.
+                    let negative = bits.0[$limbs - 1] >> 63 != 0;
+                    let magnitude = if negative { bits.twos_complement_bits() } else { bits };
+                    let negative = negative && !magnitude.is_zero();
+                    Self { magnitude, negative }
+                }
+
+                fn bitwise(&self, other: &Self, operation: fn(u64, u64) -> u64) -> Self {
+                    Self::from_bits(self.bits().bitwise(&other.bits(), operation))
+                }
+
+                pub fn bit_and(&self, other: &Self) -> Self {
+                    self.bitwise(other, |left, right| left & right)
+                }
+
+                pub fn bit_or(&self, other: &Self) -> Self {
+                    self.bitwise(other, |left, right| left | right)
+                }
+
+                pub fn bit_xor(&self, other: &Self) -> Self {
+                    self.bitwise(other, |left, right| left ^ right)
+                }
+
                 pub fn neg_checked(&self) -> Self {
                     let negative = !self.negative && !self.magnitude.is_zero();
                     checked(self.magnitude.fits_signed(negative).then(|| Self {
@@ -355,6 +410,18 @@ pub mod prelude {
 
                 pub fn remainder_checked(&self, other: &Self) -> Self {
                     self.div_rem_checked(other).1
+                }
+
+                pub fn bit_and(&self, other: &Self) -> Self {
+                    Self(self.0.bitwise(&other.0, |left, right| left & right))
+                }
+
+                pub fn bit_or(&self, other: &Self) -> Self {
+                    Self(self.0.bitwise(&other.0, |left, right| left | right))
+                }
+
+                pub fn bit_xor(&self, other: &Self) -> Self {
+                    Self(self.0.bitwise(&other.0, |left, right| left ^ right))
                 }
             }
 
