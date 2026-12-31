@@ -130,8 +130,10 @@ Namensposition einer gelesenen gewöhnlichen lokalen `:=`-Bindung oder
 formal deklarierten Parameterbindung im selben kohärenten geöffneten Puffer.
 Dazu muss dessen logische Datei unter den beobachteten Puffern eindeutig sein.
 Der Bindungsprüfer sammelt höchstens 128 positive Nachweise für gewöhnliche
-importfreie Module mit geradlinigen freien Funktionen, einfachen skalaren
-Typen, Bindungen und Rückgaben. Nicht unterstützte Syntax, Prüfungsfehler,
+importfreie Module mit freien Funktionen, einfachen skalaren Typen,
+Bindungen, Rückgaben und gewöhnlichen `if`-/`elseif`-/`else`-Zweigen.
+Jeder Zweig besitzt seinen eigenen lexikalischen Bereich; daraus folgt
+keine Aussage über die Erreichbarkeit oder vollständige Datenflussanalyse. Nicht unterstützte Syntax, Prüfungsfehler,
 fehlende exakte Namensbereiche und Überschreitung der Grenze ergeben keinen
 Treffer. Dies ist keine vollständige Typprüfung. Aufruf-, Feld-, Zuweisungs-,
 dokumentübergreifende Navigation, Paketauflösung und weitergehende projektweite

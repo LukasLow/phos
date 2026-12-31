@@ -158,6 +158,42 @@ fn ordinary_definition_expr(expr: &Expr) -> bool {
     }
 }
 
+fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    body.iter().all(|stmt| match stmt {
+        Stmt::Bind {
+            name, ty, value, ..
+        } => {
+            is_lower_name(name)
+                && !name.starts_with("__")
+                && !functions.contains(name.as_str())
+                && ty.as_ref().is_none_or(ordinary_definition_type)
+                && ordinary_definition_expr(value)
+        }
+        Stmt::Return { value, .. } => value.as_ref().is_none_or(ordinary_definition_expr),
+        // The checker already evaluates each ordinary condition in the
+        // enclosing lexical scope and pushes/pops each branch separately.
+        // No compile-time or expression-valued branches are admitted.
+        Stmt::If {
+            branches,
+            else_body,
+            ..
+        } => {
+            !branches.is_empty()
+                && branches.iter().all(|(condition, statements)| {
+                    ordinary_definition_expr(condition)
+                        && ordinary_definition_stmts(statements, functions, depth + 1)
+                })
+                && else_body.as_ref().is_none_or(|statements| {
+                    ordinary_definition_stmts(statements, functions, depth + 1)
+                })
+        }
+        _ => false,
+    })
+}
+
 fn ordinary_definition_program(program: &Program) -> bool {
     if !program.contracts.is_empty()
         || !program.requirements.is_empty()
@@ -196,19 +232,7 @@ fn ordinary_definition_program(program: &Program) -> bool {
             && f.ret
                 .as_ref()
                 .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
-            && f.body.iter().all(|stmt| match stmt {
-                Stmt::Bind {
-                    name, ty, value, ..
-                } => {
-                    is_lower_name(name)
-                        && !name.starts_with("__")
-                        && !functions.contains(name.as_str())
-                        && ty.as_ref().is_none_or(ordinary_definition_type)
-                        && ordinary_definition_expr(value)
-                }
-                Stmt::Return { value, .. } => value.as_ref().is_none_or(ordinary_definition_expr),
-                _ => false,
-            })
+            && ordinary_definition_stmts(&f.body, &functions, 0)
     })
 }
 

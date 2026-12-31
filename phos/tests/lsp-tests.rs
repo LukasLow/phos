@@ -1085,7 +1085,7 @@ fn lsp_definition_uses_checker_scope_and_coherent_rooted_buffer() {
         replaced(uri, 7, "import .leaf\ndef choose() -> Int:\n    value := 1\n    return value\n"),
         definition_request(34, uri, 3, 11), // imports unsupported
         replaced(uri, 8, "def choose() -> Int:\n    value := 1\n    if true:\n        return value\n    return value\n"),
-        definition_request(35, uri, 4, 11), // branches unsupported
+        definition_request(35, uri, 4, 11), // outer binding after branch
         replaced(uri, 9, newer),
         definition_request(36, uri, 3, 11),
         closed(uri),
@@ -1113,6 +1113,7 @@ fn lsp_definition_uses_checker_scope_and_coherent_rooted_buffer() {
         (27, 2, 4, 14),
         (28, 2, 4, 14),
         (30, 2, 4, 14),
+        (35, 1, 4, 9),
         (36, 2, 4, 14),
     ] {
         let result = reply(id).get("result").unwrap();
@@ -1137,7 +1138,7 @@ fn lsp_definition_uses_checker_scope_and_coherent_rooted_buffer() {
         }
     }
     for id in [
-        10, 13, 17, 19, 20, 21, 22, 23, 24, 25, 29, 31, 32, 33, 34, 35, 37,
+        10, 13, 17, 19, 20, 21, 22, 23, 24, 25, 29, 31, 32, 33, 34, 37,
     ] {
         assert!(
             matches!(reply(id).get("result"), Some(JsonValue::Null)),
@@ -1305,6 +1306,113 @@ fn lsp_parameter_definition_returns_exact_distinct_name_ranges() {
         }
     }
     for id in [12, 13, 15, 16, 17, 18, 20] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+}
+
+#[test]
+fn lsp_definition_resolves_nested_and_sibling_if_scopes() {
+    let project = Project::new("lsp-if-definition");
+    let root = "file:///virtual/work";
+    let uri = "file:///virtual/work/branches.phos";
+    let source = concat!(
+        "def choose(flag Bool, item Int) -> Int:\n",
+        "    outer := item\n",
+        "    if flag:\n",
+        "        value := outer\n",
+        "        if flag:\n",
+        "            inner := value\n",
+        "            return inner\n",
+        "        return value\n",
+        "    elseif flag:\n",
+        "        value := 2\n",
+        "        return value\n",
+        "    else:\n",
+        "        value := 3\n",
+        "        return value\n",
+        "    return value\n",
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            definition_request(10, uri, 1, 13), // formal parameter
+            definition_request(11, uri, 2, 7),  // if condition
+            definition_request(12, uri, 3, 17), // outer binding
+            definition_request(13, uri, 4, 11), // nested condition
+            definition_request(14, uri, 5, 21), // enclosing branch name
+            definition_request(15, uri, 6, 19), // nested branch name
+            definition_request(16, uri, 7, 15), // enclosing branch restored
+            definition_request(17, uri, 8, 11), // elseif condition
+            definition_request(18, uri, 10, 15), // distinct sibling
+            definition_request(19, uri, 13, 15), // else sibling
+            definition_request(20, uri, 14, 11), // branch name not in scope
+            replaced(
+                uri,
+                2,
+                "def choose(flag Bool) -> Int:\n    value := 1\n    if flag:\n        value := 2\n        return value\n    return value\n",
+            ),
+            definition_request(21, uri, 2, 7), // entire set discarded on shadowing
+            replaced(
+                uri,
+                3,
+                "def choose(flag Bool) -> Int:\n    value := 1\n    if flag:\n        return value\n    else:\n        return call(value)\n",
+            ),
+            definition_request(22, uri, 3, 15), // entire set discarded on unsupported sibling
+            replaced(uri, 4, source),
+            definition_request(23, uri, 13, 15), // new coherent snapshot
+            closed(uri),
+            definition_request(24, uri, 13, 15),
+        ],
+    );
+    let reply = |id| {
+        let matches: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        matches[0].get("result").unwrap()
+    };
+    for (id, line, start, end) in [
+        (10, 0, 22, 26),
+        (11, 0, 11, 15),
+        (12, 1, 4, 9),
+        (13, 0, 11, 15),
+        (14, 3, 8, 13),
+        (15, 5, 12, 17),
+        (16, 3, 8, 13),
+        (17, 0, 11, 15),
+        (18, 9, 8, 13),
+        (19, 12, 8, 13),
+        (23, 12, 8, 13),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(uri),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for (key, character) in [("start", start), ("end", end)] {
+            let position = range.get(key).unwrap();
+            assert_eq!(
+                position.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                position.get("character").and_then(JsonValue::as_u64),
+                Some(character),
+                "{id}"
+            );
+        }
+    }
+    for id in [20, 21, 22, 24] {
         assert!(
             matches!(reply(id), JsonValue::Null),
             "{id}: {:?}",

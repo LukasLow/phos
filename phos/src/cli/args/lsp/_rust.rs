@@ -37,8 +37,8 @@ explizit typisierten Konstanten. Nur derselbe kohärente Puffer und eine
 nachweisbare einzeilige Deklaration; keine Typprüfung oder Benutzungsstellen.
 definition liefert bei einer ausdrücklich angegebenen logischen Wurzel
 die exakte lokale :=-Bindung oder gewöhnliche Parameterdeklaration eines
-gelesenen Namens. Nur gewöhnliche importfreie Module mit geradlinigen freien
-Funktionen, einfachen Bindungen und Rückgaben; keine Aufruf-, Feld-,
+gelesenen Namens. Nur gewöhnliche importfreie Module mit freien Funktionen,
+einfachen Bindungen, Rückgaben und gewöhnlichen if-Zweigen; keine Aufruf-, Feld-,
 Zuweisungs- oder dokumentübergreifenden Ziele, keine vollständige Typprüfung.
 Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 

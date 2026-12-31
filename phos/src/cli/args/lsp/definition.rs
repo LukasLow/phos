@@ -165,6 +165,40 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_if_facts_follow_separate_lexical_scopes() {
+        let uri = "file:///work/main.phos";
+        let source = concat!(
+            "def choose(flag Bool) -> Int:\n",
+            "    outer := 1\n",
+            "    if flag:\n",
+            "        value := outer\n",
+            "        return value\n",
+            "    else:\n",
+            "        value := 2\n",
+            "        return value\n",
+            "    return value\n",
+        );
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        let facts = phos::checker::local_definitions(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 4);
+        assert_eq!(facts[0].name, "flag");
+        assert_eq!(facts[1].declaration_span.line, 2);
+        assert_eq!(facts[2].name, "value");
+        assert_eq!(facts[2].declaration_span.line, 4);
+        assert_eq!(facts[3].name, "value");
+        assert_eq!(facts[3].declaration_span.line, 7);
+        assert_eq!(local(uri, source, (8, 11)), "null");
+        for unsupported in [
+            "def choose(flag Bool) -> Int:\n    value := 1\n    if flag:\n        value := 2\n        return value\n    return value\n",
+            "def choose(flag Bool) -> Int:\n    value := 1\n    if flag:\n        return value\n    else:\n        return call(value)\n",
+            "def choose(flag Bool) -> Int:\n    value := 1\n    while flag:\n        return value\n    return value\n",
+        ] {
+            let program = analysis::bounded_syntax(unsupported).ok().unwrap();
+            assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+        }
+    }
+
+    #[test]
     fn ordinary_facts_over_limit_discard_the_entire_set() {
         let reads = std::iter::repeat_n("value", 128)
             .collect::<Vec<_>>()
