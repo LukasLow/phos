@@ -253,3 +253,38 @@ fn stdlib_entry_resolves_direct_imports() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn stdlib_entry_alias_tracks_dependency_changes_and_cycles() {
+    let p = Project::new("stdlib-entry-alias");
+    p.write(
+        "main.phos",
+        "import web:http\n\ndef main():\n    print(http:answer())\n",
+    );
+    p.write(
+        "lib/web/http.phos",
+        "import net:ip as address\n\ndef answer() -> Int:\n    return address:answer()\n",
+    );
+    let run = |profile: &str| p.invoke_with_lib("run", &["main.phos", "-p", profile]);
+    for value in [41, 42] {
+        p.write(
+            "lib/net/ip.phos",
+            &format!("def answer() -> Int:\n    return {value}\n"),
+        );
+        for profile in ["dev", "prod"] {
+            let out = run(profile);
+            assert!(out.status.success(), "{profile}: {out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{value}\n"));
+        }
+    }
+    p.write(
+        "lib/net/ip.phos",
+        "import web:http\n\ndef answer() -> Int:\n    return http:answer()\n",
+    );
+    let out = run("dev");
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Stdlib-Importzyklus"),
+        "{out:?}"
+    );
+}
