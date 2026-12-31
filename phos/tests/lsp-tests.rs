@@ -2384,3 +2384,150 @@ fn lsp_qualified_imported_call_hover_uses_exact_observed_scalar_signature() {
     }
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_importfree_direct_local_call_hover_keeps_exact_signature_and_scope() {
+    let project = Project::new("lsp-direct-local-call-hover");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let module = "file:///virtual/project/leaf.phos";
+    let source = concat!(
+        "# answer 😀\r\n",
+        "def use_it(item Int) -> Int:\r\n",
+        "    if item > 0:\r\n",
+        "        return answer(item)\r\n",
+        "    return answer(1)\r\n",
+        "def answer(value Int) -> Int:\r\n",
+        "    return value\r\n"
+    );
+    let caps = r#"{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}"#;
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            hover_request(10, uri, 3, 15),
+            hover_request(11, uri, 3, 20),
+            hover_request(12, uri, 4, 11),
+            hover_request(13, uri, 3, 21), // member end
+            hover_request(14, uri, 3, 22), // actual local argument
+            hover_request(15, uri, 0, 3),  // comment
+            hover_request(16, uri, 5, 4),  // declaration hover unchanged
+            definition_request(17, uri, 3, 15),
+            opened(alias, 1, source),
+            hover_request(18, uri, 3, 15),
+            changed(alias, "2", "[]"),
+            hover_request(19, uri, 3, 15),
+            closed(alias),
+            hover_request(20, uri, 3, 15),
+            replaced(
+                uri,
+                2,
+                "def use_it(answer Int) -> Int:\n    return answer(1)\ndef answer(value Int) -> Int:\n    return value\n",
+            ),
+            hover_request(21, uri, 1, 11),
+            replaced(
+                uri,
+                3,
+                "def use_it() -> Int:\n    return answer()\ndef answer(value Int) -> Int:\n    return value\n",
+            ),
+            hover_request(22, uri, 1, 11),
+            replaced(
+                uri,
+                4,
+                "def use_it() -> Int:\n    return answer(1)\ndef answer(\n    value Int\n) -> Int:\n    return value\n",
+            ),
+            hover_request(23, uri, 1, 11),
+            replaced(uri, 5, &format!("import .leaf\r\n{source}")),
+            opened(module, 1, "def other() -> Int:\n    return 17\n"),
+            hover_request(24, uri, 4, 15), // import-bearing local use not claimed
+            replaced(uri, 6, source),
+            changed(uri, "7", "[]"),
+            hover_request(25, uri, 3, 15),
+            replaced(uri, 6, source),
+            hover_request(26, uri, 3, 15),
+            replaced(uri, 8, source),
+            hover_request(27, uri, 3, 15),
+            closed(uri),
+            hover_request(28, uri, 3, 15),
+        ],
+        caps,
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for (id, line, start, end) in [
+        (10, 3, 15, 21),
+        (11, 3, 15, 21),
+        (12, 4, 11, 17),
+        (20, 3, 15, 21),
+        (27, 3, 15, 21),
+    ] {
+        let result = reply(id);
+        let contents = result
+            .get("contents")
+            .unwrap_or_else(|| panic!("{id}: {result:?}"));
+        assert_eq!(
+            contents.get("kind").and_then(JsonValue::as_str),
+            Some("plaintext")
+        );
+        assert_eq!(
+            contents.get("value").and_then(JsonValue::as_str),
+            Some("Deklaration (beobachtet, nicht typgeprüft):\ndef answer(value Int) -> Int")
+        );
+        let range = result.get("range").unwrap();
+        for (key, col) in [("start", start), ("end", end)] {
+            let point = range.get(key).unwrap();
+            assert_eq!(
+                point.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                point.get("character").and_then(JsonValue::as_u64),
+                Some(col),
+                "{id}"
+            );
+        }
+    }
+    assert!(
+        reply(16)
+            .get("contents")
+            .and_then(|c| c.get("value"))
+            .and_then(JsonValue::as_str)
+            .is_some_and(|s| s.starts_with("Deklaration (Syntax, nicht typgeprüft):"))
+    );
+    assert_eq!(reply(17).get("uri").and_then(JsonValue::as_str), Some(uri));
+    for id in [13, 14, 15, 18, 19, 21, 22, 23, 24, 25, 26, 28] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    for (roots, capability) in [
+        (&[][..], caps),
+        (
+            &[root][..],
+            r#"{"textDocument":{"hover":{"contentFormat":["markdown"]}}}"#,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            roots,
+            vec![opened(uri, 1, source), hover_request(10, uri, 3, 15)],
+            capability,
+        );
+        assert!(frames.iter().any(
+            |frame| frame.get("id").and_then(JsonValue::as_u64) == Some(10)
+                && matches!(frame.get("result"), Some(JsonValue::Null))
+        ));
+    }
+    assert!(!project.0.join("no-cache").exists());
+}

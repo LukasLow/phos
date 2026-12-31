@@ -41,7 +41,8 @@ hover liefert bei ausdrücklich unterstütztem Klartextformat den exakten Deklar
 nicht-fremdsprachigen Funktion mit explizitem Rückgabetyp oder einer
 explizit typisierten Konstanten. Nur derselbe kohärente Puffer und eine
 nachweisbare einzeilige Deklaration; keine allgemeine Typprüfung.
-Bei logischer Wurzel kann am exakten Member eines direkt importierten
+Bei logischer Wurzel kann am exakten Namen eines gewöhnlichen freien
+Aufrufs im importfreien Puffer oder am Member eines direkt importierten
 qualifizierten Aufrufs die beobachtete eindeutige einzeilige skalare
 Funktionssignatur mit explizitem Rückgabetyp angezeigt werden. Der
 vollständige beobachtete Graph muss bereit sein; keine from-Alias-
@@ -296,7 +297,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                                 let declaration = hover::declaration(text, position);
                                 if declaration == "null" {
                                     roots
-                                        .imported_call_hover(&docs, uri, position)
+                                        .call_hover(&docs, uri, position)
                                         .unwrap_or(declaration)
                                 } else {
                                     declaration

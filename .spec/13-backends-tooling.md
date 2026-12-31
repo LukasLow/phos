@@ -125,7 +125,8 @@ oder Auflösung von Benutzungsstellen. Ungültige, nicht kohärente oder
 nicht eindeutig auflösbare Positionen sowie mehrzeilige oder über 4 KiB lange
 Deklarationen erhalten keine Antwortinformation. Nur Clients, die ausdrücklich
 Klartextformat angeben, erhalten eine Hover-Fähigkeit und Inhalte. Bei
-eindeutiger logischer Wurzel wird am exakten Member eines direkt
+eindeutiger logischer Wurzel wird am exakten Namen eines gewöhnlichen
+freien Aufrufs im importfreien Puffer oder am Member eines direkt
 qualifizierten importierten Aufrufs auch die beobachtete gewöhnliche
 einzeilige skalare Funktionssignatur mit explizitem Rückgabetyp angezeigt,
 wenn der vollständige beobachtete Quell- und Zielgraph bereit ist.

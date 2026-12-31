@@ -696,6 +696,50 @@ fn observed_call_signature(text: &str, name: &str, arity: usize) -> Option<Strin
     (signature.len() <= 4096).then_some(signature)
 }
 
+// The import-free mode already proves exact ordinary local free-call
+// occurrences and arity; independently tie the declaration token to the
+// actual observed signature, without reconstructing a definition response.
+fn local_call_signature(
+    text: &str,
+    position: (usize, usize),
+) -> Option<(String, (usize, usize, usize))> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    let facts = phos::checker::local_definitions(&program, "buffer.phos")?;
+    let mut selected = None;
+    for fact in facts {
+        if fact.kind != phos::checker::DefinitionKind::Function {
+            continue;
+        }
+        let range = super::outline::name_range(text, &fact.name, fact.occurrence_span)?;
+        super::outline::name_range(text, &fact.name, fact.declaration_span)?;
+        if range.0 != position.0 || !(range.1..range.2).contains(&position.1) {
+            continue;
+        }
+        let mut functions = program.items.iter().filter_map(|item| match item {
+            Item::Fn(f) if f.name == fact.name && f.name_span == fact.declaration_span => Some(f),
+            _ => None,
+        });
+        let f = functions.next()?;
+        if functions.next().is_some() {
+            return None;
+        }
+        let signature = observed_call_signature(text, &fact.name, f.params.len())?;
+        if selected.replace((signature, range)).is_some() {
+            return None;
+        }
+    }
+    selected
+}
+
+fn call_hover_response(signature: &str, (row, start, end): (usize, usize, usize)) -> String {
+    format!(
+        r#"{{"contents":{{"kind":"plaintext","value":{}}},"range":{{"start":{{"line":{row},"character":{start}}},"end":{{"line":{row},"character":{end}}}}}}}"#,
+        super::quote(&format!(
+            "Deklaration (beobachtet, nicht typgeprüft):\n{signature}"
+        ))
+    )
+}
+
 fn same_import_path(observed: &ModulePath, path: &ModulePath) -> bool {
     observed.span == path.span
         && observed.root == path.root
@@ -773,7 +817,7 @@ impl Roots {
         Some(target)
     }
 
-    pub(super) fn imported_call_hover(
+    pub(super) fn call_hover(
         &self,
         docs: &Documents,
         uri: &str,
@@ -792,6 +836,22 @@ impl Roots {
         let source_analysis = nodes[source].analysis.as_ref()?;
         if source_analysis.status != analysis::Status::Parsed {
             return None;
+        }
+        if source_analysis.imports.is_empty() {
+            let edges = self.graph_edges(root, &nodes)?;
+            let reachable = reachability(&edges);
+            if statuses(&nodes, &edges, &reachable)[source] != DependencyStatus::Parsed {
+                return None;
+            }
+            let (signature, range) = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(scope, || local_call_signature(text, position))
+                    .ok()
+                    .and_then(|thread| thread.join().ok())
+                    .flatten()
+            })?;
+            return Some(call_hover_response(&signature, range));
         }
         let request = std::thread::scope(|scope| {
             std::thread::Builder::new()
@@ -820,13 +880,7 @@ impl Roots {
                 .and_then(|thread| thread.join().ok())
                 .flatten()
         })?;
-        let (row, start, end) = request.range;
-        Some(format!(
-            r#"{{"contents":{{"kind":"plaintext","value":{}}},"range":{{"start":{{"line":{row},"character":{start}}},"end":{{"line":{row},"character":{end}}}}}}}"#,
-            super::quote(&format!(
-                "Deklaration (beobachtet, nicht typgeprüft):\n{signature}"
-            ))
-        ))
+        Some(call_hover_response(&signature, request.range))
     }
 
     /// Relative import token navigation is intentionally independent of the
