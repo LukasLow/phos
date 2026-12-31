@@ -64,3 +64,6 @@ Wert an einen Namen. `print` schreibt eine Zeile auf die Konsole.
 Importpfade und `phos skill packages` die Paketauflösung.
 `phos skill api contracts` zeigt einen dokumentierten Vertrag mit Tests.
 Mit `phos skill --list` erhältst du alle Themen und Befehle offline.
+
+`phos feedback` zeigt, wo Fragen, Fehlermeldungen und Ideen zum Compiler
+oder zu Bibliotheken willkommen sind.

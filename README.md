@@ -88,6 +88,8 @@ examples and tests together in a source file.
   `phos api diff old/ new/` compares two sets of declared contracts.
 - `phos cache info` shows the compiler version, cache directory and usage.
   Set `PHOS_HOME` to override the default home directory `~/.phos`.
+- `phos feedback` tells you where questions, bug reports and suggestions
+  for the compiler, CLI, tooling and libraries are welcome.
 
 ## Development
 
