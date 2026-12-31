@@ -2,6 +2,8 @@
 use super::*;
 use std::io::Write;
 
+#[path = "export_inventory.rs"]
+mod inventory;
 #[path = "export_portability.rs"]
 mod portability;
 
@@ -83,7 +85,32 @@ impl Drop for ValidationScratch {
     }
 }
 
-fn write_export(dest: &Path, name: &str, source: &str) -> std::io::Result<()> {
+fn publish_root_manifest(dest: &Path, contents: &str) -> std::io::Result<()> {
+    // Publish a fully written file without replacing an existing entry. A
+    // same-directory hard link provides exclusive publication on supported
+    // filesystems. No crash durability or concurrent mutation guarantee.
+    let staged = dest.join(".Cargo.toml.pending");
+    let mut file = fs::File::create_new(&staged)?;
+    let result = (|| {
+        file.write_all(contents.as_bytes())?;
+        drop(file);
+        std::fs::hard_link(&staged, dest.join("Cargo.toml"))
+    })();
+    let _ = fs::remove_file(&staged);
+    result
+}
+
+fn write_export(dest: &Path, name: &str, source: &str, inventory: &str) -> std::io::Result<()> {
+    write_export_with(dest, name, source, inventory, write_new)
+}
+
+fn write_export_with(
+    dest: &Path,
+    name: &str,
+    source: &str,
+    inventory: &str,
+    write: impl Fn(&Path, &str) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     // Never replace an existing directory, file, or symbolic link.
     fs::create_dir(dest)?;
     fs::create_dir(dest.join("src"))?;
@@ -91,25 +118,27 @@ fn write_export(dest: &Path, name: &str, source: &str) -> std::io::Result<()> {
     let runtime = dest.join("deps/phos_runtime");
     fs::create_dir(&runtime)?;
     fs::create_dir(runtime.join("src"))?;
-    write_new(
-        &dest.join("Cargo.toml"),
-        &format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nphos_runtime = {{ path = \"deps/phos_runtime\" }}\n"
-        ),
-    )?;
-    write_new(&dest.join("src/lib.rs"), source)?;
-    write_new(
+    write(&dest.join("src/lib.rs"), source)?;
+    write(
         &runtime.join("Cargo.toml"),
         "[package]\nname = \"phos_runtime\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"MPL-2.0\"\npublish = false\n",
     )?;
-    write_new(&runtime.join("src/lib.rs"), RUNTIME_SOURCE)?;
-    write_new(&runtime.join("LICENSE"), LICENSE)?;
-    write_new(&dest.join("PHOS-LICENSE"), LICENSE)?;
-    write_new(
+    write(&runtime.join("src/lib.rs"), RUNTIME_SOURCE)?;
+    write(&runtime.join("LICENSE"), LICENSE)?;
+    write(&dest.join("PHOS-LICENSE"), LICENSE)?;
+    write(&dest.join("phos-export.json"), inventory)?;
+    write(
         &dest.join("README.md"),
-        "# Phos Rust source export\n\nExperimental local Cargo package, generated for the host prod profile. This is not a stable Rust API and is not publishable on crates.io. The included Phos runtime is covered by MPL-2.0 (see PHOS-LICENSE and deps/phos_runtime/LICENSE); project source licensing is the author's responsibility. Existing fatal runtime checks can terminate the entire Rust host process. Build with Cargo offline, only use trusted source.\n",
+        "# Phos Rust source export\n\nExperimental local Cargo package, generated for the host prod profile. This is not a stable Rust API and is not publishable on crates.io. The included Phos runtime is covered by MPL-2.0 (see PHOS-LICENSE and deps/phos_runtime/LICENSE); project source licensing is the author's responsibility. Existing fatal runtime checks can terminate the entire Rust host process. Build with Cargo offline, only use trusted source. The phos-export.json inventory records local inline modules, resolved imports and the runtime dependency. Its fingerprints are not authentication.\n",
     )?;
-    Ok(())
+    // Only the last operation creates the root Cargo manifest. Earlier write
+    // failures may leave an incomplete directory but no usable root manifest.
+    publish_root_manifest(
+        dest,
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[workspace]\n\n[dependencies]\nphos_runtime = {{ path = \"deps/phos_runtime\" }}\n"
+        ),
+    )
 }
 
 /// Read only a regular project manifest in the already selected directory.
@@ -247,6 +276,78 @@ impl Driver {
         scratch.validate(&name, &source, &smap, &std)?;
         // Leave incomplete new output visible on I/O failure; never recursively
         // delete a directory whose ownership might have changed.
-        write_export(dest, &name, &source).map_err(|e| error(format!("Ausgabe: {e}")))
+        let inventory = inventory::render(
+            &name,
+            &root,
+            &modules,
+            &ctx,
+            self.rustc_version(),
+            &source,
+            RUNTIME_SOURCE,
+        )?;
+        write_export(dest, &name, &source, &inventory).map_err(|e| error(format!("Ausgabe: {e}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new(tag: &str) -> Self {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir()
+                .join(format!("phos-export-{tag}-{}-{nonce}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rustify_manifest_last_on_earlier_write_failure() {
+        let temp = Temp::new("write-failure");
+        let dest = temp.0.join("exported");
+        for failed in ["phos-export.json", "README.md"] {
+            let dest = dest.join(failed);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            let result = write_export_with(&dest, "export", "// fixture", "{}", |path, text| {
+                if path == dest.join(failed) {
+                    return Err(std::io::Error::other("synthetic write failure"));
+                }
+                write_new(path, text)
+            });
+            assert!(result.is_err());
+            assert!(!dest.join("Cargo.toml").exists());
+            assert!(!dest.join(".Cargo.toml.pending").exists());
+            assert_eq!(
+                fs::read_to_string(dest.join("src/lib.rs")).unwrap(),
+                "// fixture"
+            );
+            assert!(dest.join("deps/phos_runtime/Cargo.toml").is_file());
+        }
+    }
+
+    #[test]
+    fn rustify_manifest_publication_never_replaces_existing_file() {
+        let temp = Temp::new("publish-failure");
+        let final_path = temp.0.join("Cargo.toml");
+        let staged = temp.0.join(".Cargo.toml.pending");
+        write_new(&final_path, "sentinel").unwrap();
+        assert!(publish_root_manifest(&temp.0, "replacement").is_err());
+        assert_eq!(fs::read_to_string(&final_path).unwrap(), "sentinel");
+        assert!(!staged.exists());
+        write_new(&staged, "other sentinel").unwrap();
+        assert!(publish_root_manifest(&temp.0, "replacement").is_err());
+        assert_eq!(fs::read_to_string(&staged).unwrap(), "other sentinel");
+        assert_eq!(fs::read_to_string(&final_path).unwrap(), "sentinel");
     }
 }

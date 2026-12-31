@@ -302,3 +302,195 @@ fn rustify_help_is_available_through_the_command_registry() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).contains("phos rustify"));
 }
+
+#[test]
+fn rustify_inventory_matches_resolved_local_graph_and_is_relocatable() {
+    let first = Project::new("rustify-inventory-first");
+    let relocated = Project::new("rustify-inventory-relocated");
+    const LIBRARY: &str = "import .nested:middle as bridge\nfrom .helper import add as sum_up\ndef total(value Int) -> Int:\n    return bridge:next(value) + sum_up(1)\n";
+    const HELPER: &str = "def add(value Int) -> Int:\n    return value + 1\n";
+    const MIDDLE: &str =
+        "from ..helper import add\ndef next(value Int) -> Int:\n    return add(value)\n";
+    for project in [&first, &relocated] {
+        project.write("src/library.phos", LIBRARY);
+        project.write("src/helper.phos", HELPER);
+        project.write("src/nested/middle.phos", MIDDLE);
+        project.write("unreferenced.phos", "def broken(\n");
+        let out = project.invoke("rustify", &["src/library.phos", "-o", "exported"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let warm = first.invoke("rustify", &["src/library.phos", "-o", "warm"]);
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    let path = "exported/phos-export.json";
+    let raw = fs::read_to_string(first.0.join(path)).unwrap();
+    assert_eq!(raw, fs::read_to_string(relocated.0.join(path)).unwrap());
+    assert_eq!(
+        raw,
+        fs::read_to_string(first.0.join("warm/phos-export.json")).unwrap()
+    );
+    assert!(!raw.contains(first.0.to_str().unwrap()));
+    assert!(!raw.contains(relocated.0.to_str().unwrap()));
+    assert!(!raw.contains("unreferenced.phos"));
+    assert!(!first.0.join("exported/.Cargo.toml.pending").exists());
+    let inventory = phos::json_mini::parse_json(&raw).unwrap();
+    let modules = inventory.get("inline_modules").unwrap().as_array().unwrap();
+    assert_eq!(modules.len(), 3);
+    let expected = [
+        ("src/helper.phos", HELPER),
+        ("src/library.phos", LIBRARY),
+        ("src/nested/middle.phos", MIDDLE),
+    ];
+    let ids: std::collections::BTreeMap<_, _> = modules
+        .iter()
+        .map(|module| {
+            let source = module.get("source").unwrap().as_str().unwrap();
+            let id = module.get("id").unwrap().as_str().unwrap();
+            let text = expected.iter().find(|(path, _)| path == &source).unwrap().1;
+            assert_eq!(
+                module.get("source_fingerprint").unwrap().as_str(),
+                Some(phos::cache::hash_hex(&[text.as_bytes()]).as_str())
+            );
+            (source, id)
+        })
+        .collect();
+    assert_eq!(
+        inventory.get("entry_module").unwrap().as_str(),
+        Some(ids["src/library.phos"])
+    );
+    let edges: Vec<_> = inventory
+        .get("imports")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| {
+            assert_eq!(
+                edge.get("target_kind").unwrap().as_str(),
+                Some("inline_module")
+            );
+            let span = edge.get("span").unwrap();
+            assert!(span.get("column_start").unwrap().as_u64().unwrap() >= 1);
+            assert!(
+                span.get("column_end").unwrap().as_u64().unwrap()
+                    > span.get("column_start").unwrap().as_u64().unwrap()
+            );
+            (
+                edge.get("from").unwrap().as_str().unwrap(),
+                edge.get("kind").unwrap().as_str().unwrap(),
+                edge.get("target").unwrap().as_str().unwrap(),
+                span.get("line").unwrap().as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            (
+                ids["src/library.phos"],
+                "import",
+                ids["src/nested/middle.phos"],
+                1
+            ),
+            (ids["src/library.phos"], "from", ids["src/helper.phos"], 2),
+            (
+                ids["src/nested/middle.phos"],
+                "from",
+                ids["src/helper.phos"],
+                1
+            ),
+        ]
+    );
+    let packages = inventory.get("cargo_packages").unwrap().as_array().unwrap();
+    assert_eq!(packages.len(), 2);
+    assert_eq!(
+        packages[0].get("name").unwrap().as_str(),
+        Some("phos_export_meinproj")
+    );
+    let deps = packages[0].get("dependencies").unwrap().as_array().unwrap();
+    assert_eq!(deps.len(), 1);
+    assert_eq!(deps[0].as_str(), Some("phos_runtime"));
+    assert_eq!(
+        packages[1].get("name").unwrap().as_str(),
+        Some("phos_runtime")
+    );
+    assert!(
+        packages[1]
+            .get("dependencies")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let runtime_source = fs::read(first.0.join("exported/deps/phos_runtime/src/lib.rs")).unwrap();
+    assert_eq!(
+        packages[1].get("source_fingerprint").unwrap().as_str(),
+        Some(phos::cache::hash_hex(&[&runtime_source]).as_str())
+    );
+    let generated = fs::read(first.0.join("exported/src/lib.rs")).unwrap();
+    assert_eq!(
+        inventory
+            .get("generated_rust_fingerprint")
+            .unwrap()
+            .as_str(),
+        Some(phos::cache::hash_hex(&[&generated]).as_str())
+    );
+
+    // Validate the actual Cargo package graph as well as the inventory.
+    let metadata = Command::new(env!("CARGO"))
+        .current_dir(first.0.join("exported"))
+        .args(["metadata", "--offline", "--format-version", "1"])
+        .output()
+        .unwrap();
+    assert!(
+        metadata.status.success(),
+        "{}",
+        String::from_utf8_lossy(&metadata.stderr)
+    );
+    let metadata =
+        phos::json_mini::parse_json(std::str::from_utf8(&metadata.stdout).unwrap()).unwrap();
+    let names = metadata
+        .get("packages")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|package| package.get("name").unwrap().as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        names,
+        std::collections::BTreeSet::from(["phos_export_meinproj", "phos_runtime"])
+    );
+
+    fs::remove_dir_all(first.0.join("src")).unwrap();
+    first.write("consumer/Cargo.toml", "[package]\nname = \"consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\nlib = { package = \"phos_export_meinproj\", path = \"../exported\" }\n");
+    first.write(
+        "consumer/src/main.rs",
+        "fn main() { assert_eq!(lib::total(40), 43); }",
+    );
+    for release in [false, true] {
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo
+            .current_dir(first.0.join("consumer"))
+            .env("PHOS_HOME", first.0.join("not-available"))
+            .env_remove("PHOS_STDLIB")
+            .args(["run", "--offline", "--quiet", "--target-dir"])
+            .arg(first.0.join("consumer-target"));
+        if release {
+            cargo.arg("--release");
+        }
+        let out = cargo.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

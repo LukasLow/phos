@@ -1,0 +1,3 @@
+kind: Added
+body: Write a deterministic local import and runtime inventory with Rust source exports and publish their root Cargo manifest last.
+time: 2026-12-31T05:38:16.149633Z

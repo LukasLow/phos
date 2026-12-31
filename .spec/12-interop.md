@@ -100,6 +100,23 @@ experimentell; fatale Laufzeitprüfungen können noch den gesamten aufrufenden
 Rust-Prozess beenden. Vertraue der Quelle und ändere den Projektbaum während
 des Exports nicht parallel.
 
+`phos-export.json` beschreibt die tatsächlich aufgelösten projektinternen
+Importkanten mit Compiler-Quellpositionen, die Inline-Module im gemeinsamen
+Rust-Bundle und genau eine separate Runtime als Cargo-Pfadabhängigkeit.
+Die Quellpfade sind projektbezogen; Positionen stammen aus dem Compiler
+(Zeilen können bei Vorlagen Aufrufzeilen sein). Die sortierten Module und
+Importe sind bei unverändertem Quelltext und Compiler deterministisch.
+Die FNV-1a-Fingerabdrücke sind keine kryptografische Echtheitsprüfung.
+Das Inventar ist auf 1024 Module, 8192 Importkanten und 1 MiB begrenzt.
+
+Das Wurzel-`Cargo.toml` wird erst nach den übrigen Dateien vollständig in
+einer neuen temporären Datei geschrieben und per Hardlink exklusiv
+veröffentlicht. Das Dateisystem muss Hardlinks unterstützen. Bei einem
+früheren Schreibfehler bleibt gegebenenfalls ein unvollständiger Ordner
+ohne Wurzelmanifest; bestehende Pfade werden nicht überschrieben.
+Das ist weder eine Garantie gegen Stromausfall noch gegen gleichzeitige
+Änderungen am Ausgabeordner. Externe Paketgraphen werden nicht exportiert.
+
 ## Weitere Entwicklung
 
 Der [Plan für Python und Rust](interop-python-rust.md) beschreibt die

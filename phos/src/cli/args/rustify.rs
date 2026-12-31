@@ -18,6 +18,12 @@ noch nicht unterstützt. Der neue Ausgabeordner darf nicht existieren.
 Der Export erzeugt Rust-Code für den aktuellen Host im Prod-Profil. Der Compiler
 prüft ihn mit rustc als Bibliothek. Der Rust-Aufrufer kann das Ergebnis offline
 mit Cargo bauen, ohne Phos oder die ursprünglichen Quelldateien zu benötigen.
+phos-export.json enthält die aufgelösten lokalen Importkanten, Inline-Module
+und genau eine Runtime-Abhängigkeit, mit projektbezogenen Quellpfaden. Die
+Fingerabdrücke sind keine Echtheitsprüfung. Das Wurzel-Cargo.toml wird erst
+zuletzt exklusiv per Hardlink veröffentlicht (unterstütztes Dateisystem nötig).
+Bei Fehlern darf ein unvollständiger Ordner ohne Wurzelmanifest verbleiben.
+Kein Schutz gegen parallele Änderungen am Projekt- oder Ausgabebaum.
 Die bestehende Runtime kann bei einem fatalen Fehler den gesamten Rust-Prozess
 beenden. Verwende nur vertrauenswürdige Projekte."##;
 
