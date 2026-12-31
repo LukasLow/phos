@@ -87,6 +87,18 @@ eines Build-Artefakts sind unterschiedliche Prüfungen.
 alte verwaltete Artefakte. `--timings` bei `build` und `check` liefert
 Messwerte für den Compiler. `phos bench` misst Programmläufe.
 
+## Lokale Editor-Diagnosen
+
+`phos lsp --stdio` bietet die erste begrenzte Language-Server-Schnittstelle
+mit UTF-16-Positionen, versionierten geöffneten Dokumenten und atomaren
+Textänderungen. Die vorläufigen Diagnosen verwenden Lexer, Parser und
+lokale Prüfungen für gewöhnliche importfreie Module. Nicht sicher
+analysierbare Konstrukte wie Vorlagen und Formatstrings erhalten einen
+vorläufigen Hinweis statt geratenen Parserfehlern. Geöffnete Puffer
+werden nicht auf Platte geschrieben; der Server liest keine Projektdateien
+oder ungeöffneten Importe und startet keine Builds. Navigation und
+projektweite Analyse sind noch offen.
+
 ## Weitere Entwicklung
 
 Die [Compiler-Roadmap](compiler-roadmap.md) beginnt mit einem eigenständigen
