@@ -2531,3 +2531,226 @@ fn lsp_importfree_direct_local_call_hover_keeps_exact_signature_and_scope() {
     }
     assert!(!project.0.join("no-cache").exists());
 }
+
+fn signature_request(id: u32, uri: &str, line: u32, character: u32) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/signatureHelp","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+        quoted(uri)
+    )
+}
+
+#[test]
+fn lsp_qualified_signature_help_uses_exact_observed_active_argument() {
+    let project = Project::new("lsp-qualified-signature-help");
+    let root = "file:///virtual/project";
+    let source = "file:///virtual/project/main.phos";
+    let target = "file:///virtual/project/leaf.phos";
+    let alias = "file:///virtual/project/%6ceaf.phos";
+    let original = concat!(
+        "import .leaf as local\r\n",
+        "from .leaf import helper as alias\r\n",
+        "def use_it(item Int) -> Int:\r\n",
+        "    return local:helper(\"😀\", item)\r\n",
+        "def bare(item Int) -> Int:\r\n",
+        "    return alias(\"😀\", item)\r\n"
+    );
+    let declaration =
+        "# helper decoy\r\ndef helper(item Str, count Int) -> Int:\r\n    return count\r\n";
+    let caps = r#"{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}"#;
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(source, 1, original),
+            signature_request(10, source, 3, 24),
+            opened(target, 1, declaration),
+            signature_request(11, source, 3, 24),
+            signature_request(12, source, 3, 25),
+            signature_request(13, source, 3, 27),
+            signature_request(14, source, 3, 30),
+            signature_request(15, source, 3, 33),
+            signature_request(16, source, 3, 26), // half surrogate
+            signature_request(17, source, 3, 23), // opening
+            signature_request(18, source, 3, 28), // comma
+            signature_request(19, source, 3, 29), // gap
+            signature_request(20, source, 3, 34), // closing
+            signature_request(21, source, 3, 17), // member name
+            signature_request(22, source, 5, 17), // FROM alias argument
+            hover_request(23, source, 3, 17),
+            opened(alias, 1, declaration),
+            signature_request(24, source, 3, 30),
+            changed(alias, "2", "[]"),
+            signature_request(25, source, 3, 30),
+            closed(alias),
+            signature_request(26, source, 3, 30),
+            replaced(source, 2, &format!("import .missing\r\n{original}")),
+            signature_request(27, source, 4, 30),
+            replaced(source, 3, original),
+            replaced(target, 2, "def helper(item Str) -> Int:\n    return 17\n"),
+            signature_request(28, source, 3, 30),
+            replaced(
+                target,
+                3,
+                "def helper(item Str, count Str) -> Str:\n    return count\n",
+            ),
+            signature_request(29, source, 3, 30), // declared, not typechecked
+            replaced(
+                target,
+                4,
+                "def helper(item Str, myitem Str) -> Int:\n    return 1\n",
+            ),
+            signature_request(30, source, 3, 30), // substring labels ambiguous for string-label signature
+            hover_request(31, source, 3, 17),     // hover unaffected
+            replaced(
+                target,
+                5,
+                "def helper(\n    item Str, count Int\n) -> Int:\n    return count\n",
+            ),
+            signature_request(32, source, 3, 30),
+            replaced(
+                target,
+                6,
+                "import .main\ndef helper(item Str, count Int) -> Int:\n    return count\n",
+            ),
+            signature_request(33, source, 3, 30),
+            replaced(target, 7, declaration),
+            signature_request(34, source, 3, 30),
+            changed(target, "8", "[]"),
+            signature_request(35, source, 3, 30),
+            replaced(target, 7, declaration),
+            signature_request(36, source, 3, 30),
+            replaced(target, 9, declaration),
+            signature_request(37, source, 3, 30),
+            replaced(
+                source,
+                4,
+                "import .leaf as local\ndef use_it(item Int) -> Int:\n    return local:helper(\n        \"😀\", item\n    )\n",
+            ),
+            signature_request(38, source, 3, 8), // multiline
+            replaced(
+                source,
+                5,
+                "import .leaf as local\ndef use_it(item Int) -> Int:\n    return local:helper(item=item, count=1)\n",
+            ),
+            signature_request(39, source, 2, 30),
+            replaced(source, 6, original),
+            signature_request(40, source, 3, 30),
+            r#"{"jsonrpc":"2.0","id":41,"method":"textDocument/signatureHelp","params":{}}"#
+                .to_owned(),
+            closed(target),
+            signature_request(42, source, 3, 30),
+        ],
+        caps,
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let reply = |id| response(id).get("result").unwrap();
+    let capability = reply(1)
+        .get("capabilities")
+        .unwrap()
+        .get("signatureHelpProvider")
+        .unwrap();
+    assert!(
+        matches!(capability, JsonValue::Object(_)) && capability.get("triggerCharacters").is_none()
+    );
+    for (id, index, label, parameter) in [
+        (11, 0, "def helper(item Str, count Int) -> Int", "count Int"),
+        (12, 0, "def helper(item Str, count Int) -> Int", "count Int"),
+        (13, 0, "def helper(item Str, count Int) -> Int", "count Int"),
+        (14, 1, "def helper(item Str, count Int) -> Int", "count Int"),
+        (15, 1, "def helper(item Str, count Int) -> Int", "count Int"),
+        (26, 1, "def helper(item Str, count Int) -> Int", "count Int"),
+        (29, 1, "def helper(item Str, count Str) -> Str", "count Str"),
+        (34, 1, "def helper(item Str, count Int) -> Int", "count Int"),
+        (37, 1, "def helper(item Str, count Int) -> Int", "count Int"),
+        (40, 1, "def helper(item Str, count Int) -> Int", "count Int"),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("activeSignature").and_then(JsonValue::as_u64),
+            Some(0),
+            "{id}: {result:?}"
+        );
+        assert_eq!(
+            result.get("activeParameter").and_then(JsonValue::as_u64),
+            Some(index),
+            "{id}"
+        );
+        let signatures = result
+            .get("signatures")
+            .and_then(JsonValue::as_array)
+            .unwrap();
+        assert_eq!(signatures.len(), 1);
+        assert_eq!(
+            signatures[0].get("label").and_then(JsonValue::as_str),
+            Some(label)
+        );
+        let params = signatures[0]
+            .get("parameters")
+            .and_then(JsonValue::as_array)
+            .unwrap();
+        assert_eq!(params.len(), 2);
+        assert_eq!(
+            params[0].get("label").and_then(JsonValue::as_str),
+            Some("item Str")
+        );
+        assert_eq!(
+            params[1].get("label").and_then(JsonValue::as_str),
+            Some(parameter)
+        );
+    }
+    assert!(reply(23).get("contents").is_some());
+    assert!(reply(31).get("contents").is_some());
+    for id in [
+        10, 16, 17, 18, 19, 20, 21, 22, 24, 25, 27, 28, 30, 32, 33, 35, 36, 38, 39, 42,
+    ] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert!(
+        matches!(response(41).get("error").and_then(|e| e.get("code")), Some(JsonValue::Number(n)) if *n == -32602.0)
+    );
+    for (roots, capability, available) in [
+        (&[][..], caps, false),
+        (
+            &[root][..],
+            r#"{"textDocument":{"hover":{"contentFormat":["markdown"]}}}"#,
+            true,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            roots,
+            vec![
+                opened(source, 1, original),
+                opened(target, 1, declaration),
+                signature_request(10, source, 3, 30),
+            ],
+            capability,
+        );
+        let response = frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(10))
+            .unwrap()
+            .get("result")
+            .unwrap();
+        let init = frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(1))
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .get("capabilities")
+            .unwrap();
+        assert_eq!(init.get("signatureHelpProvider").is_some(), available);
+        assert_eq!(!matches!(response, JsonValue::Null), available);
+    }
+    assert!(!project.0.join("no-cache").exists());
+}

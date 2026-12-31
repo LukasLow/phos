@@ -61,6 +61,11 @@ mod tests {
         assert_eq!(facts[0].name, "helper");
         assert_eq!(facts[0].span, phos::span::Span::new(4, 14, 26));
         assert_eq!(facts[0].arity, 1);
+        assert_eq!(facts[0].call_span, phos::span::Span::new(4, 14, 32));
+        assert_eq!(
+            facts[0].argument_spans,
+            vec![phos::span::Span::new(4, 27, 31)]
+        );
         assert_eq!(facts[1].module, None);
         assert_eq!(facts[1].name, "alias");
         assert_eq!(facts[1].span, phos::span::Span::new(5, 12, 17));

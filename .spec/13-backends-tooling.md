@@ -158,6 +158,14 @@ und passender positionaler Stelligkeit aufgelöst. Nicht unterstützte
 Namenskollisionen, verschachtelte Aufrufargumente, Reexports, Feldnavigation,
 Paketauflösung und allgemeine Typ- oder projektweite Referenzanalyse sind
 weiterhin ausgeschlossen; ungeöffnete Dateien werden nicht gelesen.
+Bei logischer Wurzel steht außerdem manuelles `signatureHelp` an einem
+exakt nachgewiesenen positionalen Argument eines qualifizierten direkten
+importierten Aufrufs bereit. Aufruf- und Argumentspannen müssen zusammen
+mit den tatsächlichen Klammern und Trennzeichen eine vollständige
+einzeilige Form belegen. Die beobachtete eindeutige skalare Deklaration
+und ihr aktiver Parameter werden ohne allgemeine Typprüfung angezeigt;
+keine automatische Auslösung, unvollständigen Aufrufe, from-Aliase oder
+lokalen Aufrufe in diesem Modus.
 
 ## Weitere Entwicklung
 

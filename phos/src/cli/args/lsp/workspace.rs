@@ -479,9 +479,70 @@ struct ImportedCallRequest {
     arity: usize,
     range: (usize, usize, usize),
     qualified: bool,
+    active_argument: Option<usize>,
+}
+
+// The call fact has actual parser-produced argument and closing spans.
+// Half-open selection requires one same-line argument and exact delimiter
+// gaps. No scanning forward for a plausible comma or guessed position.
+fn active_positional_argument(
+    text: &str,
+    position: (usize, usize),
+    fact: &phos::checker::ImportedCallSite,
+) -> Option<usize> {
+    if fact.module.is_none()
+        || fact.arity == 0
+        || fact.arity > 128
+        || fact.argument_spans.len() != fact.arity
+        || fact.call_span.line != fact.span.line
+        || fact.call_span.col_start != fact.span.col_start
+    {
+        return None;
+    }
+    let row = fact.span.line.checked_sub(1)?;
+    if position.0 != row {
+        return None;
+    }
+    let line = text.split('\n').nth(row)?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let offset = document::text_offset(text, position)?
+        .checked_sub(document::text_offset(text, (row, 0))?)?;
+    let mut cursor = fact.span.col_end.checked_sub(1)?;
+    let call_end = fact.call_span.col_end.checked_sub(1)?;
+    let mut selected = None;
+    for (index, span) in fact.argument_spans.iter().enumerate() {
+        if span.line != fact.span.line {
+            return None;
+        }
+        let start = span.col_start.checked_sub(1)?;
+        let end = span.col_end.checked_sub(1)?;
+        if start >= end || end >= call_end || line.get(start..end)?.is_empty() {
+            return None;
+        }
+        let gap = line.get(cursor..start)?.trim_matches([' ', '\t']);
+        if gap != if index == 0 { "(" } else { "," } {
+            return None;
+        }
+        if (start..end).contains(&offset) && selected.replace(index).is_some() {
+            return None;
+        }
+        cursor = end;
+    }
+    if line.get(cursor..call_end)?.trim_matches([' ', '\t']) != ")" {
+        return None;
+    }
+    selected
 }
 
 fn imported_call_request(text: &str, position: (usize, usize)) -> Option<ImportedCallRequest> {
+    imported_call_request_at(text, position, false)
+}
+
+fn imported_call_request_at(
+    text: &str,
+    position: (usize, usize),
+    argument: bool,
+) -> Option<ImportedCallRequest> {
     let program = analysis::bounded_syntax(text).ok()?;
     if !symbol_navigation_allowed(&program) {
         return None;
@@ -500,9 +561,17 @@ fn imported_call_request(text: &str, position: (usize, usize)) -> Option<Importe
             fact.span.col_end,
         );
         let (row, start, end) = super::outline::name_range(text, &fact.name, name_span)?;
-        if row != position.0 || !(start..end).contains(&position.1) {
-            continue;
-        }
+        let active_argument = if argument {
+            let Some(active) = active_positional_argument(text, position, &fact) else {
+                continue;
+            };
+            Some(active)
+        } else {
+            if row != position.0 || !(start..end).contains(&position.1) {
+                continue;
+            }
+            None
+        };
         let (index, path, original) = if let Some(module) = &fact.module {
             if binding_count(&program, module) != 1 {
                 return None;
@@ -550,6 +619,7 @@ fn imported_call_request(text: &str, position: (usize, usize)) -> Option<Importe
                 arity: fact.arity,
                 range: (row, start, end),
                 qualified: fact.module.is_some(),
+                active_argument,
             })
             .is_some()
         {
@@ -624,7 +694,16 @@ fn direct_symbol_range(
 // Only explicit same-line scalar return signatures are shown in this
 // narrow hover slice. Every parameter/type token and delimiter must be
 // present in the exact observed declaration, not reconstructed from a guess.
+struct ObservedSignature {
+    label: String,
+    parameters: Vec<String>,
+}
+
 fn observed_call_signature(text: &str, name: &str, arity: usize) -> Option<String> {
+    Some(observed_signature(text, name, arity)?.label)
+}
+
+fn observed_signature(text: &str, name: &str, arity: usize) -> Option<ObservedSignature> {
     let program = checked_symbol_program(text, name, Some(arity))?;
     let mut functions = program.items.iter().filter_map(|item| match item {
         Item::Fn(f) if f.name == name && phos::checker::ordinary_imported_call_target(f, arity) => {
@@ -693,7 +772,10 @@ fn observed_call_signature(text: &str, name: &str, arity: usize) -> Option<Strin
         return None;
     }
     let signature = format!("def {name}({}) -> {ret_name}", parameters.join(", "));
-    (signature.len() <= 4096).then_some(signature)
+    (signature.len() <= 4096).then_some(ObservedSignature {
+        label: signature,
+        parameters,
+    })
 }
 
 // The import-free mode already proves exact ordinary local free-call
@@ -815,6 +897,76 @@ impl Roots {
             return None;
         }
         Some(target)
+    }
+
+    /// Manual observed signature help only at an exact positional argument
+    /// in a qualified ordinary call. No trigger or context-derived guess.
+    pub(super) fn signature_help(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let root = self.root_for_uri(uri)?;
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        let nodes = self.observed_nodes(root, docs);
+        let source = nodes
+            .iter()
+            .position(|node| node.editor.is_some_and(|(name, _)| name == uri))?;
+        let source_analysis = nodes[source].analysis.as_ref()?;
+        if source_analysis.status != analysis::Status::Parsed {
+            return None;
+        }
+        let request = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || imported_call_request_at(text, position, true))
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        let active = request.active_argument?;
+        if !request.qualified
+            || !same_import_path(source_analysis.imports.get(request.index)?, &request.path)
+        {
+            return None;
+        }
+        let target = self.ready_target(root, &nodes, source, request.index, true)?;
+        nodes[target].editor?;
+        let target_text = nodes[target].text?;
+        let signature = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || {
+                    observed_signature(target_text, &request.name, request.arity)
+                })
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        if active >= signature.parameters.len()
+            || signature
+                .parameters
+                .iter()
+                .any(|label| signature.label.match_indices(label).count() != 1)
+        {
+            return None;
+        }
+        let parameters = signature
+            .parameters
+            .iter()
+            .map(|label| format!(r#"{{"label":{}}}"#, super::quote(label)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let response = format!(
+            r#"{{"signatures":[{{"label":{},"parameters":[{parameters}]}}],"activeSignature":0,"activeParameter":{active}}}"#,
+            super::quote(&signature.label)
+        );
+        (response.len() <= 64 * 1024).then_some(response)
     }
 
     pub(super) fn call_hover(
@@ -1092,6 +1244,41 @@ impl Roots {
 mod tests {
     use super::*;
     use phos::json_mini::parse_json_strict;
+
+    #[test]
+    fn exact_active_argument_uses_parser_spans_and_utf16() {
+        let text = "import .leaf as local\r\ndef use_it(item Int) -> Int:\r\n    return local:helper(\"😀\", item)\r\n";
+        let program = analysis::bounded_syntax(text).ok().unwrap();
+        let facts = phos::checker::imported_call_sites(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 1);
+        let fact = &facts[0];
+        for (column, expected) in [
+            (23, None),
+            (24, Some(0)),
+            (25, Some(0)),
+            (26, None),
+            (27, Some(0)),
+            (28, None),
+            (29, None),
+            (30, Some(1)),
+            (33, Some(1)),
+            (34, None),
+            (35, None),
+        ] {
+            assert_eq!(
+                active_positional_argument(text, (2, column), fact),
+                expected,
+                "{column}"
+            );
+        }
+        let mut bad = fact.clone();
+        bad.argument_spans[0].col_start = 0;
+        assert!(active_positional_argument(text, (2, 24), &bad).is_none());
+        let mut bad = fact.clone();
+        bad.call_span.col_end = fact.span.col_end;
+        assert!(active_positional_argument(text, (2, 24), &bad).is_none());
+        assert!(active_positional_argument(text, (1, 24), fact).is_none());
+    }
 
     #[test]
     fn observed_signature_requires_complete_exact_scalar_header() {

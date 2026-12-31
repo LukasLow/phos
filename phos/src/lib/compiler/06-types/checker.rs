@@ -153,6 +153,8 @@ pub struct ImportedCallSite {
     pub name: String,
     pub span: Span,
     pub arity: usize,
+    pub call_span: Span,
+    pub argument_spans: Vec<Span>,
 }
 
 #[derive(Default)]
@@ -1614,7 +1616,7 @@ impl<'a> Checker<'a> {
         self.push_definition(name, *span, declaration_span, DefinitionKind::Function);
     }
 
-    fn record_imported_call(&mut self, callee: &Expr, args: &[CallArg]) {
+    fn record_imported_call(&mut self, callee: &Expr, args: &[CallArg], call_span: Span) {
         if self.imported_calls.is_none() {
             return;
         }
@@ -1632,6 +1634,8 @@ impl<'a> Checker<'a> {
                         name: name.clone(),
                         span: *span,
                         arity: args.len(),
+                        call_span,
+                        argument_spans: args.iter().map(|arg| arg.span).collect(),
                     })
                 } else if self
                     .definition_functions
@@ -1660,6 +1664,8 @@ impl<'a> Checker<'a> {
                     name: member.clone(),
                     span: *span,
                     arity: args.len(),
+                    call_span,
+                    argument_spans: args.iter().map(|arg| arg.span).collect(),
                 })
             }
             _ => None,
@@ -1744,9 +1750,9 @@ impl<'a> Checker<'a> {
                 self.module_dot(object, field, *span)?;
                 self.check_expr(object)
             }
-            Expr::Call { callee, args, .. } => {
+            Expr::Call { callee, args, span } => {
                 self.record_direct_call(callee, args);
-                self.record_imported_call(callee, args);
+                self.record_imported_call(callee, args, *span);
                 self.check_expr(callee)?;
                 for arg in args {
                     self.check_expr(&arg.value)?;

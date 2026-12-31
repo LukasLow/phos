@@ -63,7 +63,13 @@ exakten Member- oder Aliasnamen zu einer eindeutigen gewöhnlichen freien
 Funktion mit einfacher skalarer Signatur und passender positionaler
 Stelligkeit. Keine verschachtelten Aufrufargumente, Namenskollisionen,
 allgemeine Typprüfung oder Reexportverfolgung.
-Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
+signatureHelp zeigt bei ausdrücklich angegebener logischer Wurzel auf
+manuellen Aufruf am exakten positionalen Argument eines qualifizierten
+direkten importierten Aufrufs die beobachtete deklarierte Signatur und
+den aktiven Parameter. Nur vollständige eindeutige einzeilige Aufrufe
+mit nachgewiesenen Argumentgrenzen und bereitem beobachtetem Graphen,
+keine automatische Auslösung, keine Benennung von Ausdrücken oder
+allgemeine Typprüfung. Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -235,7 +241,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     hover_enabled = hover::supports_plaintext(params);
                     state = State::Ready;
                     let definition_provider = if roots.has_roots() {
-                        r#","definitionProvider":true"#
+                        r#","definitionProvider":true,"signatureHelpProvider":{}"#
                     } else {
                         ""
                     };
@@ -307,6 +313,24 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     } else {
                         "null".to_owned()
                     };
+                    send_result(&mut output, request_id, &result)?;
+                }
+                ("textDocument/signatureHelp", State::Ready) => {
+                    let Some(params) = message.get("params") else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(uri) = params.get("textDocument").and_then(document::uri) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(position) = params.get("position").and_then(document::position) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let result = roots
+                        .signature_help(&docs, uri, position)
+                        .unwrap_or_else(|| "null".to_owned());
                     send_result(&mut output, request_id, &result)?;
                 }
                 ("textDocument/definition", State::Ready) if roots.has_roots() => {
