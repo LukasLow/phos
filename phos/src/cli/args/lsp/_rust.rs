@@ -2,6 +2,7 @@ use phos::json_mini::{JsonValue, parse_json_strict};
 use std::io::{BufReader, Read, Write};
 
 mod analysis;
+mod code_action;
 mod completion;
 mod definition;
 mod document;
@@ -91,6 +92,9 @@ versionsgebundene Änderungen für genau eine vollständig nachgewiesene
 lokale Namensgruppe im offenen importfreien Puffer vor. Der neue Name
 muss eindeutig sein; geänderter Text wird intern erneut geprüft.
 Keine Umbenennung von Funktionen oder Dateien, kein Schreibzugriff.
+codeAction bietet nur eine versionsgebundene Korrektur von Punkt zu
+Doppelpunkt bei einer nachgewiesenen aktuellen Modulzugriffsdiagnose
+und eindeutig beobachteter gewöhnlicher Zielfunktion. Kein Schreibzugriff.
 completion bietet am exakten Ende eines gegebenen relativen Importpfads
 nur beobachtete eindeutige offene Modul- oder Paketnamen als Vorschläge.
 Bei einem gewöhnlichen qualifizierten Aufruf wird am exakten Memberende
@@ -234,6 +238,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut hover_enabled = false;
     let mut semantic_enabled = false;
     let mut rename_enabled = false;
+    let mut code_action_enabled = false;
     while let Some(bytes) = frame::read(&mut input)? {
         let message = match std::str::from_utf8(&bytes)
             .ok()
@@ -281,6 +286,12 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     };
                     rename_enabled = roots.has_roots() && rename::supported(params);
                     let rename_provider = if rename_enabled { rename::PROVIDER } else { "" };
+                    code_action_enabled = roots.has_roots() && code_action::supported(params);
+                    let code_action_provider = if code_action_enabled {
+                        code_action::PROVIDER
+                    } else {
+                        ""
+                    };
                     state = State::Ready;
                     let definition_provider = if roots.has_roots() {
                         r#","definitionProvider":true,"signatureHelpProvider":{},"referencesProvider":true,"completionProvider":{}"#
@@ -291,7 +302,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         &mut output,
                         request_id,
                         &format!(
-                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}{semantic_provider}{rename_provider}}}}}"#
+                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}{semantic_provider}{rename_provider}{code_action_provider}}}}}"#
                         ),
                     )?;
                 }
@@ -373,6 +384,21 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let result = roots
                         .signature_help(&docs, uri, position)
                         .unwrap_or_else(|| "null".to_owned());
+                    send_result(&mut output, request_id, &result)?;
+                }
+                ("textDocument/codeAction", State::Ready) => {
+                    let Some(request) = message.get("params").and_then(code_action::requested)
+                    else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let result = if code_action_enabled {
+                        roots
+                            .module_dot_action(&docs, &request)
+                            .unwrap_or_else(|| "[]".to_owned())
+                    } else {
+                        "[]".to_owned()
+                    };
                     send_result(&mut output, request_id, &result)?;
                 }
                 ("textDocument/completion", State::Ready) => {

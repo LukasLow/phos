@@ -188,6 +188,11 @@ Nur eine vollständig nachgewiesene lokale Namensgruppe in einem
 eindeutigen importfreien Puffer, ohne Namenskollision und nach erneuter
 Prüfung des rein internen Änderungsvorschlags. Keine Funktions-, Datei-
 oder projektweite Umbenennung, keine automatische Anwendung.
+`codeAction` bietet ausschließlich eine versionsgebundene Ein-Zeichen-
+Korrektur eines nachgewiesenen aktuellen Modulzugriffsfehlers mit
+bereitem beobachtetem Abhängigkeitsgraphen und eindeutiger gewöhnlicher
+Zielfunktion. Nur bei explizit kompatibler Client-Unterstützung und
+passender aktueller Diagnose; keine automatische Anwendung.
 `completion` schlägt am exakten Ende einer vorhandenen relativen
 Importpfadkomponente ausschließlich passende eindeutig beobachtete
 Modul- oder Paketnamen mit bereitem Abhängigkeitsgraphen vor. Die Liste

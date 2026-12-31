@@ -4035,3 +4035,311 @@ fn lsp_local_value_completion_uses_only_visible_whole_value_prefix_declarations(
     }
     assert!(matches!(response(18).get("result"), Some(JsonValue::Null)));
 }
+
+#[test]
+fn lsp_module_dot_quickfix_matches_current_diagnostic_and_version() {
+    let project = Project::new("lsp-module-dot-quickfix");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let source = "import .leaf as local\r\ndef use_it(item Int) -> Int:\r\n    return local.helper(item)\r\n";
+    let ready = "def helper(item Int) -> Int:\n    return item\n";
+    let fixed = source.replace("local.helper", "local:helper");
+    let diag = r#"{"range":{"start":{"line":2,"character":11},"end":{"line":2,"character":23}},"source":"phos (vorläufig)","severity":1,"message":"Modulzugriff auf `local` erfordert einen Doppelpunkt."}"#;
+    let caps = r#"{"workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}}}}"#;
+    let request = |id, start, end, diag: &str, only: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/codeAction","params":{{"textDocument":{{"uri":{}}},"range":{{"start":{{"line":2,"character":{start}}},"end":{{"line":2,"character":{end}}}}},"context":{{"diagnostics":[{diag}],"only":{only}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 7, source),
+            request(10, 16, 16, diag, r#"["quickfix"]"#),
+            opened(leaf, 1, ready),
+            request(11, 16, 16, diag, r#"["quickfix"]"#),
+            request(12, 11, 23, diag, r#"["quickfix"]"#),
+            request(13, 23, 23, diag, r#"["quickfix"]"#),
+            request(14, 16, 16, "{}", r#"["quickfix"]"#),
+            request(15, 16, 16, diag, r#"["refactor"]"#),
+            request(16, 16, 16, diag, r#"["quickfix"]"#),
+            closed(leaf),
+            request(17, 16, 16, diag, r#"["quickfix"]"#),
+            opened(leaf, 2, ready),
+            request(18, 16, 16, diag, r#"["quickfix"]"#),
+            replaced(uri, 8, &fixed),
+            request(19, 16, 16, diag, r#"["quickfix"]"#),
+            request(20, 18, 16, diag, r#"["quickfix"]"#),
+        ],
+        caps,
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let provider = response(1)
+        .get("result")
+        .unwrap()
+        .get("capabilities")
+        .unwrap()
+        .get("codeActionProvider")
+        .unwrap();
+    assert_eq!(
+        provider.get("codeActionKinds").unwrap().as_array().unwrap()[0].as_str(),
+        Some("quickfix")
+    );
+    for id in [11, 12, 16, 18] {
+        let items = response(id).get("result").unwrap().as_array().unwrap();
+        assert_eq!(items.len(), 1, "id {id}");
+        let item = &items[0];
+        assert_eq!(
+            item.get("kind").and_then(JsonValue::as_str),
+            Some("quickfix")
+        );
+        assert!(item.get("command").is_none());
+        let changes = item
+            .get("edit")
+            .unwrap()
+            .get("documentChanges")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(changes.len(), 1);
+        let doc = changes[0].get("textDocument").unwrap();
+        assert_eq!(doc.get("uri").and_then(JsonValue::as_str), Some(uri));
+        assert_eq!(doc.get("version").and_then(JsonValue::as_u64), Some(7));
+        let edits = changes[0].get("edits").unwrap().as_array().unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(
+            edits[0].get("newText").and_then(JsonValue::as_str),
+            Some(":")
+        );
+        let range = edits[0].get("range").unwrap();
+        assert_eq!(
+            range
+                .get("start")
+                .unwrap()
+                .get("character")
+                .and_then(JsonValue::as_u64),
+            Some(16)
+        );
+        assert_eq!(
+            range
+                .get("end")
+                .unwrap()
+                .get("character")
+                .and_then(JsonValue::as_u64),
+            Some(17)
+        );
+    }
+    for id in [10, 13, 14, 15, 17, 19] {
+        assert!(
+            response(id)
+                .get("result")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "id {id}"
+        );
+    }
+    assert!(
+        matches!(response(20).get("error").unwrap().get("code"),Some(JsonValue::Number(n)) if *n == -32602.0)
+    );
+    assert!(
+        frames
+            .iter()
+            .any(|frame| frame.get("method").and_then(JsonValue::as_str)
+                == Some("textDocument/publishDiagnostics")
+                && frame
+                    .get("params")
+                    .is_some_and(|p| p.get("uri").and_then(JsonValue::as_str) == Some(uri)
+                        && p.get("version").and_then(JsonValue::as_u64) == Some(7)
+                        && p.get("diagnostics")
+                            .and_then(JsonValue::as_array)
+                            .is_some_and(|d| d.iter().any(|d| d
+                                .get("message")
+                                .and_then(JsonValue::as_str)
+                                == Some(
+                                    "Modulzugriff auf `local` erfordert einen Doppelpunkt."
+                                )))))
+    );
+}
+
+#[test]
+fn lsp_module_dot_quickfix_declines_ambiguous_stale_or_unproven_current_sources() {
+    let project = Project::new("lsp-module-dot-quickfix-negative");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let alias = "file:///virtual/project/%6ceaf.phos";
+    let source_alias = "file:///virtual/project/%6dain.phos";
+    let package = "file:///virtual/project/leaf/__init__.phos";
+    let source = "import .leaf as local\r\ndef use_it(item Int) -> Int:\r\n    return local.helper(item)\r\n";
+    let target = "def helper(item Int) -> Int:\n    return item\n";
+    let diag = r#"{"range":{"start":{"line":2,"character":11},"end":{"line":2,"character":23}},"source":"phos (vorläufig)","severity":1,"message":"Modulzugriff auf `local` erfordert einen Doppelpunkt."}"#;
+    let caps = r#"{"workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}}}}"#;
+    let request = |id, diagnostics: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/codeAction","params":{{"textDocument":{{"uri":{}}},"range":{{"start":{{"line":2,"character":16}},"end":{{"line":2,"character":16}}}},"context":{{"diagnostics":{diagnostics}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let good = format!("[{diag}]");
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 7, source),
+            opened(leaf, 1, target),
+            request(10, &good),
+            request(11, &good.replace("phos (vorläufig)", "other")),
+            request(12, &good.replace("\"severity\":1", "\"severity\":2")),
+            request(13, &good.replace("\"character\":23", "\"character\":22")),
+            request(
+                14,
+                &good.replace("erfordert einen Doppelpunkt", "unbekannt"),
+            ),
+            request(15, "[]"),
+            opened(alias, 1, target),
+            request(16, &good),
+            changed(alias, "2", "[]"),
+            request(17, &good),
+            closed(alias),
+            request(18, &good),
+            opened(package, 1, target),
+            request(19, &good),
+            closed(package),
+            request(20, &good),
+            replaced(leaf, 2, "def helper() -> Int:\n    return 1\n"),
+            request(21, &good),
+            replaced(leaf, 3, "def other(item Int) -> Int:\n    return item\n"),
+            request(22, &good),
+            replaced(leaf, 4, "def helper(\n"),
+            request(23, &good),
+            replaced(leaf, 5, &format!("import .missing\n{target}")),
+            request(24, &good),
+            replaced(leaf, 6, &format!("import .main\n{target}")),
+            request(25, &good),
+            replaced(leaf, 7, target),
+            request(26, &good),
+            opened(source_alias, 1, source),
+            request(27, &good),
+            closed(source_alias),
+            replaced(uri, 8, source),
+            request(28, &good),
+            changed(uri, "9", "[]"),
+            request(29, &good),
+            replaced(uri, 10, source),
+            request(30, &good),
+            replaced(
+                uri,
+                11,
+                "import .leaf as local\ndef use_it(item Int) -> Int:\n    return local.helper\n",
+            ),
+            request(31, &good),
+            replaced(
+                uri,
+                12,
+                "import .leaf as local\ndef use_it(local Int) -> Int:\n    return local.helper(local)\n",
+            ),
+            request(32, &good),
+            replaced(
+                uri,
+                13,
+                "import ..leaf as local\ndef use_it(item Int) -> Int:\n    return local.helper(item)\n",
+            ),
+            request(33, &good),
+            replaced(
+                uri,
+                14,
+                "import .leaf as local\ndef use_it(item Int) -> Int:\n    value := 1\n    value := 2\n    return local.helper(item)\n",
+            ),
+            request(34, &good),
+            closed(uri),
+            request(35, &good),
+        ],
+        caps,
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .as_array()
+            .unwrap()
+    };
+    for (id, version) in [(10, 7), (18, 7), (20, 7), (26, 7), (28, 8), (30, 10)] {
+        let items = reply(id);
+        assert_eq!(items.len(), 1, "id {id}");
+        assert_eq!(
+            items[0]
+                .get("edit")
+                .unwrap()
+                .get("documentChanges")
+                .unwrap()
+                .as_array()
+                .unwrap()[0]
+                .get("textDocument")
+                .unwrap()
+                .get("version")
+                .and_then(JsonValue::as_u64),
+            Some(version)
+        );
+    }
+    for id in [
+        11, 12, 13, 14, 15, 16, 17, 19, 21, 22, 23, 24, 25, 27, 29, 31, 32, 33, 34, 35,
+    ] {
+        assert!(reply(id).is_empty(), "id {id}: {:?}", reply(id));
+    }
+    for (roots, caps) in [
+        (&[][..], caps),
+        (&[root][..], "{}"),
+        (
+            &[root][..],
+            r#"{"workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor"]}}}}}"#,
+        ),
+        (
+            &[root][..],
+            r#"{"workspace":{"workspaceEdit":{"documentChanges":false}},"textDocument":{"codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["quickfix"]}}}}}"#,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            roots,
+            vec![
+                opened(uri, 7, source),
+                opened(leaf, 1, target),
+                request(50, &good),
+            ],
+            caps,
+        );
+        assert!(
+            frames[0]
+                .get("result")
+                .unwrap()
+                .get("capabilities")
+                .unwrap()
+                .get("codeActionProvider")
+                .is_none()
+        );
+        assert!(
+            frames
+                .iter()
+                .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(50))
+                .unwrap()
+                .get("result")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

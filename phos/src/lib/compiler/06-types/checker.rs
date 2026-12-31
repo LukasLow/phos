@@ -643,6 +643,32 @@ pub fn ordinary_imported_call_target(f: &FnDecl, arity: usize) -> bool {
             .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
 }
 
+/// Exact provenance of the first ordinary strict module-access error.
+#[derive(Debug, Clone)]
+pub struct EditorModuleDot {
+    pub span: Span,
+    pub module: String,
+    pub member: String,
+    pub error: PhosError,
+}
+
+/// Opt-in source-only probe; the ordinary checker remains strict and the
+/// lint-only fix collection is never enabled here.
+pub fn check_program_for_editor_module_dot(
+    program: &Program,
+    file: &str,
+) -> Option<EditorModuleDot> {
+    let mut checker = Checker::new(file);
+    checker.capture_module_dot = true;
+    let error = checker.run(program, std::iter::empty()).err()?;
+    let dot = checker.editor_module_dot?;
+    (error.span == dot.error.span
+        && error.file == dot.error.file
+        && error.message == dot.error.message
+        && error.hint == dot.error.hint)
+        .then_some(dot)
+}
+
 pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosError> {
     check_with_imports(program, file, std::iter::empty(), std::iter::empty())
 }
@@ -712,6 +738,8 @@ pub(crate) fn module_dots(
 
 struct Checker<'a> {
     fixes: Option<Vec<ModuleDot>>,
+    capture_module_dot: bool,
+    editor_module_dot: Option<EditorModuleDot>,
     local_definitions: Option<Vec<LocalDefinition>>,
     local_definition_overflow: bool,
     definition_functions: Option<DefinitionFunctions>,
@@ -736,6 +764,8 @@ impl<'a> Checker<'a> {
     fn new(file: &'a str) -> Self {
         Self {
             fixes: None,
+            capture_module_dot: false,
+            editor_module_dot: None,
             local_definitions: None,
             local_definition_overflow: false,
             definition_functions: None,
@@ -1091,7 +1121,16 @@ impl<'a> Checker<'a> {
             fixes.push(dot);
             Ok(())
         } else {
-            Err(dot.error(self.file))
+            let error = dot.error(self.file);
+            if self.capture_module_dot {
+                self.editor_module_dot = Some(EditorModuleDot {
+                    span: dot.span,
+                    module: dot.module,
+                    member: dot.member,
+                    error: error.clone(),
+                });
+            }
+            Err(error)
         }
     }
 

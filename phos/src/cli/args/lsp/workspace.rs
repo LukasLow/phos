@@ -1,7 +1,7 @@
 //! Bounded logical graph of observed editor buffers. Never use filesystem
 //! path resolution, metadata, project manifests or a compiler backend here.
 use super::{
-    analysis, completion,
+    analysis, code_action, completion,
     document::{self, Documents},
 };
 use phos::{
@@ -1005,6 +1005,110 @@ fn signature_help_response(signature: &ObservedSignature, active: usize) -> Opti
     (response.len() <= 64 * 1024).then_some(response)
 }
 
+struct DotSourceProof {
+    index: usize,
+    name: String,
+    arity: usize,
+    full: (usize, usize, usize),
+    edit: (usize, usize, usize),
+    diagnostic: String,
+}
+
+fn dot_source_proof(text: &str, observed: &[ModulePath]) -> Option<DotSourceProof> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    if !symbol_navigation_allowed(&program)
+        || !program.tests.is_empty()
+        || program.imports.is_empty()
+    {
+        return None;
+    }
+    let original = program
+        .imports
+        .iter()
+        .map(|i| &i.path)
+        .chain(program.from_imports.iter().map(|i| &i.path))
+        .collect::<Vec<_>>();
+    if original.len() != observed.len()
+        || !original
+            .iter()
+            .zip(observed)
+            .all(|(a, b)| same_import_path(a, b))
+    {
+        return None;
+    }
+    let dot = phos::checker::check_program_for_editor_module_dot(&program, "buffer.phos")?;
+    let spelling = format!("{}.{}", dot.module, dot.member);
+    let full = super::outline::name_range(text, &spelling, dot.span)?;
+    let colon = dot.span.col_start.checked_add(dot.module.len())?;
+    let edit = super::outline::name_range(
+        text,
+        ".",
+        Span::new(dot.span.line, colon, colon.checked_add(1)?),
+    )?;
+    let start = document::text_offset(text, (edit.0, edit.1))?;
+    let end = document::text_offset(text, (edit.0, edit.2))?;
+    if text.get(start..end)? != "." {
+        return None;
+    }
+    let mut corrected = text.to_owned();
+    corrected.replace_range(start..end, ":");
+    let program = analysis::bounded_syntax(&corrected).ok()?;
+    if !symbol_navigation_allowed(&program)
+        || !program.tests.is_empty()
+        || binding_count(&program, &dot.module) != 1
+    {
+        return None;
+    }
+    let paths = program
+        .imports
+        .iter()
+        .map(|i| &i.path)
+        .chain(program.from_imports.iter().map(|i| &i.path))
+        .collect::<Vec<_>>();
+    if paths.len() != observed.len()
+        || !paths
+            .iter()
+            .zip(observed)
+            .all(|(a, b)| same_import_path(a, b))
+    {
+        return None;
+    }
+    let facts = phos::checker::imported_call_sites(&program, "buffer.phos")?;
+    let mut matching = facts.iter().filter(|fact| {
+        fact.module.as_deref() == Some(dot.module.as_str())
+            && fact.name == dot.member
+            && fact.span == dot.span
+    });
+    let fact = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    super::outline::name_range(
+        &corrected,
+        &format!("{}:{}", dot.module, dot.member),
+        fact.span,
+    )?;
+    let mut imports = program.imports.iter().enumerate().filter(|(_, i)| {
+        i.local_name() == dot.module
+            && i.path.relative_dots == 1
+            && i.path.root.is_none()
+            && i.path.segments.len() == 1
+    });
+    let (index, _) = imports.next()?;
+    if imports.next().is_some() {
+        return None;
+    }
+    let diagnostic = analysis::diagnostic(text, dot.span, 1, &dot.error.message);
+    Some(DotSourceProof {
+        index,
+        name: dot.member,
+        arity: fact.arity,
+        full,
+        edit,
+        diagnostic,
+    })
+}
+
 fn same_import_path(observed: &ModulePath, path: &ModulePath) -> bool {
     observed.span == path.span
         && observed.root == path.root
@@ -1518,6 +1622,107 @@ impl Roots {
         ))
     }
 
+    fn proved_module_dot(
+        &self,
+        nodes: &[Node<'_>],
+        edges: &[Vec<Edge>],
+        reachable: &[Vec<bool>],
+        statuses: &[DependencyStatus],
+        source: usize,
+        local_ready: &mut [Option<bool>],
+    ) -> Option<DotSourceProof> {
+        let node = nodes.get(source)?;
+        node.editor?;
+        let text = node.text?;
+        let analysis = node.analysis.as_ref()?;
+        if statuses[source] != DependencyStatus::Parsed
+            || analysis.imports.is_empty()
+            || nodes.iter().filter(|other| other.path == node.path).count() != 1
+        {
+            return None;
+        }
+        let proof = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || dot_source_proof(text, &analysis.imports))
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        let Destination::Open(target) = edges[source].get(proof.index)?.destination else {
+            return None;
+        };
+        if target == source
+            || reachable[target][source]
+            || statuses[target] != DependencyStatus::Parsed
+        {
+            return None;
+        }
+        let target_node = nodes.get(target)?;
+        target_node.editor?;
+        let target_text = target_node.text?;
+        if !(0..nodes.len())
+            .filter(|&i| i != source && reachable[source][i])
+            .all(|i| {
+                *local_ready[i].get_or_insert_with(|| {
+                    nodes[i].editor.is_some()
+                        && nodes[i]
+                            .text
+                            .is_some_and(|text| completion::binding_ready(text, None))
+                })
+            })
+        {
+            return None;
+        }
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || {
+                    direct_symbol_range(target_text, &proof.name, Some(proof.arity))
+                })
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        Some(proof)
+    }
+
+    pub(super) fn module_dot_action(
+        &self,
+        docs: &Documents,
+        request: &code_action::Request<'_>,
+    ) -> Option<String> {
+        if !self.unique_document(docs, request.uri) {
+            return None;
+        }
+        let root = self.root_for_uri(request.uri)?;
+        let (_, version, text) = docs.view(request.uri)?;
+        let text = text?;
+        let nodes = self.observed_nodes(root, docs);
+        let source = nodes
+            .iter()
+            .position(|node| node.editor.is_some_and(|(uri, _)| uri == request.uri))?;
+        let edges = self.graph_edges(root, &nodes)?;
+        let reachable = reachability(&edges);
+        let statuses = statuses(&nodes, &edges, &reachable);
+        let proof = self.proved_module_dot(
+            &nodes,
+            &edges,
+            &reachable,
+            &statuses,
+            source,
+            &mut vec![None; nodes.len()],
+        )?;
+        code_action::action(
+            request,
+            text,
+            version,
+            proof.full,
+            proof.edit,
+            &proof.diagnostic,
+        )
+    }
+
     pub(super) fn analyze_root<'a>(
         &self,
         root: usize,
@@ -1582,6 +1787,23 @@ impl Roots {
         let reachable = reachability(&edges);
         let statuses = statuses(&nodes, &edges, &reachable);
         let from_corpus: Vec<_> = nodes.iter().map(|node| node.editor.is_none()).collect();
+        let mut local_ready = vec![None; nodes.len()];
+        let mut dot_diagnostics: Vec<_> = (0..nodes.len())
+            .map(|source| {
+                if supplied || !corpus.is_empty() {
+                    return None;
+                }
+                self.proved_module_dot(
+                    &nodes,
+                    &edges,
+                    &reachable,
+                    &statuses,
+                    source,
+                    &mut local_ready,
+                )
+                .map(|proof| proof.diagnostic)
+            })
+            .collect();
         nodes
             .into_iter()
             .zip(edges)
@@ -1589,6 +1811,9 @@ impl Roots {
             .filter_map(|(from, (node, list))| {
                 let (uri, version) = node.editor?;
                 let mut diagnostics = node.analysis.map_or_else(Vec::new, |a| a.diagnostics);
+                if let Some(diagnostic) = dot_diagnostics[from].take() {
+                    diagnostics.push(diagnostic);
+                }
                 if let Some(text) = node.text {
                     let mut emitted = 0;
                     for edge in list {
@@ -1629,6 +1854,38 @@ impl Roots {
 mod tests {
     use super::*;
     use phos::json_mini::parse_json_strict;
+
+    #[test]
+    fn module_dot_source_proof_requires_actual_first_strict_error_and_corrected_call() {
+        let text = "import .leaf as local\r\ndef use_it(item Int) -> Int:\r\n    return local.helper(item)\r\n";
+        let program = analysis::bounded_syntax(text).ok().unwrap();
+        let error = phos::checker::check_program(&program, "buffer.phos").unwrap_err();
+        let dot =
+            phos::checker::check_program_for_editor_module_dot(&program, "buffer.phos").unwrap();
+        assert_eq!(error.span, dot.error.span);
+        assert_eq!(error.message, dot.error.message);
+        assert_eq!(error.hint, dot.error.hint);
+        let imports = analysis::snapshot(text).imports;
+        let proof = dot_source_proof(text, &imports).unwrap();
+        assert_eq!(proof.full, (2, 11, 23));
+        assert_eq!(proof.edit, (2, 16, 17));
+        let fixed = text.replace("local.helper", "local:helper");
+        let program = analysis::bounded_syntax(&fixed).ok().unwrap();
+        assert!(phos::checker::check_program(&program, "buffer.phos").is_ok());
+        assert!(
+            phos::checker::check_program_for_editor_module_dot(&program, "buffer.phos").is_none()
+        );
+        for bad in [
+            "import .leaf as local\ndef use_it(item Int) -> Int:\n    value := 1\n    value := 2\n    return local.helper(item)\n",
+            "import .leaf as local\ndef use_it(item Int) -> Int:\n    return local.helper\n",
+            "import .leaf as local\ndef use_it(local Int) -> Int:\n    return local.helper(local)\n",
+        ] {
+            assert!(
+                dot_source_proof(bad, &analysis::snapshot(bad).imports).is_none(),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn exact_active_argument_uses_parser_spans_and_utf16() {
