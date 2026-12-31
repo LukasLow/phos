@@ -1249,3 +1249,138 @@ fn opaque_collection_argument_operands_keep_runtime_shift_guard() {
         }
     }
 }
+
+#[test]
+fn literal_shifts_respect_existing_explicit_owned_lexical_collection_assignment() {
+    let p = Project::new();
+    for (ty, initial, value, token) in [
+        ("List[U8]", "[1]", "[1 << 8]", "8"),
+        ("List[U8]", "[1]", "[1 >> 8]", "8"),
+        ("List[U8]", "[1]", "[1 >> -1]", "-1"),
+        ("List[U8]", "[1]", "[(1 << 8) | 1]", "8"),
+        ("List[List[U8]]", "[[1]]", "[[1 << 8]]", "8"),
+        ("List[U128]", "[1]", "[1 << 128]", "128"),
+        ("Map[U8,U128]", "{1:1}", "{1 << 8: 1}", "8"),
+        ("Map[U128,U8]", "{1:1}", "{1: 1 >> 8}", "8"),
+        ("Map[U128,U8]", "{1:1}", "{1 << 128: 1}", "128"),
+        (
+            "Map[Str,List[U8]]",
+            "{\"key\":[1]}",
+            "{\"key\":[1 << 8]}",
+            "8",
+        ),
+        ("List[Map[U8,U128]]", "[{1:1}]", "[{1 << 8:1}]", "8"),
+        (
+            "Map[Str,Map[U128,U8]]",
+            "{\"key\":{1:1}}",
+            "{\"key\":{1:1 << 8}}",
+            "8",
+        ),
+    ] {
+        rejects_literal_shift(
+            &p,
+            &format!(
+                "def unused():\n    values {ty} := {initial}\n    values = {value}\n    print(len(values))\n\ndef main():\n    print(0)\n"
+            ),
+            3,
+            token,
+        );
+    }
+    rejects_literal_shift(
+        &p,
+        "def main():\n    values List[U8] := [1]\n    if true:\n        values = [1 << 8]\n    print(values)\n",
+        4,
+        "8",
+    );
+    p.both(r#"def main():
+    narrow List[U8] := []
+    narrow = [1 << 7, 128 >> 7]
+    wide List[U128] := [1]
+    wide = [1 << 127, 170141183460469231731687303715884105728 >> 127]
+    nested List[List[U8]] := [[1]]
+    nested = [[1 << 7], [128 >> 7]]
+    pairs Map[U8,U128] := {}
+    pairs = {1 << 7: 1 << 127}
+    wide_pairs Map[U128,U8] := {1:1}
+    wide_pairs = {1 << 127:128 >> 7}
+    mixed Map[Str,List[U8]] := {}
+    mixed = {"key":[1 << 7]}
+    print(narrow)
+    print(wide)
+    print(nested)
+    for key, value in pairs:
+        print(key, value)
+    for key, value in wide_pairs:
+        print(key, value)
+    for key, value in mixed:
+        print(key, value)
+    if true:
+        narrow = [1 << 6]
+    print(narrow)
+    narrow = []
+    print(len(narrow))
+"#,"[128, 1]\n[170141183460469231731687303715884105728, 1]\n[[128], [1]]\n128 170141183460469231731687303715884105728\n170141183460469231731687303715884105728 1\nkey [128]\n[64]\n0\n");
+}
+
+#[test]
+fn collection_assignment_proof_follows_scope_and_excludes_inferred_or_callable_initializers() {
+    let p = Project::new();
+    p.both(
+        r#"def create() -> List[U8]:
+    return [1]
+
+def unused():
+    values List[U8] := create()
+    values = [1 << 8]
+    print(values)
+
+def choose(flag Bool):
+    if flag:
+        values List[U8] := [1]
+        values = [1 << 7]
+        print(values)
+    else:
+        values List[U128] := [1]
+        values = [1 << 127]
+        print(values)
+    values := [1]
+    values = [1 << 8]
+    print(values)
+
+def main():
+    choose(true)
+    choose(false)
+"#,
+        "[128]\n[256]\n[170141183460469231731687303715884105728]\n[256]\n",
+    );
+    for (body, diagnostic) in [
+        ("values List[U8] = [1]", "Typangabe bei"),
+        ("values = [1]", "Unbekannte Variable"),
+        (
+            "values List[U8] := [1]\n    values List[U8] = [1 << 8]",
+            "Typangabe bei",
+        ),
+    ] {
+        p.rejects(&format!("def main():\n    {body}\n"), diagnostic);
+    }
+}
+
+#[test]
+fn opaque_collection_reassignment_operands_keep_runtime_shift_guard() {
+    let p = Project::new();
+    for (ty, initial, value) in [
+        ("List[U8]", "[1]", "[small_value() << 128]"),
+        ("Map[U8,U8]", "{1:1}", "{small_value() << 128: 1}"),
+        ("Map[U8,U8]", "{1:1}", "{1: small_value() << 128}"),
+    ] {
+        let source = format!(
+            "def small_value() -> U8:\n    print(\"left\")\n    return 1\n\ndef main():\n    values {ty} := {initial}\n    values = {value}\n    print(len(values))\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "left\n");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
+        }
+    }
+}

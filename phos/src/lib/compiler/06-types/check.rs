@@ -1234,6 +1234,14 @@ impl DirectShiftParameter {
     }
 }
 
+#[derive(Default)]
+struct DeclaredShiftBinding {
+    scalar_width: Option<u32>,
+    // Only explicit mutable locals already initialized by owned matching
+    // collection literals obtain this proof. Never inferred or a parameter.
+    owned_collection: Option<TypeExpr>,
+}
+
 struct BodyChecker<'a> {
     mod_name: &'a str,
     hl_file: &'a str,
@@ -1244,7 +1252,7 @@ struct BodyChecker<'a> {
     // Inferred literals can receive a different Rust type from context.
     // Track explicit integer declarations separately, including unknown
     // shadowing bindings that must hide outer widths.
-    declared_shift_widths: Vec<HashMap<String, Option<u32>>>,
+    declared_shift_widths: Vec<HashMap<String, DeclaredShiftBinding>>,
     direct_shift_signatures: &'a HashMap<String, Option<Vec<Option<DirectShiftParameter>>>>,
     // Object-field assignment targets are not lexical identifiers.
     in_object_entries: bool,
@@ -1309,7 +1317,7 @@ impl<'a> BodyChecker<'a> {
 
     fn bind_var(&mut self, name: &str, ty: Option<TypeExpr>) {
         if let Some(scope) = self.declared_shift_widths.last_mut() {
-            scope.insert(name.to_string(), None);
+            scope.insert(name.to_string(), DeclaredShiftBinding::default());
         }
         if let Some(t) = ty
             && let Some(scope) = self.var_types.last_mut()
@@ -1320,10 +1328,40 @@ impl<'a> BodyChecker<'a> {
 
     fn record_declared_shift_width(&mut self, name: &str, ty: Option<&TypeExpr>) {
         if let Some(scope) = self.declared_shift_widths.last_mut()
-            && let Some(width) = scope.get_mut(name)
+            && let Some(binding) = scope.get_mut(name)
         {
-            *width = ty.and_then(crate::data_types_check::declared_integer_width);
+            binding.scalar_width = ty.and_then(crate::data_types_check::declared_integer_width);
         }
+    }
+
+    fn record_owned_collection_binding(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
+        if self.in_object_entries || self.in_with_entries || !crate::checker::is_lower_name(name) {
+            return;
+        }
+        let Some(ty @ TypeExpr::Named { path, .. }) = ty else {
+            return;
+        };
+        if !explicit_native_collection(ty)
+            || !matches!((value,path.as_slice()),
+                (Expr::List(..), [name]) if matches!(name.as_str(), "List" | "list"))
+                && !matches!((value,path.as_slice()),
+                (Expr::Map(..), [name]) if matches!(name.as_str(), "Map" | "map"))
+        {
+            return;
+        }
+        if let Some(scope) = self.declared_shift_widths.last_mut()
+            && let Some(binding) = scope.get_mut(name)
+        {
+            binding.owned_collection = Some(ty.clone());
+        }
+    }
+
+    fn known_owned_collection(&self, name: &str) -> Option<&TypeExpr> {
+        self.declared_shift_widths
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .and_then(|binding| binding.owned_collection.as_ref())
     }
 
     fn known_shift_width(&self, expr: &Expr) -> Option<u32> {
@@ -1333,8 +1371,7 @@ impl<'a> BodyChecker<'a> {
                 .iter()
                 .rev()
                 .find_map(|scope| scope.get(name))
-                .copied()
-                .flatten(),
+                .and_then(|binding| binding.scalar_width),
             Expr::Binary {
                 op: BinaryOp::Shl | BinaryOp::Shr,
                 left,
@@ -1679,6 +1716,7 @@ impl<'a> BodyChecker<'a> {
                 let inferred = ty.clone().or_else(|| self.infer_expr_type(value));
                 self.bind_var(name, inferred);
                 self.record_declared_shift_width(name, ty.as_ref());
+                self.record_owned_collection_binding(name, ty.as_ref(), value);
                 if let Some(cv) = self.eval_const(value, facts) {
                     facts.set_const(name, cv);
                 } else {
@@ -1705,6 +1743,15 @@ impl<'a> BodyChecker<'a> {
                     && let Some(width) = self.known_shift_width(target)
                 {
                     self.check_shift_context(value, width)?;
+                }
+                if !self.in_object_entries
+                    && !self.in_with_entries
+                    && ty.is_none()
+                    && let Expr::Ident(name, _) = target
+                    && crate::checker::is_lower_name(name)
+                    && let Some(expected) = self.known_owned_collection(name)
+                {
+                    self.check_explicit_collection_literal_shift_context(value, expected)?;
                 }
                 self.check_expr(value, facts)?;
                 if let Expr::Ident(name, _) = target {
@@ -3582,7 +3629,11 @@ impl<'a> BodyChecker<'a> {
         let mut names = HashSet::new();
         crate::concurrency_check::pattern_names(pat, &mut names);
         if let Some(scope) = self.declared_shift_widths.last_mut() {
-            scope.extend(names.into_iter().map(|name| (name, None)));
+            scope.extend(
+                names
+                    .into_iter()
+                    .map(|name| (name, DeclaredShiftBinding::default())),
+            );
         }
         let Some(sc_ty) = scrutinee_ty else { return };
         match pat {
