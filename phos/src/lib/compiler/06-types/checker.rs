@@ -1273,11 +1273,7 @@ impl<'a> Checker<'a> {
 
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
-            Expr::WideInt(..)
-            | Expr::Int(_, _)
-            | Expr::Float(_, _)
-            | Expr::Str(_, _)
-            | Expr::Bool(_, _) => Ok(()),
+            Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
             Expr::Ident(name, _) => {
                 self.mark_used(name);
                 Ok(())
@@ -1412,6 +1408,9 @@ impl<'a> Checker<'a> {
                 self.pop_scope();
                 Ok(())
             }
+            // The isolated signature/literal validator owns this exact
+            // leaf's type and range checks; there are no names to resolve.
+            Expr::WideInt(..) => Ok(()),
             Expr::ForeignBlock { inputs, ret, .. } => {
                 if let Some(ty) = ret {
                     self.check_type_modules(ty)?;
