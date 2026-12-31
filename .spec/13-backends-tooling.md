@@ -37,6 +37,12 @@ wiederverwenden. Für `prod` fasst das Backend lokale Module in einer
 Rust-Übersetzungseinheit zusammen und optimiert den erzeugten Code.
 Lokale Programmziele von `build` und `run` nutzen in `prod` standardmäßig
 ThinLTO. `--lto off` schaltet es für den jeweiligen Aufruf aus.
+Bei einem eindeutigen nativen Linkerfehler ohne Quellposition zeigt
+`build` die Linker-Diagnose und ihre Hinweise ohne künstliche Zuordnung
+zu einer Phos-Quellzeile. Ein konkretes unbekanntes LLVM-Attribut mit
+abweichenden Erzeuger- und Leser-Versionen erhält einen zusätzlichen
+Kompatibilitätshinweis. Andere Fehler behalten die übliche Diagnose.
+
 
 ## Profile und bedingte Kompilierung
 
