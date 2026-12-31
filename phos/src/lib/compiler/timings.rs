@@ -225,6 +225,19 @@ pub(crate) fn rustc_version_output(cmd: &mut Command) -> io::Result<Output> {
     )
 }
 
+/// Target discovery probes are neither compilation nor version-only checks.
+pub fn rustc_target_probe(cmd: &mut Command) -> io::Result<Output> {
+    if !enabled() {
+        return cmd.output();
+    }
+    counted_output(
+        cmd,
+        "rustc-target-probe",
+        "rustc-target-probe-launch",
+        "rustc-target-probe-wait",
+    )
+}
+
 fn counted_output(
     cmd: &mut Command,
     kind: &'static str,

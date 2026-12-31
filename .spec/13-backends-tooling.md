@@ -38,6 +38,45 @@ Rust-Übersetzungseinheit zusammen und optimiert den erzeugten Code.
 Lokale Programmziele von `build` und `run` nutzen in `prod` standardmäßig
 ThinLTO. `--lto off` schaltet es für den jeweiligen Aufruf aus.
 
+## Explizite Zielauswahl
+
+Die native CLI baut und prüft gegenwärtig ausschließlich für ihren eigenen
+Host. Die explizite Zielauswahl bei `build` und `check` akzeptiert ein
+`--target TRIPLE` aus der untenstehenden Matrix oder einzelne, eindeutige
+OS-, CPU- und ABI-Flags. Die Zielauswahl ändert das Profil nicht.
+
+| Auswahl | Ziel |
+| --- | --- |
+| `--linux` | `{arch}-unknown-linux-gnu`, mit `--musl` stattdessen musl |
+| `--darwin`, `--macos` | `{arch}-apple-darwin` |
+| `--windows` | `{arch}-pc-windows-msvc` |
+| `--amd64`, `--x86_64` | `x86_64` |
+| `--arm64`, `--aarch64` | `aarch64` |
+| `--wasm` | `wasm32-wasip1` (WASI Preview 1) |
+| `--target wasm32-unknown-unknown` | Freistehendes WASM |
+
+Native OS-Flags übernehmen ohne CPU-Auswahl die Host-CPU. Ein einzelnes
+CPU-Flag erhält Host-OS und Host-ABI. `--musl` ist nur für Linux zulässig.
+`--target` ist exklusiv mit den anderen Selektoren; doppelte und
+widersprüchliche Selektoren sind Fehler. `--wasm` ist nicht mit nativer CPU
+oder ABI kombinierbar.
+
+Ein gewähltes Ziel muss sowohl dem Triple der Phos-CLI als auch dem
+tatsächlichen `rustc`-Host entsprechen; die Rust-std-Komponente muss vorliegen.
+Nur dann nutzt der Compiler den vorhandenen nativen Backendpfad und dieselben
+Cache-Schlüssel wie ohne Zielauswahl. Andere native Ziele, ABI-Wechsel und
+beide WASM-Ziele sind noch nicht unterstützt: Die CLI weist sie vor
+Projektauflösung, Cache- oder Ausgabeschreibzugriffen ab, ohne auf den Host
+zurückzufallen. Es wird kein WASM-Artefakt erzeugt. Ohne Selektoren bleibt
+das bisherige Host-Verhalten unverändert.
+
+`phos build --list-targets` und `phos check --list-targets` zeigen die zehn
+vorgesehenen Triples, Aliase, Host und lokal auffindbare Rust-std-Dateien.
+Die Übersicht prüft nicht die tatsächliche Verfügbarkeit von SDK oder Linker
+und startet keine Installation von Zielkomponenten. Sie ist ohne Projekt
+verwendbar. `run`, `test`, `emit` und weitere Befehle akzeptieren keine
+Zielselektoren.
+
 ## Profile und bedingte Kompilierung
 
 Die explizite Wahl mit `-p` hat Vorrang vor `default_profile` im Manifest.

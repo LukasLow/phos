@@ -437,3 +437,210 @@ fn runtime_and_stdlib_follow_profile_and_reuse_matching_artifacts() {
         }
     }
 }
+
+#[test]
+fn explicit_host_target_reuses_the_default_profile_artifact() {
+    // The target matrix covers these ten planning triples. An unlisted host
+    // remains usable without flags but must not be forced into the matrix.
+    let host = env!("PHOS_COMPILED_TARGET");
+    let aliases: &[&str] = match host {
+        "x86_64-unknown-linux-gnu" => &["--linux", "--amd64"],
+        "aarch64-unknown-linux-gnu" => &["--linux", "--arm64"],
+        "x86_64-unknown-linux-musl" => &["--linux", "--amd64", "--musl"],
+        "aarch64-unknown-linux-musl" => &["--linux", "--arm64", "--musl"],
+        "x86_64-apple-darwin" => &["--macos", "--x86_64"],
+        "aarch64-apple-darwin" => &["--darwin", "--aarch64"],
+        "x86_64-pc-windows-msvc" => &["--windows", "--amd64"],
+        "aarch64-pc-windows-msvc" => &["--windows", "--arm64"],
+        _ => return,
+    };
+    let p = Project::new("explicit-host-target");
+    p.write(
+        "main.phos",
+        "import build\ndef main():\n    print(build:OS, build:ARCH, build:PROFILE)\n",
+    );
+    for profile in ["dev", "prod"] {
+        let artifact = build(&p, &["main.phos", "-p", profile], false);
+        let mut flags = vec!["-p", profile, "main.phos"];
+        flags.extend_from_slice(aliases);
+        assert_eq!(artifact, build(&p, &flags, true));
+        assert_eq!(
+            artifact,
+            build(&p, &["--target", host, "main.phos", "-p", profile], true)
+        );
+        let run = Command::new(artifact).output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            String::from_utf8(run.stdout).unwrap().trim(),
+            format!(
+                "{} {} {profile}",
+                phos::comptime::BuildContext::host_os(),
+                phos::comptime::BuildContext::host_arch()
+            )
+        );
+        let check = p.invoke(
+            "check",
+            &["--target", host, "main.phos", "--timings", "-p", profile],
+        );
+        assert!(check.status.success(), "{check:?}");
+        assert!(
+            String::from_utf8_lossy(&check.stderr)
+                .contains("process rustc-target-probe attempted=2 launched=2 completed=2 failed=0")
+        );
+    }
+}
+
+#[test]
+fn invalid_or_foreign_targets_do_not_touch_cache_or_output() {
+    let p = Project::new("foreign-target");
+    p.write("good-output", "unchanged");
+    for (flags, detail) in [
+        (&["--wasm"][..], "wasm32-wasip1"),
+        (
+            &["--target", "wasm32-unknown-unknown"],
+            "wasm32-unknown-unknown",
+        ),
+        (&["--wasm", "--amd64"], "nicht mit nativer CPU"),
+        (&["--windows", "--musl"], "--musl ist nur"),
+        (&["--linux", "--linux"], "Wiederholte"),
+        (&["--darwin", "--macos"], "Wiederholte"),
+        (&["--arm64", "--aarch64"], "Wiederholte"),
+        (
+            &["--target", "x86_64-unknown-linux-gnu", "--linux"],
+            "exklusiv",
+        ),
+        (&["--target", "unknown"], "Unbekanntes Ziel"),
+        (&["--target", "--timings"], "--target benötigt"),
+        (&["--target"], "--target benötigt"),
+    ] {
+        for command in ["build", "check"] {
+            let mut args = vec!["missing.phos"];
+            if command == "build" {
+                args.extend(["-o", "good-output"]);
+            }
+            args.extend_from_slice(flags);
+            let failure = p.invoke(command, &args);
+            assert!(
+                !failure.status.success() && failure.stdout.is_empty(),
+                "{failure:?}"
+            );
+            let diagnostic = String::from_utf8_lossy(&failure.stderr);
+            assert!(diagnostic.contains(detail), "{flags:?}: {diagnostic}");
+            if matches!(flags, ["--wasm"] | ["--target", "wasm32-unknown-unknown"]) {
+                assert!(diagnostic.contains("Kein Host-Fallback"), "{diagnostic}");
+            }
+            assert_eq!(
+                std::fs::read(p.0.join("good-output")).unwrap(),
+                b"unchanged"
+            );
+            assert!(
+                !p.0.join("cache").exists(),
+                "unexpected cache for {flags:?}"
+            );
+        }
+    }
+    for command in ["run", "emit", "test"] {
+        assert!(
+            !p.invoke(command, &["missing.phos", "--wasm"])
+                .status
+                .success()
+        );
+    }
+}
+
+#[test]
+fn target_inventory_and_help_are_standalone() {
+    let p = Project::new("target-inventory");
+    std::fs::remove_file(p.0.join("phos.toml")).unwrap();
+    for command in ["build", "check"] {
+        let listed = p.invoke(command, &["--list-targets"]);
+        assert!(listed.status.success(), "{listed:?}");
+        let report = String::from_utf8(listed.stdout).unwrap();
+        assert!(report.contains("Phos-Host: "));
+        assert!(report.contains("--darwin/--macos"));
+        assert_eq!(
+            report
+                .lines()
+                .filter(|line| line.contains("\tRust-std:"))
+                .count(),
+            10
+        );
+        for triple in ["wasm32-wasip1", "wasm32-unknown-unknown"] {
+            let row = report
+                .lines()
+                .find(|line| line.starts_with(triple))
+                .unwrap();
+            assert!(row.contains("check/build nicht verfügbar"), "{row}");
+        }
+        let help = p.invoke(command, &["--help"]);
+        assert!(help.status.success());
+        let help = String::from_utf8(help.stdout).unwrap();
+        for flag in ["--wasm", "--target", "--list-targets"] {
+            assert!(help.contains(flag), "{help}");
+        }
+        assert!(
+            !p.invoke(command, &["--list-targets", "--timings"])
+                .status
+                .success()
+        );
+        assert!(
+            !p.invoke(command, &["--list-targets", "main.phos"])
+                .status
+                .success()
+        );
+        assert!(!p.0.join("cache").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn explicit_host_target_validates_the_actual_rustc_before_compiling() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let host = env!("PHOS_COMPILED_TARGET");
+    if !matches!(
+        host,
+        "x86_64-unknown-linux-gnu"
+            | "aarch64-unknown-linux-gnu"
+            | "x86_64-unknown-linux-musl"
+            | "aarch64-unknown-linux-musl"
+            | "x86_64-apple-darwin"
+            | "aarch64-apple-darwin"
+    ) {
+        return;
+    }
+    let p = Project::new("target-toolchain");
+    p.write("main.phos", "def main():\n    print(1)\n");
+    p.write(
+        "rustc",
+        "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$LOG\"\ncase \"$1\" in\n  -vV) printf 'host: %s\\n' \"$REPORTED_HOST\";;\n  --print) printf '%s\\n' \"$MISSING_STDLIB\";;\n  *) exit 99;;\nesac\n",
+    );
+    fs::set_permissions(p.0.join("rustc"), fs::Permissions::from_mode(0o755)).unwrap();
+    let log = p.0.join("calls");
+    for (reported_host, expected_calls, detail) in [
+        ("other", "-vV\n", "Kein Host-Fallback"),
+        (host, "-vV\n--print\n", "Rust-std-Komponente"),
+    ] {
+        fs::write(&log, "").unwrap();
+        let failure = Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(&p.0)
+            .env("PATH", &p.0)
+            .env("PHOS_HOME", &p.0)
+            .env("LOG", &log)
+            .env("REPORTED_HOST", reported_host)
+            .env("MISSING_STDLIB", p.0.join("not-installed"))
+            .args(["build", "main.phos", "--target", host])
+            .output()
+            .unwrap();
+        assert!(
+            !failure.status.success() && failure.stdout.is_empty(),
+            "{failure:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&failure.stderr).contains(detail),
+            "{failure:?}"
+        );
+        assert_eq!(fs::read_to_string(&log).unwrap(), expected_calls);
+        assert!(!p.0.join("cache").exists());
+    }
+}

@@ -1,8 +1,9 @@
 use super::target::Target;
+use super::target_selection;
 use phos::cache::format_bytes;
 use phos::driver::{CompileError, Driver};
 
-pub const SKILL: &str = r##"phos check [.|ordner|datei.phos|--file PFAD] [-p profil] [--timings]
+pub const SKILL: &str = r##"phos check [.|ordner|datei.phos|--file PFAD] [-p profil] [Zielauswahl] [--timings] | phos check --list-targets
 Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
 Importierte Module behalten die Endung .phos.
 
@@ -14,14 +15,24 @@ Mit -p prod prüfst du die in diesem Profil aktiven comptime-Zweige.
     phos check ./main.phos
     phos check . -p prod --timings
 
+Zielauswahl: --target TRIPLE oder --linux/--darwin/--macos/--windows,
+--amd64/--x86_64/--arm64/--aarch64 und optional --musl; --wasm bezeichnet
+WASI Preview 1. Nur der übereinstimmende native Host ist nutzbar.
+Andere Ziele einschließlich WASM werden ohne Host-Fallback abgelehnt.
+Mit phos check --list-targets siehst du die lokale Zielübersicht.
+
 Bei check, build und test schreibt --timings die Compilerzeiten und
 Cacheentscheidungen auf stderr. Inklusive Phasenzeiten enthalten die Laufzeit
 ihrer Unterphasen. Addiere sie daher nicht. Die rustc-Zähler unterscheiden
-Versionsabfragen, Übersetzungen ohne Programm-Link und Übersetzungen mit Link.
+Versionsabfragen, Zielabfragen und Übersetzungen ohne oder mit Programm-Link.
 Eine eigene Linkzeit wird nicht geschätzt. Für die Laufzeit des fertigen
 Programms nutze phos skill bench."##;
 
 pub fn run(args: &[String]) -> Result<(), CompileError> {
+    if args == ["--list-targets"] {
+        target_selection::list();
+        return Ok(());
+    }
     let options = Target::parse("check", args)?;
     let ctx = options.context("check")?;
     let target = options.path;
