@@ -50,37 +50,92 @@ fn ident(e: &Expr) -> Option<&str> {
         None
     }
 }
-pub fn guard(e: &Expr) -> Option<(String, String)> {
-    let Expr::Binary {
-        op: BinaryOp::In,
-        left,
-        right,
-        ..
-    } = e
-    else {
+// A place contains only identifiers and field projections. Calls and indexing
+// can return a different value when evaluated again and cannot identify a proof.
+fn place(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Ident(name, _) => Some(name.clone()),
+        Expr::Field {
+            object,
+            field,
+            inferred_variant: false,
+            ..
+        } => Some(format!("{}.{field}", place(object)?)),
+        _ => None,
+    }
+}
+
+fn affected(path: &str, write: &str) -> bool {
+    path == write
+        || path
+            .strip_prefix(write)
+            .is_some_and(|suffix| suffix.starts_with('.'))
+}
+
+fn length_of(expr: &Expr) -> Option<String> {
+    let Expr::Call { callee, args, .. } = expr else {
         return None;
     };
+    let [arg] = args.as_slice() else { return None };
+    match callee.as_ref() {
+        Expr::Ident(n, _) if n == "len" => {}
+        _ => return None,
+    }
+    place(&arg.value)
+}
+
+fn range_end(expr: &Expr) -> Option<&Expr> {
     let Expr::Range {
         start,
         end,
         inclusive: false,
         ..
-    } = right.as_ref()
+    } = expr
     else {
         return None;
     };
-    let Expr::Call { callee, args, .. } = end.as_ref() else {
-        return None;
-    };
-    if !matches!(**start, Expr::Int(0, _)) || args.len() != 1 {
+    if !matches!(**start, Expr::Int(_, _)) {
         return None;
     }
-    match callee.as_ref() {
-        Expr::Ident(n, _) if n == "len" => {}
-        Expr::ModuleAccess { module, member, .. } if module == "list" && member == "len" => {}
-        _ => return None,
+    Some(end)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+enum Index {
+    Place(String),
+    Literal(u128),
+}
+
+impl Index {
+    fn from_expr(expr: &Expr) -> Option<Self> {
+        match expr {
+            Expr::Int(n, _) => Some(Self::Literal(*n)),
+            _ => place(expr).map(Self::Place),
+        }
     }
-    Some((ident(left)?.into(), ident(&args[0].value)?.into()))
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+enum Bound {
+    Contains { list: String, index: Index },
+    AtLeast { list: String, size: u128 },
+}
+
+impl Bound {
+    fn survives(&self, write: &str) -> bool {
+        match self {
+            Self::Contains { list, index } => {
+                !affected(list, write)
+                    && !matches!(index, Index::Place(name) if affected(name, write))
+            }
+            Self::AtLeast { list, .. } => !affected(list, write),
+        }
+    }
+}
+
+pub(crate) fn is_index_guard(e: &Expr) -> bool {
+    matches!(e, Expr::Binary { op: BinaryOp::In, left, right, .. }
+        if range_end(right).and_then(length_of).is_some() && Index::from_expr(left).is_some())
 }
 
 type Result<T> = std::result::Result<T, PhosError>;
@@ -92,7 +147,8 @@ struct State<'a> {
     types: HashMap<String, String>,
     constants: HashMap<String, Expr>,
     lengths: HashMap<String, usize>,
-    guards: HashSet<(String, String)>,
+    guards: HashSet<Bound>,
+    length_aliases: HashMap<String, String>,
     changed: HashSet<String>,
     ret: Option<String>,
     loops: usize,
@@ -144,6 +200,7 @@ pub fn check<'a>(
                 trial: false,
                 lengths: HashMap::new(),
                 guards: HashSet::new(),
+                length_aliases: HashMap::new(),
                 changed: HashSet::new(),
                 loops: 0,
             };
@@ -162,11 +219,18 @@ pub fn check<'a>(
 impl State<'_> {
     fn invalidate(&mut self, n: &str) {
         self.lengths.remove(n);
-        self.guards.retain(|(i, l)| i != n && l != n);
+        self.guards.retain(|proof| proof.survives(n));
+        self.length_aliases
+            .retain(|alias, list| alias != n && !affected(list, n));
         self.changed.insert(n.into());
     }
     fn bind(&mut self, n: &str, t: Option<String>, v: &Expr) {
         self.invalidate(n);
+        if let Some(list) = length_of(v)
+            && !affected(&list, n)
+        {
+            self.length_aliases.insert(n.to_owned(), list);
+        }
         self.constants.remove(n);
         self.types.remove(n);
         if let Some(t) = t {
@@ -209,17 +273,94 @@ impl State<'_> {
             _ => None,
         }
     }
+    fn measured_list(&self, size: &Expr) -> Option<String> {
+        length_of(size).or_else(|| self.length_aliases.get(ident(size)?).cloned())
+    }
+
+    fn bound(&self, test: &Expr, positive: bool) -> Option<Bound> {
+        if let Expr::Unary {
+            op: UnaryOp::Not,
+            expr,
+            ..
+        } = test
+        {
+            return self.bound(expr, !positive);
+        }
+        let Expr::Binary {
+            op, left, right, ..
+        } = test
+        else {
+            return None;
+        };
+        if matches!(
+            (op, positive),
+            (BinaryOp::In, true) | (BinaryOp::NotIn, false)
+        ) {
+            return Some(Bound::Contains {
+                list: self.measured_list(range_end(right)?)?,
+                index: Index::from_expr(left)?,
+            });
+        }
+        let Expr::Int(n, _) = **right else {
+            return None;
+        };
+        let list = self.measured_list(left)?;
+        let size = match (op, positive) {
+            (BinaryOp::Eq, false) | (BinaryOp::Ne, true) if n == 0 => 1,
+            (BinaryOp::Eq | BinaryOp::Ge, true) | (BinaryOp::Ne | BinaryOp::Lt, false) => n,
+            (BinaryOp::Gt, true) | (BinaryOp::Le, false) => n.checked_add(1)?,
+            _ => return None,
+        };
+        Some(Bound::AtLeast { list, size })
+    }
+
+    fn condition(&mut self, test: &mut Expr) -> Result<Vec<Bound>> {
+        // The RHS is evaluated only if the LHS was true. A mutation in
+        // the RHS must also revoke proofs established by the LHS.
+        if let Expr::Binary {
+            op: BinaryOp::And,
+            left,
+            right,
+            ..
+        } = test
+        {
+            let mut proofs = self.condition(left)?;
+            let mut rhs = self.clone();
+            rhs.changed.clear();
+            rhs.guards.extend(proofs.iter().cloned());
+            let more = rhs.condition(right)?;
+            for write in rhs.changed {
+                self.invalidate(&write);
+                proofs.retain(|proof| proof.survives(&write));
+            }
+            proofs.extend(more);
+            return Ok(proofs);
+        }
+        self.expr(test, None)?;
+        Ok(self.bound(test, true).into_iter().collect())
+    }
+
+    fn proven(&self, object: &Expr, index: &Expr) -> bool {
+        let (Some(list), Some(index)) = (place(object), Index::from_expr(index)) else {
+            return false;
+        };
+        self.guards.iter().any(|proof| match proof {
+            Bound::Contains { list: l, index: i } => *l == list && *i == index,
+            Bound::AtLeast { list: l, size } => {
+                *l == list && matches!(index, Index::Literal(n) if n < *size)
+            }
+        })
+    }
+
     fn child_value(
         &mut self,
         body: &mut [Stmt],
-        proof: Option<(String, String)>,
+        proofs: Vec<Bound>,
         expected: Option<&str>,
     ) -> Result<()> {
         let mut inner = self.clone();
         inner.changed.clear();
-        if let Some(pair) = proof {
-            inner.guards.insert(pair);
-        }
+        inner.guards.extend(proofs);
         if let Some((last, rest)) = body.split_last_mut() {
             inner.block(rest)?;
             match last {
@@ -240,9 +381,9 @@ impl State<'_> {
     fn child(
         &mut self,
         body: &mut [Stmt],
-        proof: Option<(String, String)>,
+        proofs: Vec<Bound>,
         vars: &[&str],
-        is_loop: bool,
+        loop_condition: Option<&Expr>,
     ) -> Result<()> {
         let mut inner = self.clone();
         inner.changed.clear();
@@ -251,18 +392,28 @@ impl State<'_> {
             inner.types.remove(*n);
             inner.constants.remove(*n);
         }
-        if let Some(pair) = proof {
-            inner.guards.insert(pair);
-        }
-        if is_loop {
+        inner.guards.extend(proofs);
+        if !vars.is_empty() || loop_condition.is_some() {
             inner.loops += 1;
             // A proof from outside the loop must also survive the back edge.
-            if !inner.trial && (!inner.guards.is_empty() || !inner.lengths.is_empty()) {
+            if !inner.trial
+                && (!inner.guards.is_empty()
+                    || !inner.lengths.is_empty()
+                    || !inner.length_aliases.is_empty())
+            {
                 let mut trial = inner.clone();
                 trial.trial = true;
+                // Loop variables are freshly bound on every iteration.
+                trial.changed.clear();
                 trial.block(&mut body.to_vec())?;
                 for n in trial.changed {
                     inner.invalidate(&n);
+                }
+                // A while loop rechecks its condition after every back edge.
+                // A for loop computes its range only once.
+                if let Some(test) = loop_condition {
+                    let renewed = inner.condition(&mut test.clone())?;
+                    inner.guards.extend(renewed);
                 }
             }
         }
@@ -303,6 +454,9 @@ impl State<'_> {
                         self.bind(n, expected.or(t), value);
                     } else {
                         self.expr(target, None)?;
+                        if let Some(path) = place(target) {
+                            self.invalidate(&path);
+                        }
                     }
                 }
                 Stmt::CompoundAssign {
@@ -313,8 +467,8 @@ impl State<'_> {
                     if *op == CompoundOp::Div && zero(value) {
                         return Err(self.error(value.span(), "Division durch 0"));
                     }
-                    if let Some(n) = ident(target) {
-                        self.invalidate(n);
+                    if let Some(path) = place(target) {
+                        self.invalidate(&path);
                     }
                 }
                 Stmt::Return { value: Some(e), .. } => {
@@ -330,12 +484,28 @@ impl State<'_> {
                     else_body,
                     ..
                 } => {
+                    let mut negative = None;
+                    let single = branches.len() == 1;
                     for (test, b) in branches {
-                        self.expr(test, None)?;
-                        self.child(b, guard(test), &[], false)?;
+                        let proofs = self.condition(test)?;
+                        if single
+                            && matches!(
+                                b.last(),
+                                Some(
+                                    Stmt::Return { .. }
+                                        | Stmt::Break { .. }
+                                        | Stmt::Continue { .. }
+                                )
+                            )
+                        {
+                            negative = self.bound(test, false);
+                        }
+                        self.child(b, proofs, &[], None)?;
                     }
                     if let Some(b) = else_body {
-                        self.child(b, None, &[], false)?;
+                        self.child(b, vec![], &[], None)?;
+                    } else if let Some(proof) = negative {
+                        self.guards.insert(proof);
                     }
                 }
                 Stmt::For {
@@ -347,14 +517,21 @@ impl State<'_> {
                 } => {
                     self.expr(iter, None)?;
                     let mut vars = vec![var.as_str()];
-                    if let Some(n) = second {
+                    if let Some(n) = second.as_ref() {
                         vars.push(n);
                     }
-                    self.child(body, None, &vars, true)?;
+                    let proof = range_end(iter)
+                        .and_then(|end| self.measured_list(end))
+                        .filter(|list| second.is_none() && !affected(list, var))
+                        .map(|list| Bound::Contains {
+                            list,
+                            index: Index::Place(var.clone()),
+                        });
+                    self.child(body, proof.into_iter().collect(), &vars, None)?;
                 }
                 Stmt::While { cond, body, .. } => {
-                    self.expr(cond, None)?;
-                    self.child(body, None, &[], true)?;
+                    let proofs = self.condition(cond)?;
+                    self.child(body, proofs, &[], Some(cond))?;
                     // Each later condition is evaluated after possible mutations in the body.
                     self.expr(&mut cond.clone(), None)?;
                 }
@@ -370,7 +547,7 @@ impl State<'_> {
                     self.arms(arms, None, false)?;
                 }
                 Stmt::Start { tasks, .. } | Stmt::Wait { tasks, .. } => self.block(tasks)?,
-                Stmt::With { body, .. } => self.child(body, None, &[], false)?,
+                Stmt::With { body, .. } => self.child(body, vec![], &[], None)?,
                 Stmt::Expr { expr, .. } | Stmt::Drop { expr, .. } => {
                     self.expr(expr, None)?;
                 }
@@ -396,16 +573,28 @@ impl State<'_> {
             if matches!(a.pattern, Pattern::Wildcard(_)) && i + 1 < count {
                 return Err(self.error(a.span, "Der Zweig `_:` muss am Ende stehen."));
             }
+            let mut arm = self.clone();
+            arm.changed.clear();
+            let mut bindings = HashSet::new();
+            crate::concurrency_check::pattern_names(&a.pattern, &mut bindings);
+            for name in &bindings {
+                arm.invalidate(name);
+                arm.types.remove(name);
+                arm.constants.remove(name);
+            }
             match &mut a.body {
                 MatchBody::Expr(e) => {
-                    self.expr(e, expected)?;
+                    arm.expr(e, expected)?;
                 }
                 MatchBody::Block(_) if conditional_value => {
                     return Err(
                         self.error(a.span, "Ein match:-Ausdruck braucht pro Zweig einen Wert.")
                     );
                 }
-                MatchBody::Block(b) => self.child(b, None, &[], false)?,
+                MatchBody::Block(b) => arm.block(b)?,
+            }
+            for write in arm.changed {
+                self.invalidate(&write);
             }
         }
         Ok(())
@@ -491,6 +680,11 @@ impl State<'_> {
         }
         match e {
             Expr::Binary {
+                op: BinaryOp::And, ..
+            } => {
+                self.condition(e)?;
+            }
+            Expr::Binary {
                 op, left, right, ..
             } => {
                 let context = if matches!(
@@ -552,30 +746,17 @@ impl State<'_> {
                         }
                         true
                     }
-                    Expr::Int(i, _) => length.is_some_and(|n| *i < n as u128),
-                    Expr::Ident(i, _) => {
-                        ident(object).is_some_and(|l| self.guards.contains(&(i.clone(), l.into())))
-                    }
-                    _ => false,
+                    Expr::Int(i, _) if length.is_some_and(|n| *i < n as u128) => true,
+                    _ => self.proven(object, index),
                 };
                 if !valid {
                     return Err(self
                         .error(span, "Indexgrenze nicht nachgewiesen.")
-                        .with_hint("Nutze list:get(items, index) oder einen Guard."));
+                        .with_hint(r#"Prüfe zuerst `if index in 0..len(items):`. Mit `import "data_list" as list` kannst du auch `list:get(items, index)` nutzen."#));
                 }
             }
             Expr::Call { callee, args, .. } => {
                 self.expr(callee, None)?;
-                // Unknown receiver methods may change the list's length.
-                if let Expr::Field {
-                    object,
-                    inferred_variant: false,
-                    ..
-                } = callee.as_ref()
-                    && let Some(n) = ident(object)
-                {
-                    self.invalidate(n);
-                }
                 let sig = self.signature(callee).cloned();
                 for (i, a) in args.iter_mut().enumerate() {
                     let dst = sig
@@ -598,6 +779,16 @@ impl State<'_> {
                         a.value = Expr::Cast(Box::new(a.value.clone()), t.into());
                     }
                 }
+                // Evaluate arguments before invalidating a method receiver.
+                if let Expr::Field {
+                    object,
+                    inferred_variant: false,
+                    ..
+                } = callee.as_ref()
+                    && let Some(path) = place(object)
+                {
+                    self.invalidate(&path);
+                }
             }
             Expr::Match {
                 scrutinee, arms, ..
@@ -618,14 +809,14 @@ impl State<'_> {
                 ..
             } => {
                 for (cond, body) in branches {
-                    self.expr(cond, None)?;
-                    self.child_value(body, guard(cond), expected)?;
+                    let proofs = self.condition(cond)?;
+                    self.child_value(body, proofs, expected)?;
                 }
-                self.child_value(else_body, None, expected)?;
+                self.child_value(else_body, vec![], expected)?;
             }
             Expr::Object { head, body, .. } => {
                 self.expr(head, None)?;
-                self.child(body, None, &[], false)?;
+                self.child(body, vec![], &[], None)?;
             }
             Expr::OrMatch { expr, arms, .. } => {
                 self.expr(expr, None)?;
@@ -649,9 +840,9 @@ impl State<'_> {
             Expr::Attach { expr, kind, .. } => {
                 self.expr(expr, None)?;
                 if matches!(kind, AttachKind::Mut | AttachKind::Take)
-                    && let Some(n) = ident(expr)
+                    && let Some(path) = place(expr)
                 {
-                    self.invalidate(n);
+                    self.invalidate(&path);
                 }
             }
             Expr::Unary {

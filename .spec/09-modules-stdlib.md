@@ -122,7 +122,7 @@ im Repository-Stamm die Zuordnung von Paketnamen zu relativen Pfaden.
 Der Paketname und die Version bilden den Tag, beispielsweise
 `database@v0.5.0`.
 
-`phos mod get ../phos_libs/bit` trägt den lokalen Pfad relativ zum
+`phos mod get ../phos_libs/prim_bit` trägt den lokalen Pfad relativ zum
 Projektmanifest ein. Der Paketname wird zum Alias. Der Aufruf erfolgt
 ohne Netzwerkzugriff. Für Git-Quellen ergänzt `phos mod get` das Manifest
 und fixiert Commits in `phos.lock`. `phos mod update ALIAS` wählt den

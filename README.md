@@ -29,7 +29,7 @@ Run only trusted projects. Native interop can execute arbitrary code.
 To run an explicit entry file with another extension, use
 `phos run --file ./example.hl`. Phos still parses Phos syntax and resolves
 imports using `.phos`. With a sibling checkout of the package repository,
-`phos mod get ../phos_libs/bit` registers a local dependency in the manifest.
+`phos mod get ../phos_libs/prim_bit` registers a local dependency in the manifest.
 
 ## Use Phos with Nix
 

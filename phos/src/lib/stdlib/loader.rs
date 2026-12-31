@@ -237,7 +237,7 @@ fn build(
 
     let std_names = available_std_packages(stdlib_dir);
     let mut dependencies = BTreeSet::new();
-    let mut sub_progs = Vec::new();
+    let mut sub_progs: Vec<(String, String, String, crate::ast::Program)> = Vec::new();
     let mut sibling_apis = HashMap::new();
     let mut sibling_types = HashMap::new();
     let mut all_apis: HashMap<ResolvedTarget, ModuleApi> = HashMap::new();
@@ -317,6 +317,14 @@ fn build(
         let checked = check_module(sub_name, &prog, &sub_display, &sibling_types, &std_names)
             .map_err(error)?;
         prog = checked.program;
+        crate::data_types_check::check(
+            &mut prog,
+            &sub_display,
+            sub_progs
+                .iter()
+                .map(|(name, _, _, program)| (name.as_str(), program)),
+        )
+        .map_err(error)?;
         validate_program(&prog, &sub_display, &sibling_apis).map_err(error)?;
         crate::requirements::analyze(&mut prog, &sibling_apis, &sub_display).map_err(error)?;
         check_program(&prog, &sub_display, &sibling_apis).map_err(error)?;
@@ -345,6 +353,14 @@ fn build(
     )
     .map_err(error)?;
     let mut init_prog = checked.program;
+    crate::data_types_check::check(
+        &mut init_prog,
+        &init_display,
+        sub_progs
+            .iter()
+            .map(|(name, _, _, program)| (name.as_str(), program)),
+    )
+    .map_err(error)?;
     let mut pkg_type_info = checked.type_info;
     crate::requirements::analyze(&mut init_prog, &sibling_apis, &init_display).map_err(error)?;
     let mut pkg_api = ModuleApi::from_program_with_deps(

@@ -455,3 +455,110 @@ fn collections_and_text() {
         print(name)
 "#,"Grüße\n世界\nLukas: 70\nMira: 95\n12 [12, 20] [5, 12, 20]\n2\n12\n5\n12\n20\n3 37\nMira\nLukas\n");
 }
+
+#[test]
+fn bounds_follow_exact_field_paths_branches_and_fresh_loop_indices() {
+    Project::new().both(
+        r#"type Bucket all:
+    heads List[Int]
+    links List[Int]
+
+type State all:
+    bucket Bucket
+    cursor Int
+
+def read(state State, index Int) -> Int:
+    if index in 0..len(state.bucket.heads) and state.bucket.heads[index] > 0:
+        return state.bucket.heads[index]
+    return -1
+
+def append_head(state State!mut):
+    if not (state.cursor in 0..len(state.bucket.heads)):
+        return
+    state.bucket.links.append(state.bucket.heads[state.cursor])
+    state.bucket.heads[state.cursor] = 9
+
+def sum_heads(state State) -> Int:
+    total := 0
+    for index in 0..len(state.bucket.heads):
+        total += state.bucket.heads[index]
+    return total
+
+def sum_both(left List[Int], right List[Int]) -> Int:
+    total := 0
+    index := 0
+    while index in 0..len(left) and index in 0..len(right):
+        total += left[index] + right[index]
+        index += 1
+    return total
+
+def first(values List[Int]) -> Int:
+    count := len(values)
+    if count == 0:
+        return -1
+    return values[0]
+
+def tail_sum(values List[Int]) -> Int:
+    count := len(values)
+    total := 0
+    for pos in 1..count:
+        total += values[pos]
+    return total
+
+def pair(values List[Int]) -> Int:
+    count := len(values)
+    if count != 2:
+        return -1
+    return values[0] + values[1]
+
+def main():
+    empty List[Int] := []
+    state := State(Bucket([7, 8], empty!take), 1)
+    print(read(state, 1), read(state, -1), read(state, 2))
+    append_head(state!mut)
+    print(sum_heads(state), first(state.bucket.links))
+    print(sum_both([2, 3], [4, 5, 6]), pair([4, 2]), pair([4]), tail_sum([7, 2, 4]))
+"#,
+        "8 -1 -1\n16 8\n14 6 -1 6\n",
+    );
+}
+
+#[test]
+fn bounds_are_revoked_by_writes_and_never_cross_fields_or_branches() {
+    let p = Project::new();
+    for body in [
+        "if index in 0..len(state.items):\n        return state.other[index]",
+        "if index in 0..len(state.items):\n        state.items.clear()\n        return state.items[index]",
+        "if index in 0..len(state.items):\n        state.items = []\n        return state.items[index]",
+        "if index in 0..len(state.items):\n        clear(state!mut)\n        return state.items[index]",
+        "if index in 0..len(state.items) and clear(state!mut):\n        return state.items[index]",
+        "if state.cursor in 0..len(state.items):\n        state.cursor += 1\n        return state.items[state.cursor]",
+        "if index in 0..len(state.items) or index == 0:\n        return state.items[index]",
+        "if index in 0..=len(state.items):\n        return state.items[index]",
+        "count := len(state.items)\n    clear(state!mut)\n    if count == 2:\n        return state.items[1]",
+        "count := len(state.items)\n    count = 2\n    if count == 2:\n        return state.items[1]",
+        "if len(state.items) == 2:\n        return state.items[2]",
+        "for pos in 0..len(state.items):\n        print(state.items[pos])\n        state.items.clear()",
+        "if index in 0..len(state.items):\n        print(state.items[index])\n    return state.items[index]",
+    ] {
+        let source = format!(
+            r#"type State all:
+    items List[Int]
+    other List[Int]
+    cursor Int
+
+def clear(state State!mut) -> Bool:
+    state.items.clear()
+    return true
+
+def value(state State!mut, index Int) -> Int:
+    {body}
+    return -1
+
+def main():
+    print(1)
+"#
+        );
+        p.rejects(&source, "Indexgrenze");
+    }
+}

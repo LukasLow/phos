@@ -164,3 +164,37 @@ fn stdlib_file_and_folder_have_the_same_import_below_a_namespace() {
         "{ambiguous:?}"
     );
 }
+
+#[test]
+fn stdlib_bounds_are_checked_in_entries_and_reexported_files() {
+    let p = Project::new("stdlib-proof");
+    p.write(
+        "main.phos",
+        "import demo:probe\n\ndef main():\n    print(probe:read([11], 0))\n",
+    );
+    let path = "lib/demo/probe/__init__.phos";
+    let unchecked = "def read(items List[Int], index Int) -> Int:\n    return items[index]\n";
+    for file in [path, "lib/demo/probe/logic.phos"] {
+        p.write(path, "from .logic import read\n");
+        p.write(file, unchecked);
+        for profile in ["dev", "prod"] {
+            let out = p.invoke_with_lib("check", &["main.phos", "-p", profile]);
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("Indexgrenze"),
+                "{out:?}"
+            );
+        }
+        p.write(
+            file,
+            r#"def read(items List[Int], index Int) -> Int:
+    if index in 0..len(items):
+        return items[index]
+    return -1
+"#,
+        );
+        let out = p.invoke_with_lib("run", &["main.phos"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"11\n");
+    }
+}

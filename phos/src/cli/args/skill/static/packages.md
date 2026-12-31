@@ -6,7 +6,7 @@ und ihre Verträge verwende `phos api search` und `phos api docs`.
 
 ## Ein lokales Paket einbinden
 
-Mit `phos mod get ../phos_libs/bit` bindest du ein lokales Paket direkt
+Mit `phos mod get ../phos_libs/prim_bit` bindest du ein lokales Paket direkt
 aus einem Nachbarordner ein. Den Namen liest Phos aus dessen `phos.toml`.
 Bei Bedarf kannst du anschließend im Manifest einen eigenen Alias wählen.
 Die folgenden Schritte zeigen dieselbe Zuordnung von Hand.

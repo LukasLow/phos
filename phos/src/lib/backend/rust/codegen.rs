@@ -3823,7 +3823,7 @@ impl Codegen {
                         format!("({raw}).is_some()")
                     };
                 }
-                if *op == BinaryOp::In && crate::data_types_check::guard(expr).is_none() {
+                if *op == BinaryOp::In && !crate::data_types_check::is_index_guard(expr) {
                     let l = self.lower_expr(left);
                     let r = self.lower_expr(right);
                     return format!("{prelude}::PhosContains::phos_in(&({r}), &({l}))");
@@ -3913,7 +3913,7 @@ impl Codegen {
                     BinaryOp::BitAnd => "&",
                     BinaryOp::BitOr => "|",
                     BinaryOp::BitXor => "^",
-                    BinaryOp::In if crate::data_types_check::guard(expr).is_some() => {
+                    BinaryOp::In if crate::data_types_check::is_index_guard(expr) => {
                         return format!("({r}).contains(&i64::try_from({l}).unwrap_or(-1))");
                     }
                     BinaryOp::In => return format!("({r}).contains(&({l}))"),

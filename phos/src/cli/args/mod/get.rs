@@ -3,7 +3,7 @@ use phos::manifest::discover_manifest;
 use std::path::Path;
 
 pub const SKILL: &str = "phos mod get <pfad|quelle#paket[@version]>
-phos mod get ../phos_libs/bit trägt das lokale Paket unter seinem Namen ein.
+phos mod get ../phos_libs/prim_bit trägt das lokale Paket unter seinem Namen ein.
 Der Pfad wird relativ zum Projektmanifest gespeichert. Lokale Änderungen
 sind direkt sichtbar und benötigen weder einen Git-Tag noch einen Download.
 Eine Git-Quelle hat beispielsweise die Form github.com/team/repo#database@0.5.0.

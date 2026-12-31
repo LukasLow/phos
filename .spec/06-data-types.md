@@ -65,6 +65,18 @@ Eine Ansicht `Slice[Item]` leiht einen Bereich der Liste ohne Kopie aus. `1..3` 
 
 Bei bekannter Länge kann ein konstanter Index direkt geprüft werden. Der Test `index in 0..len(items)` weist nach, dass der Zugriff im Zweig zulässig ist. Der Nachweis bezieht sich auf genau diesen Index und diese Sammlung. Änderungen können ihn aufheben. Ungültige dynamische Grenzen eines Ausschnitts lösen beim Erzeugen der Ansicht einen Laufzeitfehler aus.
 
+Dieselbe Prüfung gilt für Projektcode, externe Pakete und die Stdlib. Sie
+unterscheidet auch verschachtelte Felder. Wer `index in 0..len(state.items)`
+prüft, darf danach `state.items[index]` lesen. Für `state.other[index]`
+braucht es einen eigenen Nachweis.
+
+Ein Nachweis gilt auch rechts von `and` und nach einem vorzeitigen `return`
+im Gegenfall. Eine mit `count := len(items)` gespeicherte Länge kann als
+Obergrenze dienen. Änderungen am Index, an der Sammlung oder am zugehörigen
+Objekt können den Nachweis aufheben. Das gilt auch bei Übergabe mit `!mut`
+oder `!take`. Eine `while`-Schleife prüft ihre Bedingung vor jedem Durchlauf.
+Bei `for index in 0..len(items)` wird die Grenze nur einmal bestimmt.
+
 ## Schleifen und Auswahl
 
 `for step in 0..10:` durchläuft die Zahlen 0 bis 9. Bei `0..=10` kommt 10 hinzu. Ein Gleitkommabereich ist keine zulässige Folge für `for`. `while` prüft die Bedingung vor jedem Durchlauf. `continue` wechselt zur nächsten Iteration, `break` beendet die Schleife.
