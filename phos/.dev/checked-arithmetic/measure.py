@@ -2,6 +2,8 @@ import json, os, platform, random, statistics, subprocess, time
 from pathlib import Path
 paths = ["baseline-dev.bin", "current-dev.bin", "baseline-prod.bin", "current-prod.bin", "go.bin"]
 expected = b"86228\n"
+if Path("runtime-measurement.json").exists():
+    raise SystemExit("runtime-measurement.json already exists; choose a fresh results directory")
 try:
     original_affinity=sorted(os.sched_getaffinity(0))
     os.sched_setaffinity(0,{original_affinity[0]})
