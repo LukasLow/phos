@@ -25,7 +25,7 @@ go build -trimpath -o go.bin main.go
 python3 measure.py
 ```
 
-Run the measurement on an otherwise idle Unix/Linux machine with locally
+Run the measurement on an otherwise idle Linux machine with locally
 trusted executable files. The script checks exact output/status; it starts
 with one warm-up per executable, then nine randomized interleaved serial
 runs. Wall time includes process startup and stdout, not just the arithmetic

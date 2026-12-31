@@ -2,6 +2,8 @@ import json, os, platform, random, statistics, subprocess, time
 from pathlib import Path
 paths = ["baseline-dev.bin", "current-dev.bin", "baseline-prod.bin", "current-prod.bin", "go.bin"]
 expected = b"86228\n"
+if platform.system() != "Linux":
+    raise SystemExit("This measurement uses Linux wait4 RSS units")
 if Path("runtime-measurement.json").exists():
     raise SystemExit("runtime-measurement.json already exists; choose a fresh results directory")
 try:
