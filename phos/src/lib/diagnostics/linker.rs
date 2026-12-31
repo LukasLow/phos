@@ -5,6 +5,8 @@ use crate::json_mini::{JsonValue, parse_json_strict};
 /// Ambiguous output keeps the ordinary diagnostic mapper and its fallback.
 pub(crate) fn native_linker_diagnostic(stderr: &str) -> Option<MappedDiagnostic> {
     let mut diagnostic = None;
+    let mut warnings = 0usize;
+    let mut summary_seen = false;
     for line in stderr.lines().filter(|line| !line.trim().is_empty()) {
         let value = parse_json_strict(line).ok()?;
         if let Some(kind) = value.get("$message_type")
@@ -14,7 +16,14 @@ pub(crate) fn native_linker_diagnostic(stderr: &str) -> Option<MappedDiagnostic>
         }
         let level = value.get("level")?.as_str()?;
         let message = value.get("message")?.as_str()?;
-        if level == "warning" || level == "failure-note" {
+        if level == "warning" {
+            if summary_seen {
+                return None;
+            }
+            warnings += 1;
+            continue;
+        }
+        if level == "failure-note" {
             continue;
         }
         if level != "error" {
@@ -23,10 +32,18 @@ pub(crate) fn native_linker_diagnostic(stderr: &str) -> Option<MappedDiagnostic>
         if !spanless(&value) {
             return None;
         }
-        if message == "aborting due to 1 previous error" {
+        if message.starts_with("aborting due to") {
+            if diagnostic.is_none()
+                || summary_seen
+                || !single_error_summary(message, warnings)
+                || !value.get("children")?.as_array()?.is_empty()
+            {
+                return None;
+            }
+            summary_seen = true;
             continue;
         }
-        if diagnostic.is_some() || !linker_headline(message) {
+        if summary_seen || diagnostic.is_some() || !linker_headline(message) {
             return None;
         }
         let children = value.get("children")?.as_array()?;
@@ -65,6 +82,16 @@ pub(crate) fn native_linker_diagnostic(stderr: &str) -> Option<MappedDiagnostic>
         });
     }
     diagnostic
+}
+
+// Rustc reports non-fatal warnings in the same abort summary. Match the
+// exact singular/plural count observed in the records, not arbitrary prose.
+fn single_error_summary(message: &str, warnings: usize) -> bool {
+    match warnings {
+        0 => message == "aborting due to 1 previous error",
+        1 => message == "aborting due to 1 previous error; 1 warning emitted",
+        count => message == format!("aborting due to 1 previous error; {count} warnings emitted"),
+    }
 }
 
 fn spanless(value: &JsonValue) -> bool {
@@ -158,6 +185,46 @@ mod tests {
             format!("ld.lld: error: undefined symbol: {CONFLICT}"),
         ] {
             assert_eq!(llvm_conflict(&line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn single_linker_error_with_warning_summary() {
+        let error = record("linking with `cc` failed: exit status: 1", CONFLICT);
+        let warning = r#"{"$message_type":"diagnostic","level":"warning","message":"unused variable","spans":[{}],"children":[]}"#;
+        let summary = |message: &str| {
+            format!(
+                r#"{{"$message_type":"diagnostic","level":"error","message":"{message}","spans":[],"children":[]}}"#
+            )
+        };
+        let no_warnings = summary("aborting due to 1 previous error");
+        let one_warning = summary("aborting due to 1 previous error; 1 warning emitted");
+        let two_warnings = summary("aborting due to 1 previous error; 2 warnings emitted");
+        for valid in [
+            format!("{error}\n{no_warnings}"),
+            format!("{warning}\n{error}\n{one_warning}"),
+            format!("{warning}\n{warning}\n{error}\n{two_warnings}"),
+        ] {
+            let rendered = native_linker_diagnostic(&valid).unwrap().render();
+            assert!(rendered.contains(CONFLICT) && !rendered.contains("[:0]"));
+        }
+        for invalid in [
+            format!("{error}\n{one_warning}"),
+            format!("{warning}\n{error}\n{two_warnings}"),
+            format!("{warning}\n{error}\n{one_warning}\n{one_warning}"),
+            format!("{warning}\n{error}\n{one_warning}\n{warning}"),
+            format!(
+                "{error}\n{}",
+                no_warnings.replace("\"children\":[]", "\"children\":[{}]")
+            ),
+            format!(
+                "{error}\n{}",
+                no_warnings.replace("\"spans\":[]", "\"spans\":[{}]")
+            ),
+            format!("{no_warnings}\n{error}"),
+            format!("{error}\n{}", summary("aborting due to 2 previous errors")),
+        ] {
+            assert!(native_linker_diagnostic(&invalid).is_none(), "{invalid}");
         }
     }
 

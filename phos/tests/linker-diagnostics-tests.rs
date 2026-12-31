@@ -16,8 +16,9 @@ fn executable_linker_diagnostics_dev_and_prod() {
     fs::create_dir(p.0.join("lib")).unwrap();
     p.write(
         "fixture.jsonl",
-        r#"{"$message_type":"diagnostic","level":"error","message":"linking with `cc` failed: exit status: 1","spans":[],"children":[{"level":"note","message":"ld.lld: error: input.o: Unknown attribute kind (86) (Producer: 'LLVM20.1.8-rust' Reader: 'LLVM 19.1.7')","spans":[],"children":[]}]}
-{"$message_type":"diagnostic","level":"error","message":"aborting due to 1 previous error","spans":[],"children":[]}
+        r#"{"$message_type":"diagnostic","level":"warning","message":"unused variable","spans":[{}],"children":[]}
+{"$message_type":"diagnostic","level":"error","message":"linking with `cc` failed: exit status: 1","spans":[],"children":[{"level":"note","message":"ld.lld: error: input.o: Unknown attribute kind (86) (Producer: 'LLVM20.1.8-rust' Reader: 'LLVM 19.1.7')","spans":[],"children":[]}]}
+{"$message_type":"diagnostic","level":"error","message":"aborting due to 1 previous error; 1 warning emitted","spans":[],"children":[]}
 "#,
     );
     // Synthetic stderr only for executable rustc invocations. Probes, runtime
