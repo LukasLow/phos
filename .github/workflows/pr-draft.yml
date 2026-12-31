@@ -13,6 +13,7 @@ jobs:
   draft:
     if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false
     permissions:
+      contents: write # Required by convertPullRequestToDraft.
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
@@ -49,7 +50,7 @@ jobs:
        github.event.workflow_run.conclusion == 'timed_out')
     permissions:
       actions: read
-      contents: read
+      contents: write # Required by convertPullRequestToDraft.
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
