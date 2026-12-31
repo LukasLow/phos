@@ -1,7 +1,8 @@
 name: CI
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    # Draft pushes must not create even a skipped CI run.
+    types: [ready_for_review]
   merge_group:
   push:
     branches: [main]
