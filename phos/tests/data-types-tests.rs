@@ -89,6 +89,161 @@ def main():
 }
 
 #[test]
+fn native_literal_shift_lowering_keeps_width_and_evaluation_checks() {
+    let p = Project::new();
+    let src = r#"def left_value() -> U8:
+    print("left")
+    return 129
+
+def distance() -> Int:
+    print("right")
+    return 1
+
+def main():
+    literal U8 := left_value() << 1
+    dynamic U8 := left_value() << distance()
+    signed I128 := -8
+    wide U128 := 1
+    print(literal, dynamic, signed >> 127, wide << 127)
+"#;
+    p.both(
+        src,
+        "left\nleft\nright\n2 2 -1 170141183460469231731687303715884105728\n",
+    );
+    let path = p.dir.join("main.phos");
+    for prod in [false, true] {
+        let emitted = p.driver.emit_rust(&path, prod).unwrap();
+        let shifts: Vec<_> = emitted
+            .lines()
+            .filter(|line| line.contains("Integer::shift"))
+            .collect();
+        // Both literal directions still call the checked runtime helper; only
+        // the dynamic expression needs the generated fallible conversion.
+        assert!(
+            shifts.iter().any(|line| line.contains(",1u32,true)")),
+            "{emitted}"
+        );
+        assert!(
+            shifts.iter().any(|line| line.contains(",127u32,false)")),
+            "{emitted}"
+        );
+        assert!(
+            shifts.iter().any(|line| line.contains(",127u32,true)")),
+            "{emitted}"
+        );
+        assert_eq!(
+            shifts
+                .iter()
+                .filter(|line| line.contains("u32::try_from("))
+                .count(),
+            1,
+            "{emitted}"
+        );
+    }
+
+    for distance in ["8", "-1", "4294967296"] {
+        let bad = format!(
+            r#"def left_value() -> U8:
+    print("left")
+    return 129
+
+def distance() -> Int:
+    print("right")
+    return {distance}
+
+def main():
+    print(left_value() >> distance())
+"#
+        );
+        for prod in [false, true] {
+            let out = p.run(&bad, prod);
+            assert_eq!(out.status.code(), Some(1), "{bad}");
+            assert_eq!(out.stdout, b"left\nright\n", "{bad}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"),
+                "{out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_large_shift_literals_are_not_truncated_or_defaulted_to_i32() {
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    // The width of a call result can be unknown to frontend validation. A
+    // distance within u32 but outside every native width must reach the width
+    // guard, not a Rust default-integer literal overflow.
+    let source = r#"def left_value() -> U8:
+    print("left")
+    return 129
+
+def main():
+    print(left_value() << 4294967295)
+"#;
+    for prod in [false, true] {
+        let out = p.run(source, prod);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(out.stdout, b"left\n");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"),
+            "{out:?}"
+        );
+        let emitted = p.driver.emit_rust(&path, prod).unwrap();
+        assert!(
+            emitted.lines().any(
+                |line| line.contains("Integer::shift") && line.contains(",4294967295u32,true)")
+            ),
+            "{emitted}"
+        );
+    }
+    // An impossible u32 conversion must not truncate. The frontend may
+    // diagnose it earlier; otherwise the backend fails after the left operand.
+    let source = source.replace("4294967295", "4294967296");
+    fs::write(&path, &source).unwrap();
+    for prod in [false, true] {
+        match p.driver.run(&path, prod) {
+            Ok((out, _)) => {
+                assert_eq!(out.status.code(), Some(1));
+                assert_eq!(out.stdout, b"left\n");
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"),
+                    "{out:?}"
+                );
+            }
+            Err(CompileError::Frontend(diagnostic)) => assert!(
+                diagnostic.contains("Ungültiger Shift-Abstand"),
+                "{diagnostic}"
+            ),
+            Err(error) => panic!("{}", error.render()),
+        }
+    }
+}
+
+#[test]
+fn native_checked_compound_arithmetic_remains_checked() {
+    let p = Project::new();
+    let src = r#"def step() -> I8:
+    print("rhs")
+    return 1
+
+def main():
+    value I8 := 127
+    value += step()
+    print(value)
+"#;
+    for prod in [false, true] {
+        let out = p.run(src, prod);
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(out.stdout, b"rhs\n");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Überlauf"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn loops_and_conditions() {
     Project::new().both(
         r#"def main():
