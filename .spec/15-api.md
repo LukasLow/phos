@@ -153,8 +153,10 @@ sein, der Parser und die einfache Importgrammatik übereinstimmen und
 der tatsächliche aktuelle Graph die nachgewiesene zyklusfreie Hülle
 bestätigen. Das rekonstruiert den früheren Graphen nicht vollständig. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
 bestimmbaren Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
-bleibt der vollständige gewählte Umfang
-erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen
+bleibt der vollständige gewählte Umfang erhalten. Auf Nicht-Unix-Systemen
+(z. B. Windows) gilt dieser Rückfall stets. Auch nicht versionierte oder
+ignorierte Dateien im Projekt (einschließlich erzeugter Ausgaben) machen
+die konservative Einschränkung unanwendbar. `--since auto` nutzt lokal den vorhandenen symbolischen
 Remote-Tracking-Verweis `refs/remotes/origin/HEAD`. Bei vertrauenswürdig
 vom GitHub-Actions-Launcher bereitgestellten `pull_request`- und
 `pull_request_target`-Ereignissen kann die lokal vorhandene exakte Basis-SHA
