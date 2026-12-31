@@ -48,6 +48,30 @@ Run only [trusted projects](SECURITY.md). Check for a `PHOS_STDLIB`
 override if your local standard library differs from the bundled sources.
 An isolated `PHOS_HOME` lets you reproduce a build with an empty cache.
 
+## Local test selection
+
+Run these targets at the repository root with Make and Python 3.11 or newer.
+
+| Command | Scope |
+| --- | --- |
+| `make test-plan` | Print the baseline and selected checks without building |
+| `make test` | Run the selected checks on the working tree |
+| `make test BASE=release` | Compare with the latest reachable stable release on any branch |
+| `make test BASE=HEAD` | Check uncommitted changes only |
+| `make test-all` | Run the full suite on the current platform |
+
+The default comparison on a feature branch or detached checkout starts at
+the merge base with `origin/main`. On `main` it starts at the highest reachable
+stable `vX.Y.Z` tag, falling back to the merge base before the first release.
+An explicit `BASE=release` without a release runs everything. You can also
+set `BASE` to a commit. An empty diff skips tests. The comparison includes
+staged changes, unstaged changes and new files outside Git's ignore rules.
+
+By default Make fetches main and version tags without moving your branch.
+Use `OFFLINE=1` to select tests from local refs. This does not disable network
+access inside the tests. An unavailable comparison base triggers a full run.
+A misspelled explicit revision fails with an error.
+
 ## Compiler and language changes
 
 - Keep Cargo files in [phos/](phos/). The compiler uses the Rust standard
@@ -125,7 +149,10 @@ Linux suite. Three runners split the integration tests by exact test name.
 Unit tests, Clippy and stdlib checks run alongside them.
 
 For stdlib edits, CI checks imports and tests changed files and their transitive
-consumers in Dev and Prod. Missing files, unknown dependencies and shared inputs
+consumers in Dev and Prod. Each runner builds Phos once. It groups selected
+files by library and runs the groups concurrently with separate cache roots.
+A dependency can be compiled in multiple groups, but only its own group runs
+its tests. Missing files, unknown dependencies and shared inputs
 widen the selection. Manual and nightly runs cover all three operating systems.
 
 To release, open a same-repository PR from `release/vX.Y.Z` into `main`.

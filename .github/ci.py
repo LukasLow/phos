@@ -1,4 +1,5 @@
 """Route CI by tracked paths. Run with Python 3.11+ from the repo root."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -65,11 +66,14 @@ def route(paths):
     return "full", True
 
 
-def check_docs():
-    for name in git("ls-files", "-z", "*.md", ".spec/**/*.toml").split(b"\0"):
-        if not name:
-            continue
-        path = Path(os.fsdecode(name))
+def check_docs(local_changes=None):
+    names = git("ls-files", "-z", "*.md", ".spec/**/*.toml").split(b"\0")
+    paths = {Path(os.fsdecode(name)) for name in names if name}
+    if local_changes is not None:
+        paths.update(p for p in local_changes if p.suffix.lower() == ".md"
+                     or (p.parts[0] == ".spec" and p.suffix == ".toml"))
+        paths = {p for p in paths if p.exists()}
+    for path in sorted(paths):
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".toml":
             tomllib.loads(text)
@@ -171,24 +175,38 @@ def check_stdlib(root, paths):
     if not targets:
         return
 
-    env = dict(os.environ, PHOS_STDLIB=str(root.resolve()))
+    # Assign every selected file to its own library once. The dependency
+    # traversal above is finished before any worker starts.
+    groups = {}
+    for module in targets:
+        lib = module.relative_to(root).parts[0]
+        groups.setdefault(lib, []).append(module)
+
     with tempfile.TemporaryDirectory() as tmp:
         build_env = dict(os.environ, PHOS_BUNDLE_DIR=str(Path(tmp) / "no-bundle"))
         subprocess.run(["cargo", "build", "--locked", "--bin", "phos"],
                        cwd="phos", env=build_env, check=True)
         executable = "phos.exe" if os.name == "nt" else "phos"
         binary = Path("phos/target/debug", executable).resolve()
-        probe = Path(tmp) / "main.phos"
-        for module in targets:
-            name = ":".join(module.relative_to(root).parts)
-            probe.write_text(f"import {name}\n\ndef main():\n    print(1)\n", encoding="utf-8")
-            for profile in ("dev", "prod"):
-                print(f"{name} [{profile}]", flush=True)
-                subprocess.run([binary, "build", probe, "-p", profile], check=True, env=env)
-                # Select exact files, so testing a parent never runs child modules.
-                for path in sorted(affected.intersection(files[module])):
-                    if re.search(r'^\s*test\s+"', path.read_text(encoding="utf-8"), re.M):
-                        subprocess.run([binary, "test", path, "-p", profile], check=True, env=env)
+
+        def run_lib(lib):
+            work = Path(tmp) / lib
+            work.mkdir()
+            env = dict(os.environ, PHOS_STDLIB=str(root.resolve()), PHOS_HOME=str(work / "home"))
+            probe = work / "main.phos"
+            for module in groups[lib]:
+                name = ":".join(module.relative_to(root).parts)
+                probe.write_text(f"import {name}\n\ndef main():\n    print(1)\n", encoding="utf-8")
+                for profile in ("dev", "prod"):
+                    print(f"{name} [{profile}]", flush=True)
+                    subprocess.run([binary, "build", probe, "-p", profile], check=True, env=env)
+                    for path in sorted(affected.intersection(files[module])):
+                        if re.search(r'^\s*test\s+"', path.read_text(encoding="utf-8"), re.M):
+                            subprocess.run([binary, "test", path, "-p", profile], check=True, env=env)
+
+        workers = min(len(groups), os.cpu_count() or 1)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(run_lib, groups))
 
 
 def output(**values):

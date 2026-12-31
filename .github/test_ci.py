@@ -1,4 +1,5 @@
 """Offline regression tests for the GitHub Actions helpers."""
+from contextlib import chdir
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from ci import affected_files, check_stdlib, matrix, packages, route
 from compiler_tests import partition
 from release import validate
+from local_tests import baseline, changed
 
 
 class CommandLine(unittest.TestCase):
@@ -157,7 +159,55 @@ class CompilerTests(unittest.TestCase):
                 validate(branch, previous, "0.1.0")
 
 
+class LocalSelection(unittest.TestCase):
+    def test_release_and_branch_working_tree(self):
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            def git(*args):
+                return subprocess.check_output(["git", "-c", "user.name=Test",
+                    "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+                    *args], text=True).strip()
+
+            git("init", "-q", "-b", "main")
+            Path("old.md").write_text("first")
+            git("add", "old.md")
+            git("commit", "-qm", "base")
+            sha = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", sha)
+            self.assertEqual(baseline(""), sha)
+            self.assertEqual(baseline("release"), "")
+            git("tag", "v0.1.0")
+            git("tag", "v2.0.0-rc1")
+            self.assertEqual(baseline(""), "v0.1.0")
+            git("switch", "-qc", "feature")
+            git("rm", "-q", "old.md")
+            git("commit", "-qm", "remove file")
+            Path("added.md").write_text("staged")
+            git("add", "added.md")
+            Path("new.md").write_text("new")
+            self.assertEqual(baseline(""), sha)
+            self.assertEqual(baseline("release"), "v0.1.0")
+            self.assertEqual(changed(sha), [Path("added.md"), Path("new.md"), Path("old.md")])
+            self.assertEqual(baseline("HEAD"), git("rev-parse", "HEAD"))
+
+
 class StandardLibraryChecks(unittest.TestCase):
+    def test_one_build_and_each_library_owns_its_tests(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
+            root = Path(tmp)
+            for name, imports in [("net/ip", ""), ("web/http", "import net:ip"), ("fs/file", "")]:
+                src = root / (name + ".phos")
+                src.parent.mkdir()
+                src.write_text(imports + '\ntest "example":\n    assert true\n')
+            check_stdlib(root, [root / "net/ip.phos"])
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(sum(cmd[0] == "cargo" for cmd in commands), 1)
+            self.assertCountEqual([(cmd[2], cmd[-1]) for cmd in commands if cmd[1] == "test"],
+                                  [(root / file, profile) for file in ("net/ip.phos", "web/http.phos")
+                                   for profile in ("dev", "prod")])
+            homes = {call.kwargs["env"]["PHOS_HOME"] for call in run.call_args_list
+                     if call.args[0][1] == "test"}
+            self.assertEqual(len(homes), 2)
+
     def test_empty_stdlib_needs_no_compiler_build(self):
         with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
             check_stdlib(Path(tmp), [])
