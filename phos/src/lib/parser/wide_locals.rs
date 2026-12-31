@@ -83,11 +83,17 @@ impl Parser<'_> {
             "`:=` für lokale breite Ganzzahl-Literalbindung",
         )?;
         let start = self.peek().span;
-        if matches!(self.peek().kind, TokenKind::Ident(_)) {
+        let negated_identifier = matches!(self.peek().kind, TokenKind::Minus)
+            && matches!(self.peek_n(1).kind, TokenKind::Ident(_));
+        if matches!(self.peek().kind, TokenKind::Ident(_)) || negated_identifier {
             let value = self.parse_stmt_expr()?;
-            if !matches!(&value, Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(..)))
-                && value.direct_add_sub().is_none()
-            {
+            let supported = if negated_identifier {
+                kind.signed() && value.direct_negated_identifier().is_some()
+            } else {
+                matches!(&value, Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(..)))
+                    || value.direct_wide_binary().is_some()
+            };
+            if !supported {
                 return Err(self.wide_error(value.span()));
             }
             *self.wide_locals.as_mut().expect("enabled above") += 1;
@@ -195,13 +201,16 @@ impl Parser<'_> {
                     ty: Some(ty),
                     value,
                     ..
-                } if WideIntKind::from_type(ty).is_some() && value.direct_add_sub().is_some() => {
+                } if WideIntKind::from_type(ty).is_some()
+                    && (value.direct_wide_binary().is_some()
+                        || value.direct_negated_identifier().is_some()) =>
+                {
                     let kind = WideIntKind::from_type(ty).expect("checked above");
                     if name == "print"
                         || !crate::checker::is_lower_name(name)
                         || scalar.contains(name)
                         || wide.contains_key(name)
-                        || !wide_add_sub(kind, value, &wide)
+                        || !wide_arithmetic(kind, value, &wide)
                     {
                         return Err(self.wide_error(*name_span));
                     }
@@ -291,10 +300,13 @@ fn statement_span(stmt: &Stmt) -> Span {
         | Stmt::Expr { span, .. } => *span,
     }
 }
-fn wide_add_sub(kind: WideIntKind, value: &Expr, wide: &HashMap<String, WideIntKind>) -> bool {
-    value.direct_add_sub().is_some_and(|(_, left, right)| {
+fn wide_arithmetic(kind: WideIntKind, value: &Expr, wide: &HashMap<String, WideIntKind>) -> bool {
+    value.direct_wide_binary().is_some_and(|(_, left, right)| {
         wide.get(left) == Some(&kind) && wide.get(right) == Some(&kind)
-    })
+    }) || (kind.signed()
+        && value
+            .direct_negated_identifier()
+            .is_some_and(|name| wide.get(name) == Some(&kind)))
 }
 
 fn wide_comparison(
@@ -545,7 +557,7 @@ fn validate_signature_body(
                         }
                         Expr::Call { .. }
                             if wide_call(value, signatures, &wide, file)? == Some(kind) => {}
-                        _ if wide_add_sub(kind, value, &wide) => {}
+                        _ if wide_arithmetic(kind, value, &wide) => {}
                         _ => return Err(error(value.span())),
                     }
                     wide.insert(name.clone(), kind);

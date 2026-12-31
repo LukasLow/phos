@@ -471,9 +471,13 @@ impl State<'_> {
                         continue;
                     }
                     if let Some(kind) = ty.as_ref().and_then(WideIntKind::from_type) {
-                        if let Some((_, left, right)) = value.direct_add_sub()
-                            && self.wide_values.get(left) == Some(&kind)
-                            && self.wide_values.get(right) == Some(&kind)
+                        if value.direct_wide_binary().is_some_and(|(_, left, right)| {
+                            self.wide_values.get(left) == Some(&kind)
+                                && self.wide_values.get(right) == Some(&kind)
+                        }) || (kind.signed()
+                            && value
+                                .direct_negated_identifier()
+                                .is_some_and(|name| self.wide_values.get(name) == Some(&kind)))
                         {
                             self.bind(name, None, value);
                             self.wide_values.insert(name.clone(), kind);
@@ -489,7 +493,7 @@ impl State<'_> {
                         }
                         return Err(self.error(
                             value.span(),
-                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral, eine geprüfte Funktionsrückgabe oder direkte gleichartige Operanden für +/-.",
+                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral, eine geprüfte Funktionsrückgabe oder direkte gleichartige Operanden für +, - oder *, bzw. ein direktes vorzeichenbehaftetes Negationsargument.",
                         ));
                     }
                     // Only the explicit Bool binding can consume a newly
@@ -753,7 +757,13 @@ impl State<'_> {
             })
         {
             return Err(self.error(span,
-                "I256/U256 bis I4096/U4096: Vergleiche nur in expliziter Bool-Bindung, +/- nur in expliziter gleichartiger Bindung mit direkten gleichartigen Operanden."));
+                "I256/U256 bis I4096/U4096: Vergleiche nur in expliziter Bool-Bindung, +, -, * nur in expliziter gleichartiger Bindung mit direkten gleichartigen Operanden."));
+        }
+        if let Expr::Unary { expr, .. } = e
+            && ident(expr).is_some_and(|name| self.wide_values.contains_key(name))
+        {
+            return Err(self.error(span,
+                "I256/U256 bis I4096/U4096: Negation nur bei vorzeichenbehafteten Bezeichnern in expliziter gleichartiger Bindung."));
         }
         if matches!(e, Expr::WideInt(..)) {
             return Err(self.error(

@@ -792,7 +792,6 @@ fn fixed_wide_add_sub_rejects_unproven_contexts_before_lowering() {
         "result U256 := first!read - second",
         "result U256 := first - second.value",
         "result U256 := first + second[0]",
-        "result U256 := first * second",
         "result U256 := first // second",
         "result U256 := first % second",
         "result U256 := first & second",
@@ -815,6 +814,177 @@ fn fixed_wide_add_sub_rejects_unproven_contexts_before_lowering() {
         ));
     }
     p.both("def main():\n    first Int := 4\n    second Int := 2\n    print(first + second, first - second)\n", "6 2\n");
+}
+
+const WIDE_MUL_NEG_VECTORS: &str = include_str!("wide-fixed-mul-neg-vectors.tsv");
+
+fn wide_mul_neg_vectors() -> impl Iterator<Item = [&'static str; 5]> {
+    WIDE_MUL_NEG_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            line.split('\t')
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("five independent vector fields")
+        })
+}
+
+#[test]
+fn fixed_wide_multiplication_and_signed_negation_borrow_and_preserve_operands() {
+    let mut groups = std::collections::BTreeMap::<&str, Vec<[&str; 5]>>::new();
+    for row in wide_mul_neg_vectors().filter(|row| row[4] != "overflow") {
+        groups.entry(row[0]).or_default().push(row);
+    }
+    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 130);
+    let p = Project::new();
+    for (kind, rows) in groups {
+        let mut local = "def main():\n".to_owned();
+        let mut signature = local.clone();
+        let mut expected = String::new();
+        let mut signature_expected = String::new();
+        for (index, [_, op, left, right, result]) in rows.iter().enumerate() {
+            if *op == "*" {
+                let src = format!(
+                    "    first_{index} {kind} := {left}\n    second_{index} {kind} := {right}\n    view_{index} := second_{index}!read\n    result_{index} {kind} := first_{index} * view_{index}\n    print(result_{index}, first_{index}, second_{index})\n"
+                );
+                local.push_str(&src);
+                signature.push_str(&src);
+                signature.push_str(&format!("    saved_{index} {kind} := multiply(first_{index}, view_{index})\n    print(saved_{index}, first_{index}, second_{index})\n"));
+                let row = format!("{result} {left} {right}\n");
+                expected.push_str(&row);
+                signature_expected.push_str(&row);
+                signature_expected.push_str(&row);
+            } else {
+                let src = format!(
+                    "    first_{index} {kind} := {left}\n    view_{index} := first_{index}!read\n    result_{index} {kind} := -view_{index}\n    print(result_{index}, first_{index})\n"
+                );
+                local.push_str(&src);
+                signature.push_str(&src);
+                signature.push_str(&format!("    saved_{index} {kind} := negate(view_{index})\n    print(saved_{index}, first_{index})\n"));
+                let row = format!("{result} {left}\n");
+                expected.push_str(&row);
+                signature_expected.push_str(&row);
+                signature_expected.push_str(&row);
+            }
+        }
+        local.push_str(&format!("    one {kind} := 1\n    self_product {kind} := one * one\n    print(self_product, one)\n"));
+        signature.push_str(&format!("    one {kind} := 1\n    self_product {kind} := one * one\n    print(self_product, one)\n\ndef multiply(first {kind}, second {kind}!read) -> {kind}:\n    result {kind} := first * second\n    return result\n"));
+        if kind.starts_with('I') {
+            signature.push_str(&format!("\ndef negate(value {kind}!read) -> {kind}:\n    result {kind} := -value\n    return result\n"));
+        }
+        expected.push_str("1 1\n");
+        signature_expected.push_str("1 1\n");
+        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
+            p.both(source, output);
+            for prod in [false, true] {
+                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+                assert!(generated.contains(&format!("{kind}::mul_checked(&first_0, &*view_0)")));
+                assert!(generated.contains(&format!("{kind}::mul_checked(&one, &one)")));
+                if source == &signature {
+                    assert!(generated.contains(&format!("{kind}::mul_checked(&*first, &*second)")));
+                    if kind.starts_with('I') {
+                        assert!(generated.contains(&format!("{kind}::neg_checked(&*value)")));
+                    }
+                }
+                if kind.starts_with('I') {
+                    assert!(generated.contains(&format!("{kind}::neg_checked(&*view_")));
+                }
+                assert!(!generated.contains("Arithmetic::"));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_multiplication_and_negation_overflow_are_runtime_errors() {
+    let p = Project::new();
+    let mut count = 0;
+    for [kind, op, left, right, expected] in wide_mul_neg_vectors() {
+        if expected != "overflow" {
+            continue;
+        }
+        count += 1;
+        let source = if op == "*" {
+            format!(
+                "def main():\n    first {kind} := {left}\n    second {kind} := {right}\n    view := second!read\n    result {kind} := first * view\n    print(result)\n"
+            )
+        } else {
+            format!(
+                "def main():\n    first {kind} := {left}\n    view := first!read\n    result {kind} := -view\n    print(result)\n"
+            )
+        };
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{source}");
+            assert!(out.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stderr),
+                "Phos: Ganzzahl-Überlauf (overflow)\n"
+            );
+        }
+    }
+    assert_eq!(count, 45);
+}
+
+#[test]
+fn fixed_wide_multiplication_and_signed_negation_reject_unproven_contexts() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for error in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend error: {profile} {source}")
+                };
+                assert!(
+                    text.contains("I256/U256") && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    for stmt in [
+        "result := first * second",
+        "result U512 := first * second",
+        "result U256 := first * 1",
+        "result U256 := 1 * second",
+        "result U256 := first * signed",
+        "result U256 := first * larger",
+        "result U256 := first * first * second",
+        "result U256 := first!read * second",
+        "result U256 := first * unknown",
+        "result U256 := -first",
+        "result U256 := -zero",
+        "result I256 := -first",
+        "result I512 := -signed",
+        "result := -signed",
+        "result I256 := -unknown",
+        "result I256 := -signed.value",
+        "result I256 := -signed[0]",
+        "result I256 := -missing()",
+        "result I256 := -signed!read",
+        "result I256 := -signed + signed",
+        "result I256 := --signed",
+        "print(-signed)",
+        "print(first * second)",
+        "first *= second",
+    ] {
+        reject(&format!(
+            "def main():\n    first U256 := 1\n    second U256 := 2\n    zero U256 := 0\n    larger U512 := 1\n    signed I256 := -1\n    {stmt}\n"
+        ));
+    }
+    p.both(
+        "def main():\n    first Int := 4\n    second Int := 2\n    print(first * second, -first)\n",
+        "8 -4\n",
+    );
 }
 
 // Fixed reference values were independently generated using Python integers.

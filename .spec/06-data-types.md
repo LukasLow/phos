@@ -100,12 +100,15 @@ def main():
     print(lower, first, second)
 ```
 
-Addition und Subtraktion zweier gleichartiger, bereits typisierter direkter
+Addition, Subtraktion und Multiplikation zweier gleichartiger, bereits typisierter direkter
 Bezeichner sind in beiden flachen Modi über eine neue explizit gleichartig
 typisierte Bindung verfügbar. Die Operanden werden unveränderlich gelesen
 und bleiben verfügbar; das Ergebnis ist ein eigenständiger Wert. Über- und
 Unterlauf dynamischer Operationen beenden das Programm in Dev und Prod
-mit einem Fehler. Literale als Operanden werden zunächst separat typisiert.
+mit einem Fehler. Die Negation eines direkten vorzeichenbehafteten Bezeichners
+ist ebenso in einer expliziten gleichartigen Bindung verfügbar; das Negieren
+des kleinsten vorzeichenbehafteten Wertes führt zum Überlauf. Vorzeichenlose
+Negation ist nicht verfügbar. Literale als Operanden werden zunächst separat typisiert.
 
 ```phos
 def main():

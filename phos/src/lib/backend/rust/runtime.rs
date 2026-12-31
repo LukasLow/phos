@@ -135,6 +135,29 @@ pub mod prelude {
             (!borrow).then_some(Self(result))
         }
 
+        fn checked_mul(&self, other: &Self) -> Option<Self> {
+            let mut result = [0_u64; N];
+            for (i, &left) in self.0.iter().enumerate() {
+                if left == 0 { continue; }
+                let remaining = N - i;
+                // All magnitude terms are nonnegative. Any nonzero
+                // omitted term contributes above the representable limbs.
+                if other.0[remaining..].iter().any(|&limb| limb != 0) {
+                    return None;
+                }
+                let mut carry = 0_u128;
+                for (j, &right) in other.0[..remaining].iter().enumerate() {
+                    let k = i + j;
+                    // product + prior limb + carry <= u128::MAX.
+                    let sum = u128::from(left) * u128::from(right) + u128::from(result[k]) + carry;
+                    result[k] = sum as u64;
+                    carry = sum >> 64;
+                }
+                if carry != 0 { return None; }
+            }
+            Some(Self(result))
+        }
+
         fn fits_signed(&self, negative: bool) -> bool {
             let Some((&high, rest)) = self.0.split_last() else { return false };
             high < (1_u64 << 63)
@@ -218,6 +241,22 @@ pub mod prelude {
                 pub fn sub_checked(&self, other: &Self) -> Self {
                     checked(self.sum_with_sign(other, true))
                 }
+
+                pub fn mul_checked(&self, other: &Self) -> Self {
+                    let negative = self.negative ^ other.negative;
+                    let magnitude = checked(self.magnitude.checked_mul(&other.magnitude)
+                        .filter(|m| m.fits_signed(negative)));
+                    let negative = negative && !magnitude.is_zero();
+                    Self { magnitude, negative }
+                }
+
+                pub fn neg_checked(&self) -> Self {
+                    let negative = !self.negative && !self.magnitude.is_zero();
+                    checked(self.magnitude.fits_signed(negative).then(|| Self {
+                        magnitude: Magnitude(self.magnitude.0),
+                        negative,
+                    }))
+                }
             }
 
             impl fmt::Display for $signed {
@@ -247,6 +286,10 @@ pub mod prelude {
 
                 pub fn sub_checked(&self, other: &Self) -> Self {
                     Self(checked(self.0.checked_sub(&other.0)))
+                }
+
+                pub fn mul_checked(&self, other: &Self) -> Self {
+                    Self(checked(self.0.checked_mul(&other.0)))
                 }
             }
 

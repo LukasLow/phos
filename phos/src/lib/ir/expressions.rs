@@ -83,7 +83,7 @@ impl WideIntKind {
         }
     }
 
-    fn signed(self) -> bool {
+    pub(crate) fn signed(self) -> bool {
         matches!(
             self,
             Self::I256 | Self::I512 | Self::I1024 | Self::I2048 | Self::I4096
@@ -313,21 +313,37 @@ impl Expr {
         Some((*op, left, right))
     }
 
-    /// Direct identifier addition/subtraction; callers prove exact kinds and context.
-    pub(crate) fn direct_add_sub(&self) -> Option<(BinaryOp, &str, &str)> {
+    /// Direct identifier arithmetic; callers prove exact kinds and context.
+    pub(crate) fn direct_wide_binary(&self) -> Option<(BinaryOp, &str, &str)> {
         let Self::Binary {
             op, left, right, ..
         } = self
         else {
             return None;
         };
-        if !matches!(op, BinaryOp::Add | BinaryOp::Sub) {
+        if !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
             return None;
         }
         let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
             return None;
         };
         Some((*op, left, right))
+    }
+
+    /// Direct signed negation candidate (no literals or nested expressions).
+    pub(crate) fn direct_negated_identifier(&self) -> Option<&str> {
+        let Self::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let Self::Ident(name, _) = expr.as_ref() else {
+            return None;
+        };
+        Some(name)
     }
 
     /// Only a colon can select a member of an imported module.
