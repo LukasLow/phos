@@ -29,6 +29,8 @@ sonst rootUri) berücksichtigt er relative Importe zwischen geöffneten
 unkohärente Abhängigkeiten bleiben vorläufig; keine vollständige Typprüfung
 importierter Module. Maximal 128 Wurzeln und 1024 Importkanten je Wurzel.
 Kein Dateizugriff auf Projektquellen, kein Backend, keine Downloads.
+Interne bereitgestellte Text-Snapshots können nur die Diagnose beeinflussen;
+der laufende Server bezieht keine ungeöffneten Texte.
 formatting bietet nur die begrenzte native Blockeinrückung für den kohärenten
 geöffneten Puffer mit prüfbarer Syntax; ein Vorschlag, kein Dateischreibzugriff.
 Die feste Sprachformatierung bleibt unabhängig von Einrückungsoptionen.

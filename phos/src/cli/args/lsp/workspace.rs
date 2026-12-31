@@ -1,6 +1,9 @@
 //! Bounded logical graph of observed editor buffers. Never use filesystem
 //! path resolution, metadata, project manifests or a compiler backend here.
-use super::{analysis, document::Documents};
+use super::{
+    analysis,
+    document::{self, Documents},
+};
 use phos::{
     ast::ModulePath,
     json_mini::JsonValue,
@@ -128,8 +131,8 @@ impl Roots {
 }
 
 struct Node<'a> {
-    uri: &'a str,
-    version: i32,
+    // Only observed live editor buffers have a publication identity/version.
+    editor: Option<(&'a str, i32)>,
     text: Option<&'a str>,
     path: LogicalPath,
     analysis: Option<analysis::Snapshot>,
@@ -285,33 +288,56 @@ fn import_message(
     destination: Destination,
     reachable: &[Vec<bool>],
     statuses: &[DependencyStatus],
+    from_corpus: &[bool],
+    supplied: bool,
 ) -> Option<(usize, &'static str)> {
     match destination {
         Destination::Unsupported => None,
         Destination::Unopened => Some((
             3,
-            "Abhängigkeit noch nicht als Textpuffer geöffnet (vorläufig)",
+            if supplied {
+                "Abhängigkeit nicht in beobachteten Quellen vorhanden (vorläufig)"
+            } else {
+                "Abhängigkeit noch nicht als Textpuffer geöffnet (vorläufig)"
+            },
         )),
         Destination::Ambiguous => Some((
             1,
-            "Mehrdeutige geöffnete Abhängigkeit (Datei, Ordnermodul oder URI-Alias)",
+            if supplied {
+                "Mehrdeutige beobachtete Abhängigkeit (Datei, Ordnermodul oder URI-Alias)"
+            } else {
+                "Mehrdeutige geöffnete Abhängigkeit (Datei, Ordnermodul oder URI-Alias)"
+            },
         )),
         Destination::EscapesRoot => Some((
             1,
             "Relativer Import verlässt die gewählte logische Projektwurzel",
         )),
-        Destination::Open(to) if reachable[to][from] => {
-            Some((1, "Zyklischer Import zwischen geöffneten Textpuffern"))
-        }
+        Destination::Open(to) if reachable[to][from] => Some((
+            1,
+            if supplied {
+                "Zyklischer Import zwischen beobachteten Quellen"
+            } else {
+                "Zyklischer Import zwischen geöffneten Textpuffern"
+            },
+        )),
         Destination::Open(to) => match statuses[to] {
             DependencyStatus::Parsed => None,
             DependencyStatus::Pending => Some((
                 3,
-                "Geöffnete Abhängigkeit noch nicht vollständig analysierbar (vorläufig)",
+                if from_corpus[to] {
+                    "Bereitgestellte Abhängigkeit noch nicht vollständig analysierbar (vorläufig)"
+                } else {
+                    "Geöffnete Abhängigkeit noch nicht vollständig analysierbar (vorläufig)"
+                },
             )),
             DependencyStatus::Error => Some((
                 1,
-                "Geöffnete Abhängigkeit enthält vorläufig erkannte Fehler",
+                if from_corpus[to] {
+                    "Bereitgestellte Abhängigkeit enthält vorläufig erkannte Fehler"
+                } else {
+                    "Geöffnete Abhängigkeit enthält vorläufig erkannte Fehler"
+                },
             )),
         },
     }
@@ -323,25 +349,65 @@ pub(super) struct Publication<'a> {
     pub diagnostics: Vec<String>,
 }
 
+/// Already supplied snapshots for a pure diagnostic graph. This is not a
+/// source acquisition capability; a caller must establish authority before
+/// providing any actual project source. No editor version is attributed.
+struct CorpusSource<'a> {
+    uri: &'a str,
+    text: &'a str,
+}
+
 impl Roots {
     pub(super) fn analyze_root<'a>(
         &self,
         root: usize,
         docs: &'a Documents,
     ) -> Vec<Publication<'a>> {
-        let nodes: Vec<_> = docs
+        // The live server intentionally acquires no unopened source.
+        self.analyze_root_with_corpus(root, docs, &[])
+    }
+
+    fn analyze_root_with_corpus<'a>(
+        &self,
+        root: usize,
+        docs: &'a Documents,
+        corpus: &[CorpusSource<'a>],
+    ) -> Vec<Publication<'a>> {
+        let mut nodes: Vec<_> = docs
             .iter()
             .filter_map(|(uri, version, text)| {
                 let (selected, path) = self.document_path(uri)?;
                 (selected == root).then(|| Node {
-                    uri,
-                    version,
+                    editor: Some((uri, version)),
                     text,
                     path,
                     analysis: text.map(analysis::snapshot),
                 })
             })
             .collect();
+        // Keep all-or-none admission, even if some offered paths would
+        // later be filtered. Every observed editor identity (including
+        // unavailable aliases) wins over supplied snapshots. Distinct
+        // supplied aliases remain distinct candidates, never coalesced.
+        let observed = nodes.len();
+        if corpus.len() <= document::MAX_DOCS.saturating_sub(observed) {
+            for source in corpus {
+                let Some((selected, path)) = self.document_path(source.uri) else {
+                    continue;
+                };
+                if selected != root || nodes[..observed].iter().any(|node| node.path == path) {
+                    continue;
+                }
+                let text = document::valid(source.text).then_some(source.text);
+                nodes.push(Node {
+                    editor: None,
+                    text,
+                    path,
+                    analysis: text.map(analysis::snapshot),
+                });
+            }
+        }
+        let supplied = nodes.len() != observed;
         let edge_count: usize = nodes
             .iter()
             .map(|node| node.analysis.as_ref().map_or(0, |a| a.imports.len()))
@@ -349,7 +415,8 @@ impl Roots {
         if edge_count > MAX_EDGES {
             return nodes
                 .into_iter()
-                .map(|node| {
+                .filter_map(|node| {
+                    let (uri, version) = node.editor?;
                     let mut diagnostics = node.analysis.map_or_else(Vec::new, |a| a.diagnostics);
                     if let Some(text) = node.text {
                         diagnostics.push(analysis::diagnostic(
@@ -359,11 +426,11 @@ impl Roots {
                             "Vorläufige Abhängigkeitsanalyse wegen Graphumfang begrenzt",
                         ));
                     }
-                    Publication {
-                        uri: node.uri,
-                        version: node.version,
+                    Some(Publication {
+                        uri,
+                        version,
                         diagnostics,
-                    }
+                    })
                 })
                 .collect();
         }
@@ -386,18 +453,25 @@ impl Roots {
             .collect();
         let reachable = reachability(&edges);
         let statuses = statuses(&nodes, &edges, &reachable);
+        let from_corpus: Vec<_> = nodes.iter().map(|node| node.editor.is_none()).collect();
         nodes
             .into_iter()
             .zip(edges)
             .enumerate()
-            .map(|(from, (node, list))| {
+            .filter_map(|(from, (node, list))| {
+                let (uri, version) = node.editor?;
                 let mut diagnostics = node.analysis.map_or_else(Vec::new, |a| a.diagnostics);
                 if let Some(text) = node.text {
                     let mut emitted = 0;
                     for edge in list {
-                        if let Some((severity, message)) =
-                            import_message(from, edge.destination, &reachable, &statuses)
-                        {
+                        if let Some((severity, message)) = import_message(
+                            from,
+                            edge.destination,
+                            &reachable,
+                            &statuses,
+                            &from_corpus,
+                            supplied,
+                        ) {
                             if emitted == MAX_GRAPH_DIAGNOSTICS {
                                 diagnostics.push(analysis::diagnostic(
                                     text,
@@ -413,11 +487,11 @@ impl Roots {
                         }
                     }
                 }
-                Publication {
-                    uri: node.uri,
-                    version: node.version,
+                Some(Publication {
+                    uri,
+                    version,
                     diagnostics,
-                }
+                })
             })
             .collect()
     }
@@ -484,5 +558,234 @@ mod tests {
         ] {
             assert_eq!(roots.root_for_uri(uri), None, "{uri}");
         }
+    }
+}
+
+#[cfg(test)]
+mod corpus_tests {
+    use super::super::quote;
+    use super::*;
+    use phos::json_mini::parse_json_strict;
+
+    const A: &str = "file:///project/a.phos";
+    const B: &str = "file:///project/b.phos";
+    const C: &str = "file:///project/c.phos";
+    const VALID_B: &str = "import .c\ndef helper() -> Int:\n    return 17\n";
+    const VALID_C: &str = "def leaf() -> Int:\n    return 42\n";
+    const INVALID: &str = "def editing(\n";
+
+    fn roots() -> Roots {
+        Roots::from_initialize(&parse_json_strict(r#"{"workspaceFolders":[{"uri":"file:///project"},{"uri":"file:///project/nested"},{"uri":"file:///other"}]}"#).unwrap())
+    }
+
+    fn opened(docs: &mut Documents, uri: &str, version: u32, text: &str) {
+        let params = parse_json_strict(&format!(
+            r#"{{"textDocument":{{"uri":{},"version":{version},"text":{}}}}}"#,
+            quote(uri),
+            quote(text)
+        ))
+        .unwrap();
+        assert!(docs.open(&params).is_some());
+    }
+
+    fn changed(docs: &mut Documents, uri: &str, version: u32, edits: &str) {
+        let params = parse_json_strict(&format!(
+            r#"{{"textDocument":{{"uri":{},"version":{version}}},"contentChanges":{edits}}}"#,
+            quote(uri)
+        ))
+        .unwrap();
+        assert!(docs.change(&params).is_some());
+    }
+
+    fn closed(docs: &mut Documents, uri: &str) {
+        let params =
+            parse_json_strict(&format!(r#"{{"textDocument":{{"uri":{}}}}}"#, quote(uri))).unwrap();
+        assert!(docs.close(&params).is_some());
+    }
+
+    fn diagnostic_for<'a>(
+        publications: &'a [Publication<'a>],
+        uri: &str,
+        version: i32,
+    ) -> Vec<i32> {
+        let found: Vec<_> = publications
+            .iter()
+            .filter(|publication| publication.uri == uri)
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].version, version);
+        found[0]
+            .diagnostics
+            .iter()
+            .map(|entry| {
+                let item = parse_json_strict(entry).unwrap();
+                document::integer(item.get("severity").unwrap()).unwrap()
+            })
+            .filter(|severity| *severity != 2)
+            .collect()
+    }
+
+    #[test]
+    fn supplied_transitive_sources_are_never_published_or_preferred_to_editor_versions() {
+        let roots = roots();
+        let root = roots.root_for_uri(A).unwrap();
+        let mut docs = Documents::default();
+        opened(&mut docs, A, 11, "import .b\ndef main():\n    print(0)\n");
+        let valid = [
+            CorpusSource {
+                uri: B,
+                text: VALID_B,
+            },
+            CorpusSource {
+                uri: C,
+                text: VALID_C,
+            },
+        ];
+        let invalid = [
+            CorpusSource {
+                uri: B,
+                text: VALID_B,
+            },
+            CorpusSource {
+                uri: C,
+                text: INVALID,
+            },
+        ];
+        let original = roots.analyze_root(root, &docs);
+        assert_eq!(diagnostic_for(&original, A, 11), vec![3]);
+        assert!(original[0].diagnostics[0].contains("Textpuffer geöffnet"));
+        let checked = roots.analyze_root_with_corpus(root, &docs, &valid);
+        assert_eq!(checked.len(), 1);
+        assert!(diagnostic_for(&checked, A, 11).is_empty());
+        let checked = roots.analyze_root_with_corpus(root, &docs, &invalid);
+        assert_eq!(checked.len(), 1);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![1]);
+        // Alternate spelling is still an observed decoded identity. Its
+        // current coherent/unavailable editor version must always win.
+        let alias = "file:///project/%63.phos";
+        opened(&mut docs, alias, 23, VALID_C);
+        let checked = roots.analyze_root_with_corpus(root, &docs, &invalid);
+        assert_eq!(checked.len(), 2);
+        assert!(diagnostic_for(&checked, A, 11).is_empty());
+        assert!(diagnostic_for(&checked, alias, 23).is_empty());
+        changed(
+            &mut docs,
+            alias,
+            24,
+            &format!(r#"[{{"text":{}}}]"#, quote(INVALID)),
+        );
+        let checked = roots.analyze_root_with_corpus(root, &docs, &valid);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![1]);
+        assert_eq!(diagnostic_for(&checked, alias, 24), vec![1]);
+        changed(&mut docs, alias, 25, "[]");
+        let checked = roots.analyze_root_with_corpus(root, &docs, &valid);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![3]);
+        assert!(diagnostic_for(&checked, alias, 25).is_empty());
+        closed(&mut docs, alias);
+        let checked = roots.analyze_root_with_corpus(root, &docs, &valid);
+        assert_eq!(checked.len(), 1);
+        assert!(diagnostic_for(&checked, A, 11).is_empty());
+        assert_eq!(docs.iter().count(), 1);
+        assert_eq!(
+            diagnostic_for(&roots.analyze_root(root, &docs), A, 11),
+            vec![3]
+        );
+    }
+
+    #[test]
+    fn supplied_cycle_and_graph_limit_publish_only_observed_editor() {
+        let roots = roots();
+        let root = roots.root_for_uri(A).unwrap();
+        let mut docs = Documents::default();
+        opened(&mut docs, A, 11, "import .b\ndef main():\n    print(0)\n");
+        let cycle = [CorpusSource {
+            uri: B,
+            text: "import .a\ndef helper():\n    print(1)\n",
+        }];
+        let checked = roots.analyze_root_with_corpus(root, &docs, &cycle);
+        assert_eq!(checked.len(), 1);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![1]);
+        assert!(checked[0].diagnostics[0].contains("Zyklischer Import"));
+
+        let paths: Vec<_> = (0..document::MAX_DOCS - 1)
+            .map(|n| format!("file:///project/note{n}.phos"))
+            .collect();
+        let text = (0..9)
+            .map(|n| format!("import .leaf{n}\n"))
+            .collect::<String>();
+        let corpus: Vec<_> = paths
+            .iter()
+            .map(|uri| CorpusSource { uri, text: &text })
+            .collect();
+        let checked = roots.analyze_root_with_corpus(root, &docs, &corpus);
+        assert_eq!(checked.len(), 1);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![3]);
+        assert!(checked[0].diagnostics[0].contains("Graphumfang"));
+        assert_eq!(docs.iter().count(), 1);
+    }
+
+    #[test]
+    fn supplied_sources_count_identity_root_and_text_limits_are_conservative() {
+        let roots = roots();
+        let root = roots.root_for_uri(A).unwrap();
+        let mut docs = Documents::default();
+        opened(&mut docs, A, 11, "import .b\ndef main():\n    print(0)\n");
+        for alternatives in [
+            [B, B],
+            [B, "file:///project/%62.phos"],
+            [B, "file:///project/b/__init__.phos"],
+        ] {
+            let corpus = alternatives.map(|uri| CorpusSource { uri, text: VALID_C });
+            let checked = roots.analyze_root_with_corpus(root, &docs, &corpus);
+            assert_eq!(checked.len(), 1);
+            assert_eq!(diagnostic_for(&checked, A, 11), vec![1]);
+            assert!(checked[0].diagnostics[0].contains("beobachtete Abhängigkeit"));
+        }
+        let large = "# note\n".repeat(document::MAX_TEXT);
+        for text in [large.as_str(), "def bad():\r    print(0)"] {
+            let checked =
+                roots.analyze_root_with_corpus(root, &docs, &[CorpusSource { uri: B, text }]);
+            assert_eq!(diagnostic_for(&checked, A, 11), vec![3]);
+        }
+        for uri in [
+            "file:///project/nested/b.phos",
+            "file:///other/b.phos",
+            "file:///project/%2e%2e/b.phos",
+            "file:///project/b.txt",
+        ] {
+            let checked =
+                roots.analyze_root_with_corpus(root, &docs, &[CorpusSource { uri, text: VALID_C }]);
+            assert_eq!(diagnostic_for(&checked, A, 11), vec![3]);
+        }
+        let paths: Vec<_> = (0..document::MAX_DOCS - 1)
+            .map(|n| format!("file:///project/note{n}.phos"))
+            .collect();
+        let mut corpus = vec![CorpusSource {
+            uri: B,
+            text: VALID_C,
+        }];
+        for uri in &paths[..paths.len() - 1] {
+            corpus.push(CorpusSource { uri, text: VALID_C });
+        }
+        assert_eq!(corpus.len() + docs.iter().count(), document::MAX_DOCS);
+        let checked = roots.analyze_root_with_corpus(root, &docs, &corpus);
+        assert_eq!(checked.len(), 1);
+        assert!(diagnostic_for(&checked, A, 11).is_empty());
+        corpus.push(CorpusSource {
+            uri: paths.last().unwrap(),
+            text: VALID_C,
+        });
+        let checked = roots.analyze_root_with_corpus(root, &docs, &corpus);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![3]);
+        assert!(checked[0].diagnostics[0].contains("Textpuffer geöffnet"));
+        // Over-budget even if excess entries are invalid/outside: no admission.
+        let too_many = (0..document::MAX_DOCS)
+            .map(|_| CorpusSource {
+                uri: "file:///other/no.phos",
+                text: VALID_C,
+            })
+            .collect::<Vec<_>>();
+        let checked = roots.analyze_root_with_corpus(root, &docs, &too_many);
+        assert_eq!(diagnostic_for(&checked, A, 11), vec![3]);
     }
 }

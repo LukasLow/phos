@@ -2,7 +2,7 @@ use phos::json_mini::JsonValue;
 use std::collections::BTreeMap;
 
 pub(super) const MAX_TEXT: usize = 64 * 1024;
-const MAX_DOCS: usize = 128;
+pub(super) const MAX_DOCS: usize = 128;
 const MAX_EDITS: usize = 128;
 const MAX_URI: usize = 4096;
 
@@ -30,7 +30,7 @@ pub(super) fn uri(value: &JsonValue) -> Option<&str> {
     (!uri.is_empty() && uri.len() <= MAX_URI).then_some(uri)
 }
 
-fn valid(text: &str) -> bool {
+pub(super) fn valid(text: &str) -> bool {
     text.len() <= MAX_TEXT
         && text
             .bytes()
