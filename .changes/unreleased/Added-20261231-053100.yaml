@@ -1,0 +1,3 @@
+kind: Added
+body: Resolve automatic affected-test selection from a local origin/HEAD and explain the verified revision and selection counts.
+time: 2026-12-31T05:31:00Z

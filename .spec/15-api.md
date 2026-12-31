@@ -124,7 +124,14 @@ Quellgraphen einschränken. Der erste begrenzte Modus prüft nur kleine,
 reguläre lokale Projekte mit bereits versionierten Phos-Dateien.
 Bei strukturellen Änderungen, externen oder nicht eindeutig bestimmbaren
 Eingaben sowie fehlenden Git-Daten bleibt der vollständige gewählte Umfang
-erhalten. `--list --explain` zeigt Auswahlentscheidungen auf stderr;
+erhalten. `--since auto` nutzt ausschließlich den vorhandenen lokalen symbolischen
+Remote-Tracking-Verweis `refs/remotes/origin/HEAD`. Weder ein Branchname wird
+geraten noch wird ein Fetch ausgelöst. Fehlt der Verweis, ist er nicht eindeutig
+oder wird eine CI-Umgebung erkannt, bleibt der vollständige gewählte Umfang
+(erforderlichen Namensfilter eingeschlossen) erhalten. CI-Ereignisdaten werden
+noch nicht ausgewertet. `--list --explain` zeigt auf stderr den aufgelösten
+Basis-Commit, den gemeinsamen Vorfahren, die Anzahl geänderter Pfade, die
+Anzahl ausgewählter Tests im gefilterten Umfang und die Auswahlentscheidungen;
 die stabilen Test-IDs bleiben auf stdout. Die Auswahl ist keine atomare
 Momentaufnahme eines gleichzeitig bearbeiteten Projekts.
 

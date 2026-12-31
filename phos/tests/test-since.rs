@@ -180,3 +180,233 @@ fn affected_local_tests_keep_transitive_dependencies_filter_and_profile() {
         assert!(!invoke(args).status.success(), "{args:?}");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn automatic_affected_tests_use_only_local_symbolic_origin_head() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+
+    let p = Project::new("test-since-auto");
+    let local = Project::new("test-since-auto-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let commit = |message: &str| {
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ]);
+        git(&["rev-parse", "HEAD"])
+    };
+    p.write("helper.phos", "def number() -> Int:\n    return 1\n");
+    p.write(
+        "affected.phos",
+        "from .helper import number\ntest \"affected\":\n    assert number() == 2\n",
+    );
+    p.write("unrelated.phos", "test \"unrelated\":\n    assert false\n");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    let base = commit("base");
+    p.write("helper.phos", "def number() -> Int:\n    return 2\n");
+    git(&["add", "helper.phos"]);
+    let head = commit("change");
+    git(&["update-ref", "refs/remotes/origin/release", &base]);
+    git(&["update-ref", "refs/remotes/origin/main", &head]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/release",
+    ]);
+    // A literal ref named auto must not override the reserved automatic mode.
+    git(&["update-ref", "refs/heads/auto", &head]);
+    let invoke = |args: &[&str], vars: &[(&str, &str)]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        // deterministic local fixture even when the test itself runs on CI
+        for key in [
+            "CI",
+            "CONTINUOUS_INTEGRATION",
+            "TF_BUILD",
+            "JENKINS_URL",
+            "TEAMCITY_VERSION",
+            "BUILDKITE",
+            "TRAVIS",
+            "CIRCLECI",
+            "DRONE",
+            "APPVEYOR",
+            "GITLAB_CI",
+            "CODEBUILD_BUILD_ID",
+        ] {
+            cmd.env_remove(key);
+        }
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GITHUB_")
+                || key.to_string_lossy().starts_with("BITBUCKET_")
+                || key.to_string_lossy().starts_with("GIT_")
+            {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .envs(vars.iter().copied())
+            .arg("test")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let before = git(&["status", "--porcelain"]);
+    let before_refs = git(&["show-ref"]);
+    for profile in ["dev", "prod"] {
+        let listed = invoke(
+            &["-p", profile, "--list", "--since", "auto", "--explain"],
+            &[],
+        );
+        let stdout = String::from_utf8_lossy(&listed.stdout);
+        let stderr = String::from_utf8_lossy(&listed.stderr);
+        assert!(
+            listed.status.success()
+                && stdout.contains("affected.phos::affected#1")
+                && !stdout.contains("unrelated"),
+            "{listed:?}"
+        );
+        assert!(stderr.contains(&format!("(lokaler origin/HEAD) {base}; gemeinsamer Vorfahr {base}; 1 geänderte Pfade; 1 von 2 Tests ausgewählt.")), "{stderr}");
+        let filtered = invoke(
+            &[
+                "-p",
+                profile,
+                "--list",
+                "--since=auto",
+                "--filter",
+                "unrelated",
+                "--exact",
+                "--explain",
+            ],
+            &[],
+        );
+        assert!(
+            filtered.status.success() && filtered.stdout.is_empty(),
+            "{filtered:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&filtered.stderr).contains("0 von 1 Tests ausgewählt"),
+            "{filtered:?}"
+        );
+        let executed = invoke(&["-p", profile, "--since=auto", "--slowest", "1"], &[]);
+        assert!(executed.status.success(), "{executed:?}");
+        assert!(
+            String::from_utf8_lossy(&executed.stdout).contains("1 Tests, 0 fehlgeschlagen"),
+            "{executed:?}"
+        );
+        let ranking = String::from_utf8_lossy(&executed.stderr);
+        assert!(
+            ranking.contains("affected.phos::affected#1") && !ranking.contains("unrelated"),
+            "{ranking}"
+        );
+    }
+    assert_eq!(git(&["status", "--porcelain"]), before);
+    assert_eq!(git(&["show-ref"]), before_refs);
+    let full = |vars: &[(&str, &str)]| {
+        let result = invoke(&["--list", "--since=auto", "--explain"], vars);
+        assert!(result.status.success(), "{result:?}");
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stdout.contains("affected")
+                && stdout.contains("unrelated")
+                && stderr.contains("alle Tests im gewählten Umfang")
+                && !stderr.contains("gemeinsamer Vorfahr"),
+            "{result:?}"
+        );
+    };
+    full(&[("CI", "true")]);
+    full(&[("GITHUB_EVENT_NAME", "pull_request")]);
+    full(&[
+        ("GITHUB_EVENT_NAME", "unknown"),
+        ("GITHUB_EVENT_PATH", "/not/read"),
+    ]);
+    full(&[("GIT_CONFIG_COUNT", "0")]);
+    let explicit = invoke(&["--list", "--since", &base], &[("CI", "true")]);
+    assert!(
+        explicit.status.success()
+            && String::from_utf8_lossy(&explicit.stdout).contains("affected")
+            && !String::from_utf8_lossy(&explicit.stdout).contains("unrelated")
+            && explicit.stderr.is_empty(),
+        "{explicit:?}"
+    );
+    p.write("new.phos", "test \"new\":\n    assert true\n");
+    full(&[]);
+    fs::remove_file(p.0.join("new.phos")).unwrap();
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/heads/auto",
+    ]);
+    full(&[]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/missing",
+    ]);
+    full(&[]);
+    git(&[
+        "update-ref",
+        "--no-deref",
+        "refs/remotes/origin/HEAD",
+        &base,
+    ]);
+    full(&[]);
+    git(&["update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD"]);
+    full(&[]);
+
+    // A criss-cross graph has two equally valid merge bases. Build fixture
+    // commits with the same tree and different ancestry; no checkout needed.
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let make = |parents: &[&str], message: &str| {
+        let mut args = vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            &tree,
+            "-m",
+            message,
+        ];
+        for parent in parents {
+            args.extend(["-p", parent]);
+        }
+        git(&args)
+    };
+    let left = make(&[&head], "left");
+    let right = make(&[&head], "right");
+    let merge_left = make(&[&left, &right], "merge left");
+    let merge_right = make(&[&right, &left], "merge right");
+    git(&["update-ref", "HEAD", &merge_left]);
+    git(&["update-ref", "refs/remotes/origin/release", &merge_right]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/release",
+    ]);
+    assert_eq!(
+        git(&["merge-base", "--all", &merge_left, &merge_right])
+            .lines()
+            .count(),
+        2
+    );
+    full(&[]);
+}

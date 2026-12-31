@@ -12,7 +12,7 @@ mod since;
 #[path = "test_times.rs"]
 mod times;
 
-pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--since REF] [--explain] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
+pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--since REF|auto] [--explain] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
 
 Führt benannte Tests auf Dateiebene und in aktiven API-Blöcken aus. Der
 Standardpfad ist der aktuelle Ordner. Ein Datei- oder Ordnerpfad grenzt
@@ -38,8 +38,13 @@ Exit-Code 1, auch zusammen mit --list.
 --since REF prüft betroffene Tests seit dem gemeinsamen Git-Vorfahren
 mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
 kleine lokale Quellgraphen werden eingeschränkt. Bei Unsicherheit bleibt
-der gesamte gewählte Testumfang erhalten. --list --explain legt die
-Auswahlentscheidung zusätzlich auf stderr offen.
+der gesamte gewählte Testumfang erhalten. --since auto verwendet nur den
+lokal vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch.
+Bei erkannter CI-Umgebung oder fehlendem/eindeutig nicht auflösbarem
+origin/HEAD bleibt der vollständige gewählte Umfang erhalten. Es gibt
+keinen Fetch. --list --explain nennt den aufgelösten Commit, gemeinsamen
+Vorfahren, die Zahl geänderter Pfade und ausgewählter Tests sowie die
+Auswahlentscheidung auf stderr; stdout bleibt die ID-Liste.
 
 Jeder Test läuft als separates natives Programm mit deinen Rechten.
 Verwende nur vertrauenswürdige Projekte. --timeout MS begrenzt die Laufzeit
@@ -215,6 +220,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     return Err("Keine Tests entsprechen dem Namensfilter im gewählten Ziel".into());
                 }
                 if explain {
+                    eprintln!(
+                        "--since: Basis {}{}; gemeinsamer Vorfahr {}; {} geänderte Pfade; {} von {} Tests ausgewählt.",
+                        if selection.automatic {
+                            "(lokaler origin/HEAD) "
+                        } else {
+                            ""
+                        },
+                        selection.requested,
+                        selection.base,
+                        selection.changed_paths,
+                        selection.selected_tests,
+                        selection.scoped_tests,
+                    );
                     for (path, selected) in &selection.decisions {
                         eprintln!(
                             "{}: {}",

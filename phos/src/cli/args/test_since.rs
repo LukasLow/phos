@@ -34,6 +34,7 @@ struct Snapshot {
     base: String,
     head: String,
     requested: String,
+    automatic: bool,
     index: Tree,
     worktree: Vec<String>,
     changed: BTreeSet<PathBuf>,
@@ -43,6 +44,12 @@ pub(super) struct Selection {
     pub graphs: Vec<(PathBuf, PreparedTests)>,
     pub decisions: Vec<(PathBuf, bool)>,
     pub filter_matched: bool,
+    pub requested: String,
+    pub base: String,
+    pub automatic: bool,
+    pub changed_paths: usize,
+    pub scoped_tests: usize,
+    pub selected_tests: usize,
 }
 
 fn git(dir: &Path, args: &[&str], paths: &[PathBuf]) -> Result<Vec<u8>> {
@@ -120,6 +127,60 @@ fn revision(dir: &Path, rev: &str) -> Result<String> {
     )?)?;
     oid(&value)?;
     Ok(value)
+}
+
+// Local-only automatic basis. A CI checkout may have a different actual PR
+// base; until event metadata is supported, never guess its integration branch.
+fn ci_indicator(key: &str) -> bool {
+    matches!(
+        key,
+        "CI" | "CONTINUOUS_INTEGRATION"
+            | "TF_BUILD"
+            | "JENKINS_URL"
+            | "TEAMCITY_VERSION"
+            | "BUILDKITE"
+            | "TRAVIS"
+            | "CIRCLECI"
+            | "DRONE"
+            | "APPVEYOR"
+            | "GITLAB_CI"
+            | "CODEBUILD_BUILD_ID"
+    ) || key.starts_with("GITHUB_")
+        || key.starts_with("BITBUCKET_")
+}
+
+fn automatic_revision(root: &Path) -> Result<String> {
+    if std::env::vars_os().any(|(key, _)| ci_indicator(&key.to_string_lossy())) {
+        return Err(FALLBACK);
+    }
+    let target = one_line(&git(
+        root,
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        &[],
+    )?)?;
+    // Resolve only the terminal symbolic target in the local remote-tracking
+    // namespace. Reject a direct object, dangling/non-origin target, or unusual
+    // ref spelling; never consult a server or infer a default branch name.
+    let branch = target
+        .strip_prefix("refs/remotes/origin/")
+        .ok_or(FALLBACK)?;
+    if branch == "HEAD" || path_key(branch).is_err() {
+        return Err(FALLBACK);
+    }
+    git(root, &["check-ref-format", &target], &[])?;
+    let exact = one_line(&git(
+        root,
+        &["show-ref", "--verify", "--hash", &target],
+        &[],
+    )?)?;
+    oid(&exact)?;
+    // Remote-tracking references must directly identify a commit; no tag
+    // peeling or DWIM resolution via an identically spelled local ref.
+    let commit = revision(root, &exact)?;
+    if commit != exact {
+        return Err(FALLBACK);
+    }
+    Ok(commit)
 }
 
 fn path_key(value: &str) -> Result<PathBuf> {
@@ -278,7 +339,12 @@ impl Snapshot {
         {
             return Err(FALLBACK);
         }
-        let requested = revision(&root, rev)?;
+        let automatic = rev == "auto";
+        let requested = if automatic {
+            automatic_revision(&root)?
+        } else {
+            revision(&root, rev)?
+        };
         let head = revision(&root, "HEAD")?;
         let base = one_line(&git(
             &root,
@@ -380,6 +446,7 @@ impl Snapshot {
             base,
             head,
             requested,
+            automatic,
             index,
             worktree,
             changed,
@@ -404,6 +471,12 @@ pub(super) fn select(
         graphs: Vec::new(),
         decisions: Vec::new(),
         filter_matched: false,
+        requested: snapshot.requested.clone(),
+        base: snapshot.base.clone(),
+        automatic: snapshot.automatic,
+        changed_paths: snapshot.changed.len(),
+        scoped_tests: 0,
+        selected_tests: 0,
     };
     let mut seen = HashSet::<TestId>::new();
     let mut retained = 0u64;
@@ -450,6 +523,12 @@ pub(super) fn select(
                 return Err(FALLBACK);
             }
             matched |= included;
+            if included {
+                result.scoped_tests = result.scoped_tests.checked_add(1).ok_or(FALLBACK)?;
+                if affected {
+                    result.selected_tests = result.selected_tests.checked_add(1).ok_or(FALLBACK)?;
+                }
+            }
         }
         result.filter_matched |= matched;
         result.decisions.push((path.clone(), affected && matched));
