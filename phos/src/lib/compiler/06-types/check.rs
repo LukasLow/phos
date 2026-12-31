@@ -1383,6 +1383,36 @@ impl<'a> BodyChecker<'a> {
         }
     }
 
+    // Only the explicit type and matching literal shape establish the element
+    // width. Never infer a width from an opaque element, sibling, or alias.
+    fn check_explicit_list_literal_shift_context(
+        &self,
+        value: &Expr,
+        expected_ty: &TypeExpr,
+    ) -> Result<(), PhosError> {
+        let (Expr::List(items, _), TypeExpr::Named { path, args, .. }) = (value, expected_ty)
+        else {
+            return Ok(());
+        };
+        if !matches!(path.as_slice(), [name] if matches!(name.as_str(), "List" | "list")) {
+            return Ok(());
+        }
+        let [element] = args.as_slice() else {
+            return Ok(());
+        };
+        let width = crate::data_types_check::declared_integer_width(element);
+        for item in items {
+            if let Some(width) = width {
+                if crate::data_types_check::integer_literal_tree(item) {
+                    self.check_shift_context(item, width)?;
+                }
+            } else if matches!(item, Expr::List(_, _)) {
+                self.check_explicit_list_literal_shift_context(item, element)?;
+            }
+        }
+        Ok(())
+    }
+
     fn check_direct_shift_arguments(
         &self,
         callee: &Expr,
@@ -1580,6 +1610,8 @@ impl<'a> BodyChecker<'a> {
                         crate::data_types_check::declared_integer_width(expected_ty)
                     {
                         self.check_shift_context(value, width)?;
+                    } else if !self.in_object_entries && !self.in_with_entries {
+                        self.check_explicit_list_literal_shift_context(value, expected_ty)?;
                     }
                 }
                 self.check_expr(value, facts)?;

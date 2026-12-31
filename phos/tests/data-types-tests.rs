@@ -902,3 +902,57 @@ def main():
         }
     }
 }
+
+#[test]
+fn literal_shifts_respect_explicit_local_list_literal_elements() {
+    let p = Project::new();
+    for (ty, value, token) in [
+        ("List[U8]", "[1 << 8]", "8"),
+        ("List[U8]", "[1 >> 8]", "8"),
+        ("List[List[U8]]", "[[1 << 8]]", "8"),
+        ("List[U8]", "[(1 << 8) | 1]", "8"),
+        ("List[U8]", "[1 >> -1]", "-1"),
+        ("List[U128]", "[1 << 128]", "128"),
+    ] {
+        rejects_literal_shift(
+            &p,
+            &format!(
+                "def unused():\n    values {ty} := {value}\n    print(values)\n\ndef main():\n    print(0)\n"
+            ),
+            2,
+            token,
+        );
+    }
+    p.both(
+        r#"def main():
+    narrow List[U8] := [1 << 7, 128 >> 7]
+    wide List[U128] := [1 << 127, 170141183460469231731687303715884105728 >> 127]
+    nested List[List[U8]] := [[1 << 7], [128 >> 7]]
+    empty List[U8] := []
+    print(narrow)
+    print(wide)
+    print(nested)
+    print(len(empty))
+"#,
+        "[128, 1]\n[170141183460469231731687303715884105728, 1]\n[[128], [1]]\n0\n",
+    );
+}
+
+#[test]
+fn explicit_list_opaque_value_retains_dynamic_shift_guard() {
+    let p = Project::new();
+    let source = r#"def small_value() -> U8:
+    print("left")
+    return 1
+
+def main():
+    values List[U8] := [small_value() << 128]
+    print(values)
+"#;
+    for prod in [false, true] {
+        let out = p.run(source, prod);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "left\n");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
+    }
+}
