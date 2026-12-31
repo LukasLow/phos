@@ -3253,7 +3253,10 @@ fn lsp_semantic_tokens_use_exact_categories_and_current_rooted_text() {
             .map(|v| v.as_u64().unwrap())
             .collect::<Vec<_>>();
         let (mut row, mut start) = (0, 0);
-        data.chunks_exact(5)
+        let (tokens, remainder) = data.as_chunks::<5>();
+        assert!(remainder.is_empty());
+        tokens
+            .iter()
             .map(|d| {
                 row += d[0];
                 start = if d[0] == 0 { start + d[1] } else { d[1] };
