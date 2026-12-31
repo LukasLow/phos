@@ -27,6 +27,7 @@ enum Module {
         // The selected entry is part of dependency identity, including when
         // the dependency alias selects a specific file in a shared directory.
         entry: Option<PathBuf>,
+        context: Option<String>,
     },
     Std(PathBuf),
     Core,
@@ -36,6 +37,7 @@ enum Module {
     },
     Unresolved {
         owner: PathBuf,
+        context: Option<String>,
         name: String,
         dep: Dependency,
     },
@@ -52,7 +54,7 @@ impl Package {
         Ok(Self { manifest, deps })
     }
 
-    fn external(&self, name: &str) -> Module {
+    fn external(&self, name: &str, context: Option<&String>) -> Module {
         let root = &self.manifest.root_dir;
         let dep = self.deps.get(name).cloned().unwrap_or_default();
         if !dep.path.is_empty() {
@@ -66,6 +68,7 @@ impl Package {
                     root,
                     entry: Some(file.clone()),
                     file,
+                    context: context.cloned(),
                 };
             }
         }
@@ -79,6 +82,7 @@ impl Package {
         }
         Module::Unresolved {
             owner: root.clone(),
+            context: context.cloned(),
             name: name.into(),
             dep,
         }
@@ -103,11 +107,13 @@ fn imports(file: &Path, ctx: &BuildContext) -> Result<Vec<ModulePath>, CompileEr
 }
 
 type Links = BTreeSet<(Module, String)>;
+// A Git package's logical context is independent of its storage directory.
+type PackageKey = (PathBuf, Option<String>);
 
 struct Reader<'a> {
     ctx: &'a BuildContext,
-    resolved: BTreeMap<(PathBuf, String), Module>,
-    packages: BTreeMap<PathBuf, Package>,
+    resolved: BTreeMap<(PackageKey, String), Module>,
+    packages: BTreeMap<PackageKey, Package>,
     root_dir: PathBuf,
     std_names: HashSet<String>,
     std_dir: PathBuf,
@@ -115,24 +121,31 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn links(&mut self, module: &Module, local_only: bool) -> Result<Links, CompileError> {
-        let (root, file, entry) = match module {
-            Module::File { root, file, entry } => (root, file, entry.as_ref()),
-            Module::Std(file) => (&self.std_dir, file, None),
+        let (root, file, entry, context) = match module {
+            Module::File {
+                root,
+                file,
+                entry,
+                context,
+            } => (root, file, entry.as_ref(), context.as_ref()),
+            Module::Std(file) => (&self.std_dir, file, None, None),
             _ => return Ok(Links::new()),
         };
-        if !self.packages.contains_key(root) {
+        let owner_key = (root.clone(), context.cloned());
+        if !self.packages.contains_key(&owner_key) {
             let manifest =
                 parse_manifest(&root.join("phos.toml")).map_err(CompileError::Frontend)?;
-            self.packages.insert(root.clone(), Package::load(manifest)?);
+            self.packages
+                .insert(owner_key.clone(), Package::load(manifest)?);
         }
-        let pkg = &self.packages[root];
+        let pkg = &self.packages[&owner_key];
         let mut links = Links::new();
         for path in imports(file, self.ctx)? {
             let label = path.display_str();
             let target = if let Some(name) = &path.root
                 && name != &pkg.manifest.name
             {
-                let key = (root.clone(), name.clone());
+                let key = (owner_key.clone(), name.clone());
                 if !pkg.deps.contains_key(name) && !self.resolved.contains_key(&key) {
                     return Err(super::unknown_root(
                         name,
@@ -147,12 +160,18 @@ impl Reader<'_> {
                     .resolved
                     .get(&key)
                     .cloned()
-                    .unwrap_or_else(|| pkg.external(name));
+                    .unwrap_or_else(|| pkg.external(name, context));
                 // Keep the entry selected by the dependency alias even when
                 // the import itself selects a submodule. Edges returning to
                 // the graph's root retain its existing local node identity.
-                if let Module::File { root, entry, .. } = &mut target
+                if let Module::File {
+                    root,
+                    entry,
+                    context,
+                    ..
+                } = &mut target
                     && root == &self.root_dir
+                    && context.is_none()
                 {
                     *entry = None;
                 }
@@ -187,6 +206,7 @@ impl Reader<'_> {
                             root: root.clone(),
                             file: entry.clone(),
                             entry: Some(entry.clone()),
+                            context: context.cloned(),
                         },
                         label,
                     ));
@@ -214,6 +234,7 @@ impl Reader<'_> {
                         root: root.clone(),
                         file: file_path,
                         entry: entry.cloned(),
+                        context: context.cloned(),
                     },
                 }
             };
@@ -248,6 +269,7 @@ impl Reader<'_> {
                         root: root.into(),
                         file: path,
                         entry: None,
+                        context: None,
                     };
                     for (target, label) in self.links(&module, true)? {
                         index
@@ -304,19 +326,22 @@ pub fn render(
         std_names: available_std_packages(&std_dir),
         packages: BTreeMap::from([
             (
-                std_dir,
+                (std_dir, None),
                 Package {
                     manifest: std_manifest,
                     deps: BTreeMap::new(),
                 },
             ),
-            (root.clone(), Package::load(manifest)?),
+            ((root.clone(), None), Package::load(manifest)?),
         ]),
     };
     if let Some(g) = cached {
         for owner in std::iter::once(&g.root).chain(g.edges.values()) {
-            let dir = &owner.manifest.root_dir;
-            if !reader.packages.contains_key(dir) {
+            let key = (
+                owner.manifest.root_dir.clone(),
+                owner.logical_git_context().map(str::to_owned),
+            );
+            if !reader.packages.contains_key(&key) {
                 let pkg = if owner.manifest.manifest_path.exists() {
                     Package::load(owner.manifest.clone())?
                 } else {
@@ -325,16 +350,17 @@ pub fn render(
                         deps: BTreeMap::new(),
                     }
                 };
-                reader.packages.insert(dir.clone(), pkg);
+                reader.packages.insert(key.clone(), pkg);
             }
             for ((prefix, alias), dep) in &g.edges {
                 if prefix == &owner.prefix {
                     reader.resolved.insert(
-                        (dir.clone(), alias.clone()),
+                        (key.clone(), alias.clone()),
                         Module::File {
                             root: dep.manifest.root_dir.clone(),
                             file: dep.entry.clone(),
                             entry: Some(dep.entry.clone()),
+                            context: dep.logical_git_context().map(str::to_owned),
                         },
                     );
                 }
@@ -350,6 +376,7 @@ pub fn render(
         root: root.clone(),
         file,
         entry: None,
+        context: None,
     };
     let mut ids = BTreeMap::from([(start.clone(), 0)]);
     let mut nodes = vec![Node {

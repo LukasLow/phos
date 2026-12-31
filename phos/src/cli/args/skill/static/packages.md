@@ -88,8 +88,12 @@ client = "."
 
 Git verwendet HTTPS. Symlinks und Submodule werden abgelehnt. Die
 angeforderte Quelle bleibt auch nach einer Weiterleitung die Paketidentität.
-Phos speichert die Quellen unter `$PHOS_HOME/cache/packages`. Standardmäßig
-ist `PHOS_HOME` das Verzeichnis `~/.phos`.
+Phos speichert die Quellen unter `$PHOS_HOME/cache/packages`. Git-Pakete aus
+derselben angeforderten Repository-Quelle und exakt demselben Commit teilen
+einen Quellbaum. Paketidentität, Alias, Version und Lockfile-Pin bleiben
+getrennt, auch für relative Pfadabhängigkeiten im Git-Paket. Bestehende
+fixierte Paketkopien bleiben ohne Migration nutzbar. Andere Commits teilen
+keinen Quellbaum. Standardmäßig ist `PHOS_HOME` das Verzeichnis `~/.phos`.
 
 Ab Version 1 teilen sich Anforderungen derselben Hauptversion die höchste
 angeforderte Version. Bei `0.y.z` mit positivem `y` gilt das je `y`, bei

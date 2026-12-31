@@ -1,5 +1,5 @@
 use super::{Hit, Options, Source, manifest, symbols};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -98,7 +98,7 @@ fn dependency_dir(root: &Path, base: &Path, path: &Path) -> Result<PathBuf, Stri
     Ok(dir)
 }
 
-type Libraries = BTreeMap<PathBuf, String>;
+type Libraries = BTreeMap<(PathBuf, Option<String>), String>;
 
 fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
     let mut libs = Libraries::new();
@@ -109,21 +109,24 @@ fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
             // Consult the lockfile only when a non-path dependency occurs.
             let mut offline = None;
             manifest::read(&text, |alias, value| {
-                let dir = if let Some(value) = value {
-                    dependency_dir(root, root, Path::new(value))?
+                let (dir, context) = if let Some(value) = value {
+                    (dependency_dir(root, root, Path::new(value))?, None)
                 } else {
                     let entries = offline.get_or_insert_with(|| {
-                        phos::packages::offline_entries(&path).unwrap_or_default()
+                        phos::packages::offline_entries_with_identity(&path).unwrap_or_default()
                     });
-                    let parent = entries
-                        .get(&alias)
-                        .and_then(|p| p.parent())
-                        .ok_or_else(|| {
-                            format!("{alias} nicht lokal aufgelöst, ggf. --dep verwenden")
-                        })?;
-                    dependency_dir(root, root, parent)?
+                    let entry = entries.get(&alias).ok_or_else(|| {
+                        format!("{alias} nicht lokal aufgelöst, ggf. --dep verwenden")
+                    })?;
+                    let parent = entry.path.parent().ok_or_else(|| {
+                        format!("{alias} nicht lokal aufgelöst, ggf. --dep verwenden")
+                    })?;
+                    (
+                        dependency_dir(root, root, parent)?,
+                        entry.git_context.clone(),
+                    )
                 };
-                libs.entry(dir).or_insert(alias);
+                libs.entry((dir, context)).or_insert(alias);
                 Ok(())
             })?;
         }
@@ -141,7 +144,9 @@ fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
                 .ok_or("Abhängigkeit ohne Namen")?
                 .to_string_lossy()
                 .into_owned();
-            libs.entry(dir).or_insert(name);
+            if !libs.keys().any(|(path, _)| path == &dir) {
+                libs.entry((dir, None)).or_insert(name);
+            }
         }
     }
     Ok(libs)
@@ -151,7 +156,7 @@ fn walk(
     root: &Path,
     source: Source,
     alias: &str,
-    excluded: &Libraries,
+    excluded: &BTreeSet<PathBuf>,
     add: &mut impl FnMut(Hit),
 ) -> Result<(), String> {
     let packages =
@@ -184,7 +189,7 @@ fn walk(
                 if !name.starts_with('.')
                     && !matches!(&*name, "target" | "node_modules")
                     && !path.ends_with("vendor/phos")
-                    && !excluded.contains_key(&path)
+                    && !excluded.contains(&path)
                 {
                     dirs.push(path);
                 }
@@ -280,17 +285,28 @@ pub(super) fn search(opts: &Options<'_>, mut add: impl FnMut(Hit)) -> Result<(),
             || std::env::var_os("PHOS_STDLIB").is_some_and(|s| !s.is_empty()))
     {
         let view = phos::embedded_stdlib::Inspection::open().map_err(|e| e.to_string())?;
-        walk(&view.root, Source::Stdlib, "", &Libraries::new(), &mut add)?;
+        walk(&view.root, Source::Stdlib, "", &BTreeSet::new(), &mut add)?;
         Some(view)
     } else {
         None
     };
     if opts.wants(Source::Project) || opts.wants(Source::Deps) {
         let root = project_root(opts.root)?;
-        let mut libs = dependencies(&root, &opts.deps)?;
+        let libs = dependencies(&root, &opts.deps)?;
+        let mut excluded = libs
+            .keys()
+            .map(|(path, _)| path.clone())
+            .collect::<BTreeSet<_>>();
         if opts.wants(Source::Deps) {
-            for (dir, alias) in &libs {
-                walk(dir, Source::Deps, alias, &libs, &mut add)?;
+            for ((dir, context), alias) in &libs {
+                // Separate Git origins used to have separate source trees. A
+                // shared tree must not hide a module route of another origin.
+                let dependency_excluded = libs
+                    .keys()
+                    .filter(|(_, other)| context.is_none() || other.is_none() || context == other)
+                    .map(|(path, _)| path.clone())
+                    .collect();
+                walk(dir, Source::Deps, alias, &dependency_excluded, &mut add)?;
             }
         }
         if opts.wants(Source::Project) {
@@ -298,7 +314,7 @@ pub(super) fn search(opts: &Options<'_>, mut add: impl FnMut(Hit)) -> Result<(),
             if let Some(view) = view
                 && let Ok(dir) = view.root.canonicalize()
             {
-                libs.insert(dir, String::new());
+                excluded.insert(dir);
             }
             let manifest = root.join("phos.toml");
             let project = manifest
@@ -308,7 +324,7 @@ pub(super) fn search(opts: &Options<'_>, mut add: impl FnMut(Hit)) -> Result<(),
                 .and_then(|_| phos::manifest::parse_manifest(&manifest).ok())
                 .map(|m| m.name)
                 .unwrap_or_default();
-            walk(&root, Source::Project, &project, &libs, &mut add)?;
+            walk(&root, Source::Project, &project, &excluded, &mut add)?;
         }
     }
     Ok(())
@@ -380,7 +396,7 @@ path = "../lib"
         )
         .unwrap();
         let mut hits = vec![];
-        walk(&stdlib, Source::Stdlib, "", &Libraries::new(), &mut |h| {
+        walk(&stdlib, Source::Stdlib, "", &BTreeSet::new(), &mut |h| {
             hits.push(h.name)
         })
         .unwrap();

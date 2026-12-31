@@ -128,6 +128,11 @@ ohne Netzwerkzugriff. Für Git-Quellen ergänzt `phos mod get` das Manifest
 und fixiert Commits in `phos.lock`. `phos mod update ALIAS` wählt den
 neuesten stabilen Git-Tag, auch bei einer neuen Hauptversion.
 Manifest und Lockdatei gehören gemeinsam in die Versionsverwaltung.
+Git-Pakete aus derselben angeforderten Repository-Quelle und demselben
+fixierten Commit teilen einen Quellbaum im lokalen Cache. Paketname,
+Version, Alias und die Identität relativer Paketabhängigkeiten bleiben
+getrennt; unterschiedliche Commits bleiben getrennt. Bestehende exakt
+fixierte Paketkopien können weiterhin ohne Migration gelesen werden.
 `phos mod list` zeigt direkte Abhängigkeiten. `phos mod graph` zeigt aktive
 Importe des ausgewählten Ziels und Profils. `phos mod vendor` legt fixierte
 Git-Pakete unter `vendor/phos/` ab. Lokale Pfade bleiben bestehen.

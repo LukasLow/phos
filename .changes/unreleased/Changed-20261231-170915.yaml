@@ -1,0 +1,3 @@
+kind: Changed
+body: Share cached Git repository sources for packages pinned to the same repository and commit while preserving independent package and nested path identities.
+time: 2026-12-31T17:09:15Z

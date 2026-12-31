@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -62,6 +63,37 @@ pub(super) fn valid_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+// The exact requested repository is the cache identity, not a redirected
+// transport URL. Encode bytes without case folding or hash collisions.
+fn repository_base(cache: &Path, source: &str) -> PathBuf {
+    use std::fmt::Write;
+    let mut path = cache.join("packages").join(".repository-v1");
+    for chunk in source.as_bytes().chunks(60) {
+        let mut encoded = String::with_capacity(chunk.len() * 2);
+        for byte in chunk {
+            write!(encoded, "{byte:02x}").unwrap();
+        }
+        path.push(encoded);
+    }
+    path.join("commits")
+}
+
+fn owned_stage(base: &Path) -> Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let path = base.join(format!(
+            ".fetch-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match fs::create_dir(&path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 pub(super) fn snapshot(
     cache: &Path,
     id: &str,
@@ -70,21 +102,25 @@ pub(super) fn snapshot(
     offline: bool,
 ) -> Result<(String, PathBuf)> {
     let (source, name) = id.split_once('#').unwrap();
-    let base = cache
-        .join("packages")
-        .join(source)
-        .join(format!("{name}@v{v}"));
-    if let Some(sha) = pin
-        && base.join(sha).is_dir()
-    {
-        return Ok((sha.into(), base.join(sha).canonicalize()?));
+    let base = repository_base(cache, source);
+    if let Some(sha) = pin {
+        // New shared snapshots take precedence. Existing exact per-package
+        // snapshots remain a read-only fallback for pinned offline use.
+        let legacy = cache
+            .join("packages")
+            .join(source)
+            .join(format!("{name}@v{v}"));
+        for dir in [base.join(sha), legacy.join(sha)] {
+            if dir.is_dir() {
+                return Ok((sha.into(), dir.canonicalize()?));
+            }
+        }
     }
     if offline {
         return Err("Paket nicht im Cache".into());
     }
     fs::create_dir_all(&base)?;
-    let tmp = base.join(format!(".fetch-{}", std::process::id()));
-    fs::create_dir(&tmp)?;
+    let tmp = owned_stage(&base)?;
     let result = (|| {
         git(&tmp, &["init", "--bare", "--quiet"])?;
         let tag = format!("refs/tags/{name}@v{v}");

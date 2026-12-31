@@ -52,9 +52,12 @@ impl Fixture {
         self.tag(&format!("database@v{v}"))
     }
     fn call(&self, args: &[&str]) -> Output {
+        self.call_at(&self.0.0, args)
+    }
+    fn call_at(&self, project: &std::path::Path, args: &[&str]) -> Output {
         let dir = &self.0.0;
         Command::new(env!("CARGO_BIN_EXE_phos"))
-            .current_dir(dir)
+            .current_dir(project)
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -86,6 +89,52 @@ impl Fixture {
         fs::read_to_string(self.0.0.join(file)).unwrap()
     }
 }
+fn graph_target(graph: &phos::json_mini::JsonValue, from: u64, import: &str) -> u64 {
+    graph
+        .get("edges")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| {
+            edge.get("from").unwrap().as_u64() == Some(from)
+                && edge.get("import").unwrap().as_str() == Some(import)
+        })
+        .unwrap_or_else(|| panic!("missing graph edge {from} {import}"))
+        .get("to")
+        .unwrap()
+        .as_u64()
+        .unwrap()
+}
+
+fn shared_snapshots(cache: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut pending = vec![cache.join("packages/.repository-v1")];
+    let mut snapshots = Vec::new();
+    while let Some(dir) = pending.pop() {
+        if !dir.is_dir() {
+            continue;
+        }
+        if dir.file_name().unwrap() == "commits" {
+            snapshots.extend(
+                fs::read_dir(dir)
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| {
+                        p.is_dir() && !p.file_name().unwrap().to_string_lossy().starts_with('.')
+                    }),
+            );
+        } else {
+            pending.extend(
+                fs::read_dir(dir)
+                    .unwrap()
+                    .map(|e| e.unwrap().path())
+                    .filter(|p| p.is_dir()),
+            );
+        }
+    }
+    snapshots
+}
+
 #[test]
 fn scoped_aliases_versions_and_lock() {
     let f = Fixture::new("pkgs-graph");
@@ -115,10 +164,13 @@ fn scoped_aliases_versions_and_lock() {
     );
     assert!(f.read("phos.toml").contains("[deps] # keep"));
     let graph = f.ok(&["mod", "graph", "main.phos", "--json"]);
-    assert!(
-        graph.contains("database@v1.2.0") && !graph.contains("unresolved"),
-        "{graph}"
-    );
+    assert!(!graph.contains("unresolved"), "{graph}");
+    let graph = phos::json_mini::parse_json(&graph).unwrap();
+    let current = graph_target(&graph, 0, "\"database\"");
+    let old = graph_target(&graph, 0, "\"old\"");
+    let client = graph_target(&graph, 0, "\"client\"");
+    assert_ne!(current, old);
+    assert_eq!(graph_target(&graph, client, "\"database\""), old);
     f.ok(&["check", "main.phos"]);
     f.ok(&["build", "main.phos"]);
     assert_eq!(f.ok(&["run", "main.phos"]), "20 12 12\n");
@@ -251,6 +303,29 @@ fn identical_sources_keep_distinct_types() {
     let program = "import \"database\" as db\nimport \"old\" as old\n\ndef main():\n    print(db:read(db:make()), old:read(old:make()))\n";
     f.0.write("main.phos", program);
     assert_eq!(f.ok(&["run", "main.phos"]), "7 7\n");
+    assert_eq!(f.ok(&["run", "main.phos", "-p", "prod"]), "7 7\n");
+    assert_eq!(shared_snapshots(&f.0.0.join("cache")).len(), 1);
+    let graph =
+        phos::json_mini::parse_json(&f.ok(&["mod", "graph", "main.phos", "--json"])).unwrap();
+    let db = graph_target(&graph, 0, "\"database\"");
+    let old = graph_target(&graph, 0, "\"old\"");
+    assert_ne!(db, old);
+    let nodes = graph.get("nodes").unwrap().as_array().unwrap();
+    assert_eq!(
+        nodes[db as usize].get("path").unwrap().as_str(),
+        nodes[old as usize].get("path").unwrap().as_str()
+    );
+    let search = f.ok(&["api", "search", "--source", "deps", "--json"]);
+    let hits = phos::json_mini::parse_json(&search).unwrap();
+    for alias in ["\"database\":make", "\"old\":make"] {
+        assert!(
+            hits.as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit.get("name").unwrap().as_str() == Some(alias)),
+            "{search}"
+        );
+    }
     f.0.write("main.phos", &program.replace("db:make()", "old:make()"));
     for args in [
         &["check", "main.phos"][..],
@@ -261,6 +336,237 @@ fn identical_sources_keep_distinct_types() {
         assert!(
             !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Record"),
             "{args:?} {out:?}"
+        );
+    }
+}
+
+#[test]
+fn git_local_path_packages_keep_distinct_logical_version_types() {
+    let f = Fixture::new("pkg-nested-types");
+    f.write("phos.mod.toml", "database = './outer'\n");
+    f.write(
+        "outer/phos.toml",
+        "name='database'\n[deps]\ncommon={path='../shared'}\n",
+    );
+    f.write(
+        "outer/__init__.phos",
+        "from \"common\" import Record, make, read\n",
+    );
+    f.write("shared/phos.toml", "name='shared'\n");
+    f.write("shared/__init__.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
+    f.tag("database@v1.0.0");
+    f.git(&["tag", "database@v2.0.0"]);
+    f.0.write(
+        "phos.toml",
+        &format!("name='app'\n[deps]\nold='{SOURCE}#database@1.0.0'\n"),
+    );
+    f.ok(&["mod", "get", &format!("{SOURCE}#database@2.0.0")]);
+    let program = "import \"database\" as db\nimport \"old\" as old\n\ndef main():\n    print(db:read(db:make()), old:read(old:make()))\n";
+    f.0.write("main.phos", program);
+    for profile in ["dev", "prod"] {
+        assert_eq!(f.ok(&["run", "main.phos", "-p", profile]), "7 7\n");
+    }
+    assert_eq!(shared_snapshots(&f.0.0.join("cache")).len(), 1);
+    let graph =
+        phos::json_mini::parse_json(&f.ok(&["mod", "graph", "main.phos", "--json"])).unwrap();
+    let db = graph_target(&graph, 0, "\"database\"");
+    let old = graph_target(&graph, 0, "\"old\"");
+    assert_ne!(db, old);
+    let db_child = graph_target(&graph, db, "\"common\"");
+    let old_child = graph_target(&graph, old, "\"common\"");
+    assert_ne!(db_child, old_child);
+    let nodes = graph.get("nodes").unwrap().as_array().unwrap();
+    assert_eq!(
+        nodes[db_child as usize].get("path").unwrap().as_str(),
+        nodes[old_child as usize].get("path").unwrap().as_str()
+    );
+    f.0.write("main.phos", &program.replace("db:make()", "old:make()"));
+    for args in [
+        &["check", "main.phos"][..],
+        &["build", "main.phos", "-p", "dev"],
+        &["build", "main.phos", "-p", "prod"],
+    ] {
+        let out = f.call(args);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Record"),
+            "{args:?} {out:?}"
+        );
+    }
+}
+
+#[test]
+fn two_packages_share_one_repository_commit_and_keep_offline_pins() {
+    let f = Fixture::new("pkg-shared-snapshot");
+    f.write("client/phos.toml", "name='client'\n");
+    f.write(
+        "client/__init__.phos",
+        "def value() -> Int:\n    return 40\n",
+    );
+    let first = f.db("1.0.0", 2);
+    f.git(&["tag", "client@v1.0.0"]);
+    f.ok(&["mod", "get", &format!("{SOURCE}#database@1.0.0")]);
+    f.ok(&["mod", "get", &format!("{SOURCE}#client@1.0.0")]);
+    f.0.write("main.phos", "import \"database\" as db\nimport \"client\" as client\n\ndef main():\n    print(db:value(), client:value())\n");
+    let cache = f.0.0.join("cache");
+    let snapshots = shared_snapshots(&cache);
+    assert_eq!(snapshots.len(), 1, "{snapshots:?}");
+    assert!(snapshots[0].join("libs/db/__init__.phos").is_file());
+    assert!(snapshots[0].join("client/__init__.phos").is_file());
+    assert!(!cache.join("packages").join(SOURCE).exists());
+    assert_eq!(f.read("phos.lock").matches(&first).count(), 2);
+    assert_eq!(f.ok(&["run", "main.phos"]), "2 40\n");
+    assert_eq!(f.ok(&["run", "main.phos", "-p", "prod"]), "2 40\n");
+    f.write(
+        "client/__init__.phos",
+        "def value() -> Int:\n    return 41\n",
+    );
+    let second = f.tag("client@v2.0.0");
+    f.ok(&["mod", "get", &format!("{SOURCE}#client@2.0.0")]);
+    assert_ne!(first, second);
+    assert_eq!(shared_snapshots(&cache).len(), 2);
+    let lock = f.read("phos.lock");
+    assert!(lock.contains(&first) && lock.contains(&second));
+    fs::remove_dir_all(f.0.0.join("repo")).unwrap();
+    f.ok(&["cache", "clean", "--all"]);
+    assert_eq!(shared_snapshots(&cache).len(), 2);
+    assert_eq!(f.ok(&["run", "main.phos"]), "2 41\n");
+    assert_eq!(f.ok(&["run", "main.phos", "-p", "prod"]), "2 41\n");
+    assert_eq!(f.read("phos.lock"), lock);
+}
+
+#[test]
+fn shared_snapshot_preserves_git_root_relative_entry() {
+    let f = Fixture::new("pkg-shared-root-entry");
+    f.write(
+        "phos.mod.toml",
+        "tool='./tool/main.phos'\nhelper='./helper'\n",
+    );
+    f.write(
+        "tool/phos.toml",
+        &format!("name='tool'\n[deps]\nhelper='{SOURCE}#helper@1.0.0'\n"),
+    );
+    f.write(
+        "tool/main.phos",
+        "import \"helper\" as h\n\ndef main():\n    print(h:value())\n",
+    );
+    f.write("tool/__init__.phos", "def value() -> Int:\n    return 7\n");
+    f.write(
+        "helper/phos.toml",
+        "name='helper'\n[deps]\nback={path='../tool'}\n",
+    );
+    f.write("helper/__init__.phos", "from \"back\" import value\n");
+    f.tag("tool@v1.0.0");
+    f.git(&["tag", "helper@v1.0.0"]);
+    let spec = format!("{SOURCE}#tool@1.0.0");
+    for profile in ["dev", "prod"] {
+        assert_eq!(f.ok(&["run", &spec, "-p", profile]), "7\n");
+    }
+}
+
+#[test]
+fn shared_snapshot_search_keeps_nested_dependency_routes() {
+    let f = Fixture::new("pkg-shared-search-nested");
+    f.write("phos.mod.toml", "umbrella='.'\ndatabase='./libs/db'\n");
+    f.write("__init__.phos", "def root() -> Int:\n    return 0\n");
+    f.db("1.0.0", 7);
+    f.git(&["tag", "umbrella@v1.0.0"]);
+    f.ok(&["mod", "get", &format!("{SOURCE}#umbrella@1.0.0")]);
+    f.ok(&["mod", "get", &format!("{SOURCE}#database@1.0.0")]);
+    let text = f.ok(&["api", "search", "--source", "deps", "--json"]);
+    let hits = phos::json_mini::parse_json(&text).unwrap();
+    for name in ["\"umbrella\":libs:db:value", "\"database\":value"] {
+        assert!(
+            hits.as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit.get("name").unwrap().as_str() == Some(name)),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn legacy_package_snapshot_remains_a_read_only_offline_fallback() {
+    let f = Fixture::new("pkg-legacy-snapshot");
+    let sha = f.db("1.0.0", 7);
+    f.ok(&["mod", "get", &format!("{SOURCE}#database@1.0.0")]);
+    f.0.write(
+        "main.phos",
+        "import \"database\" as db\n\ndef main():\n    print(db:value())\n",
+    );
+    let cache = f.0.0.join("cache");
+    let snapshots = shared_snapshots(&cache);
+    assert_eq!(snapshots.len(), 1);
+    let old = cache
+        .join("packages")
+        .join(SOURCE)
+        .join("database@v1.0.0")
+        .join(&sha);
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::rename(&snapshots[0], &old).unwrap();
+    let lock = f.read("phos.lock");
+    let source = fs::read(old.join("libs/db/__init__.phos")).unwrap();
+    fs::remove_dir_all(f.0.0.join("repo")).unwrap();
+    assert_eq!(f.ok(&["run", "main.phos"]), "7\n");
+    assert_eq!(f.ok(&["run", "main.phos", "-p", "prod"]), "7\n");
+    assert!(
+        !f.ok(&["mod", "graph", "main.phos", "--json"])
+            .contains("unresolved")
+    );
+    assert!(
+        f.ok(&["api", "search", "--source", "deps", "--json"])
+            .contains("value")
+    );
+    assert_eq!(fs::read(old.join("libs/db/__init__.phos")).unwrap(), source);
+    assert_eq!(f.read("phos.lock"), lock);
+    assert!(shared_snapshots(&cache).is_empty());
+}
+
+#[test]
+fn independent_projects_publish_one_shared_repository_snapshot() {
+    let f = Fixture::new("pkg-shared-concurrent");
+    f.write("client/phos.toml", "name='client'\n");
+    f.write(
+        "client/__init__.phos",
+        "def value() -> Int:\n    return 40\n",
+    );
+    let sha = f.db("1.0.0", 2);
+    f.git(&["tag", "client@v1.0.0"]);
+    for (name, spec) in [("a", "database"), ("b", "client")] {
+        f.0.write(&format!("{name}/phos.toml"), &format!("name='{name}'\n"));
+        f.0.write(
+            &format!("{name}/main.phos"),
+            &format!("import \"{spec}\" as dep\n\ndef main():\n    print(dep:value())\n"),
+        );
+    }
+    let a = f.0.0.join("a");
+    let b = f.0.0.join("b");
+    std::thread::scope(|scope| {
+        let first =
+            scope.spawn(|| f.call_at(&a, &["mod", "get", &format!("{SOURCE}#database@1.0.0")]));
+        let second =
+            scope.spawn(|| f.call_at(&b, &["mod", "get", &format!("{SOURCE}#client@1.0.0")]));
+        for out in [first.join().unwrap(), second.join().unwrap()] {
+            assert!(out.status.success(), "{out:?}");
+        }
+    });
+    let snapshots = shared_snapshots(&f.0.0.join("cache"));
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(
+        fs::read_dir(snapshots[0].parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
+    fs::remove_dir_all(f.0.0.join("repo")).unwrap();
+    for (path, expected) in [(a, b"2\n".as_slice()), (b, b"40\n".as_slice())] {
+        let out = f.call_at(&path, &["run", "main.phos"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, expected);
+        assert!(
+            fs::read_to_string(path.join("phos.lock"))
+                .unwrap()
+                .contains(&sha)
         );
     }
 }
@@ -335,6 +641,15 @@ fn logical_source_survives_transport_rewrite_without_checkout_filters() {
     let lock = f.read("phos.lock");
     assert_eq!(lock.matches(&sha).count(), 2, "{lock}");
     assert!(lock.contains("vanity.invalid#database@0.0.1") && lock.contains(SOURCE));
+    let snapshots = shared_snapshots(&f.0.0.join("cache"));
+    assert_eq!(snapshots.len(), 3);
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|path| path.file_name().unwrap() == sha.as_str())
+            .count(),
+        2
+    );
     f.0.write("main.phos","import \"database\" as db\nimport \"first\" as first\nimport \"other\" as other\n\ndef main():\n    print(db:value(), first:value(), other:value())\n");
     assert_eq!(f.ok(&["run", "main.phos"]), "1 1 2\n");
     assert!(f.ok(&["build", "main.phos"]).contains("4 gecacht"));

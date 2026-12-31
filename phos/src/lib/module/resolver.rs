@@ -50,15 +50,26 @@ pub(crate) fn package_entry(target: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((root, entry))
 }
 
+#[derive(Clone, Eq, PartialEq)]
+struct GitOrigin {
+    spec: String,
+    commit: String,
+}
+
 #[derive(Clone)]
 pub(crate) struct Package {
     pub manifest: PackageManifest,
     pub entry: PathBuf,
     pub prefix: String,
     boundary: Option<PathBuf>,
+    git_origin: Option<GitOrigin>,
     pub(crate) manifestless_file: bool,
 }
 impl Package {
+    pub(crate) fn logical_git_context(&self) -> Option<&str> {
+        self.git_origin.as_ref().map(|_| self.prefix.as_str())
+    }
+
     fn local(manifest: PackageManifest) -> Self {
         let entry = manifest.root_dir.join(crate::source::INIT_FILE);
 
@@ -67,10 +78,16 @@ impl Package {
             entry,
             prefix: String::new(),
             boundary: None,
+            git_origin: None,
             manifestless_file: false,
         }
     }
-    fn load(target: PathBuf, boundary: Option<PathBuf>, identity: &str) -> Result<Self> {
+    fn load(
+        target: PathBuf,
+        boundary: Option<PathBuf>,
+        identity: &str,
+        git_origin: Option<GitOrigin>,
+    ) -> Result<Self> {
         let target = target.canonicalize()?;
         if boundary.as_ref().is_some_and(|b| !target.starts_with(b)) {
             return Err("Paketpfad verlässt das Repository".into());
@@ -104,31 +121,30 @@ impl Package {
         } else {
             return Err("Lokale path-Abhängigkeit ohne phos.toml".into());
         };
-        // The requested source survives HTTPS redirects. Neither the physical
-        // mirror nor identical source text can merge separate package IDs.
-        let location = if identity == "path" {
-            entry.as_os_str()
-        } else {
-            boundary
-                .as_ref()
-                .and_then(|b| {
-                    if b.ends_with("source") {
-                        b.parent()?.file_name()
-                    } else {
-                        b.file_name()
-                    }
-                })
-                .ok_or("Commit fehlt")?
+        // Logical Git identity is independent of the physical checkout. A
+        // relative path child remains scoped to its exact parent package origin.
+        let identity_hash = match (identity, &git_origin) {
+            ("path", None) => hash_hex(&[b"path", entry.as_os_str().as_encoded_bytes()]),
+            ("path", Some(origin)) => {
+                let root = boundary.as_ref().ok_or("Repository fehlt")?;
+                let relative = entry.strip_prefix(root)?;
+                hash_hex(&[
+                    b"git-path-v1",
+                    origin.spec.as_bytes(),
+                    origin.commit.as_bytes(),
+                    relative.as_os_str().as_encoded_bytes(),
+                ])
+            }
+            (_, Some(origin)) => hash_hex(&[origin.spec.as_bytes(), origin.commit.as_bytes()]),
+            (_, None) => return Err("Commit fehlt".into()),
         };
-        let prefix = format!(
-            "dep_{}_",
-            hash_hex(&[identity.as_bytes(), location.as_encoded_bytes()])
-        );
+        let prefix = format!("dep_{identity_hash}_");
         Ok(Self {
             manifest,
             entry,
             prefix,
             boundary,
+            git_origin,
             manifestless_file: false,
         })
     }
@@ -229,7 +245,11 @@ impl<'a> Resolver<'a> {
                 .map_err(|e| format!("{spec}: phos.mod.toml: {e}"))?,
             r.name(),
         )?;
-        let pkg = Package::load(repo.join(path), Some(repo), &spec)?;
+        let origin = GitOrigin {
+            spec: spec.clone(),
+            commit: sha.clone(),
+        };
+        let pkg = Package::load(repo.join(path), Some(repo), &spec, Some(origin))?;
         self.downloads.insert(spec, (sha, pkg.clone()));
         Ok(pkg)
     }
@@ -266,10 +286,16 @@ impl<'a> Resolver<'a> {
                             {
                                 return Err("path-Abhängigkeit verlässt das Repository".into());
                             }
-                            if path == root.manifest.root_dir {
+                            if path == root.manifest.root_dir && owner.git_origin == root.git_origin
+                            {
                                 root.clone()
                             } else {
-                                Package::load(path, owner.boundary.clone(), "path")?
+                                Package::load(
+                                    path,
+                                    owner.boundary.clone(),
+                                    "path",
+                                    owner.git_origin.clone(),
+                                )?
                             }
                         }
                         Dependency::Git(req) => {
@@ -345,7 +371,7 @@ pub fn get(manifest: PackageManifest, cache: &Path, spec: &str) -> Result<String
 }
 
 fn add_path(manifest: PackageManifest, cache: &Path, path: &Path) -> Result<String> {
-    let package = Package::load(path.to_owned(), None, "path")?;
+    let package = Package::load(path.to_owned(), None, "path", None)?;
     let alias = &package.manifest.name;
     let root = manifest.root_dir.canonicalize()?;
     if alias == &manifest.name || package.manifest.root_dir == root {
@@ -450,4 +476,4 @@ pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
 }
 
 mod inventory;
-pub use inventory::{list, offline_entries};
+pub use inventory::{OfflineEntry, list, offline_entries, offline_entries_with_identity};
