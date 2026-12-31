@@ -2135,8 +2135,7 @@ fn lsp_direct_imported_call_definition_uses_exact_use_site_and_observed_arity() 
     ];
     // Reject unsupported expressions, lexical collisions and unrelated
     // invalid/unsupported siblings instead of guessing provider precedence.
-    let mut id = 40;
-    for text in [
+    for (id, text) in (40u32..).zip([
         "import .leaf as local\ndef use_it(local Int) -> Int:\n    return local:helper(1)\n",
         "import .leaf as local\ndef use_it() -> Int:\n    local := 1\n    return local:helper(1)\n",
         "from .leaf import helper as alias\ndef use_it(alias Int) -> Int:\n    return alias(1)\n",
@@ -2146,7 +2145,7 @@ fn lsp_direct_imported_call_definition_uses_exact_use_site_and_observed_arity() 
         "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(1!read)\n",
         "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(item=1)\n",
         "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(1)\ndef sibling() -> Int:\n    return unknown(1)\n",
-    ] {
+    ]) {
         requests.push(replaced(source, id - 30, text));
         let (row, line) = text
             .lines()
@@ -2157,7 +2156,6 @@ fn lsp_direct_imported_call_definition_uses_exact_use_site_and_observed_arity() 
             .unwrap();
         let col = line.find("helper").or_else(|| line.find("alias(")).unwrap();
         requests.push(definition_request(id, source, row as u32, col as u32));
-        id += 1;
     }
     requests.extend([
         replaced(source, 30, original),
