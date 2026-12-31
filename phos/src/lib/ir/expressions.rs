@@ -90,6 +90,17 @@ impl WideIntKind {
         )
     }
 
+    pub(crate) fn from_type(ty: &TypeExpr) -> Option<Self> {
+        let TypeExpr::Named { path, args, .. } = ty else {
+            return None;
+        };
+        let [name] = path.as_slice() else { return None };
+        if !args.is_empty() {
+            return None;
+        }
+        Self::from_name(name)
+    }
+
     pub fn ty(self, span: Span) -> TypeExpr {
         TypeExpr::Named {
             path: vec![self.name().into()],

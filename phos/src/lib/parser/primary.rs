@@ -178,6 +178,7 @@ impl Parser<'_> {
                         file: self.file,
                         current_foreign: None,
                         wide_locals: None,
+                        wide_body_errors: Vec::new(),
                         in_test: self.in_test,
                         dotted_paths: Vec::new(),
                     };

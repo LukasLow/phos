@@ -1,6 +1,6 @@
-//! Explicit local fixed wide decimal values and read-only aliases only.
+//! Explicit local fixed-wide values and isolated validated signatures.
 use super::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 impl Parser<'_> {
     pub(super) fn parse_wide_binding(&mut self, kind: WideIntKind) -> Result<Stmt, PhosError> {
@@ -14,6 +14,23 @@ impl Parser<'_> {
             "`:=` für lokale breite Ganzzahl-Literalbindung",
         )?;
         let start = self.peek().span;
+        if matches!(self.peek().kind, TokenKind::Ident(_)) {
+            let value = self.parse_stmt_expr()?;
+            if !matches!(&value, Expr::Call { callee, .. } if matches!(callee.as_ref(), Expr::Ident(..)))
+            {
+                return Err(self.wide_error(value.span()));
+            }
+            *self.wide_locals.as_mut().expect("enabled above") += 1;
+            self.eat(&TokenKind::Newline);
+            let span = name_span.merge(value.span());
+            return Ok(Stmt::Bind {
+                name,
+                name_span,
+                ty: Some(ty),
+                value,
+                span,
+            });
+        }
         let negative = self.eat(&TokenKind::Minus);
         let token = self.bump();
         let digits = match token.kind {
@@ -49,9 +66,31 @@ impl Parser<'_> {
         PhosError::new(
             self.file,
             span,
-            "I256/U256 bis I4096/U4096 unterstützen zunächst nur direkte Dezimalliterale in flachen lokalen Bindungen und lokale !read-Aliase und direkte Ausgabe in gewöhnlichen freien parameterlosen Funktionen.",
+            "I256/U256 bis I4096/U4096 unterstützen zunächst nur flache lokale Dezimalliteralbindungen, unveränderliche !read-Aliase, direkte Ausgabe und geprüfte Aufrufe in einem eigenständigen Modul.",
         )
     }
+    pub(super) fn validate_wide_program(
+        &self,
+        program: &Program,
+        root: bool,
+    ) -> Result<(), PhosError> {
+        if has_wide_signature(program) {
+            if !root {
+                return Err(self.wide_error(Span::point(1, 1)));
+            }
+            return validate_signature_module(program, self.file);
+        }
+        for condition in &program.comptime_ifs {
+            for (_, block) in &condition.branches {
+                self.validate_wide_program(block, false)?;
+            }
+            if let Some(block) = &condition.else_body {
+                self.validate_wide_program(block, false)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_wide_body(
         &self,
         body: &[Stmt],
@@ -165,4 +204,271 @@ fn scalar_expr(expr: &Expr, locals: &HashSet<String>) -> bool {
         Expr::Binary { left, right, .. } => scalar_expr(left, locals) && scalar_expr(right, locals),
         _ => false,
     }
+}
+
+#[derive(Clone)]
+struct WideSignature {
+    parameters: Vec<WideIntKind>,
+    result: Option<WideIntKind>,
+}
+
+fn signature_present(f: &FnDecl) -> bool {
+    f.params
+        .iter()
+        .any(|p| p.ty.as_ref().and_then(WideIntKind::from_type).is_some())
+        || f.ret
+            .as_ref()
+            .and_then(|r| WideIntKind::from_type(&r.ty))
+            .is_some()
+}
+
+pub(crate) fn has_wide_signature(program: &Program) -> bool {
+    program
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Fn(f) if signature_present(f)))
+}
+
+fn signature_error(file: &str, span: Span) -> PhosError {
+    PhosError::new(
+        file,
+        span,
+        "I256/U256 bis I4096/U4096: breite Signaturen und Aufrufe erfordern ein eigenständiges, flaches Modul mit exakt gleichem breitem Typ, unveränderlichen Parametern, positionalen Argumenten und expliziter lokaler Ergebnisbindung.",
+    )
+}
+
+/// The initial signature feature deliberately admits only a standalone source
+/// module. This makes the complete call graph finite and locally enumerable:
+/// every function body, even one containing no wide literal, is validated.
+/// The resolved compiler import boundary separately rejects signature modules
+/// as dependencies, so a caller cannot escape this validation via an alias.
+pub(crate) fn validate_signature_module(program: &Program, file: &str) -> Result<(), PhosError> {
+    if !has_wide_signature(program) {
+        return Ok(());
+    }
+    let error = |span| signature_error(file, span);
+    if !program.imports.is_empty()
+        || !program.from_imports.is_empty()
+        || !program.contracts.is_empty()
+        || program.module_docs.is_some()
+        || !program.apis.is_empty()
+        || !program.tests.is_empty()
+        || !program.comptime_ifs.is_empty()
+        || !program.origins.is_empty()
+        || !program.build_modules.is_empty()
+    {
+        return Err(error(Span::point(1, 1)));
+    }
+    let mut signatures = HashMap::new();
+    let mut names = HashSet::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else {
+            return Err(error(Span::point(1, 1)));
+        };
+        if f.receiver.is_some()
+            || f.foreign.is_some()
+            || !f.generics.is_empty()
+            || !crate::checker::is_lower_name(&f.name)
+            || !names.insert(f.name.clone())
+            || matches!(f.name.as_str(), "print" | "len")
+        {
+            return Err(error(f.name_span));
+        }
+        if !signature_present(f) {
+            if !f.params.is_empty() || f.ret.is_some() {
+                return Err(error(f.span));
+            }
+            continue;
+        }
+        if f.name == "main" || f.params.is_empty() {
+            return Err(error(f.span));
+        }
+        let kinds = f
+            .params
+            .iter()
+            .map(|p| {
+                if p.is_self || !matches!(p.attach, None | Some(AttachKind::Read)) {
+                    return Err(error(p.span));
+                }
+                p.ty.as_ref()
+                    .and_then(WideIntKind::from_type)
+                    .ok_or_else(|| error(p.span))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let kind = kinds[0];
+        if kinds.iter().any(|k| *k != kind) {
+            return Err(error(f.span));
+        }
+        let result = if let Some(ret) = &f.ret {
+            if ret.attach.is_some() || WideIntKind::from_type(&ret.ty) != Some(kind) {
+                return Err(error(ret.span));
+            }
+            Some(kind)
+        } else {
+            None
+        };
+        signatures.insert(
+            f.name.clone(),
+            WideSignature {
+                parameters: kinds,
+                result,
+            },
+        );
+    }
+    for item in &program.items {
+        let Item::Fn(f) = item else {
+            unreachable!("checked above")
+        };
+        validate_signature_body(f, &signatures, file)?;
+    }
+    Ok(())
+}
+
+fn wide_call(
+    value: &Expr,
+    signatures: &HashMap<String, WideSignature>,
+    wide: &HashMap<String, WideIntKind>,
+    file: &str,
+) -> Result<Option<WideIntKind>, PhosError> {
+    let error = |span| signature_error(file, span);
+    let Expr::Call { callee, args, span } = value else {
+        return Err(error(value.span()));
+    };
+    let Expr::Ident(name, _) = callee.as_ref() else {
+        return Err(error(*span));
+    };
+    let signature = signatures.get(name).ok_or_else(|| error(*span))?;
+    if args.len() != signature.parameters.len() {
+        return Err(error(*span));
+    }
+    for (arg, expected) in args.iter().zip(&signature.parameters) {
+        if arg.name.is_some()
+            || !matches!(&arg.value, Expr::Ident(name, _) if wide.get(name) == Some(expected))
+        {
+            return Err(error(arg.span));
+        }
+    }
+    Ok(signature.result)
+}
+
+fn validate_signature_body(
+    f: &FnDecl,
+    signatures: &HashMap<String, WideSignature>,
+    file: &str,
+) -> Result<(), PhosError> {
+    let error = |span| signature_error(file, span);
+    let mut wide = HashMap::new();
+    let mut scalar = HashSet::new();
+    let acceptable_name = |name: &str| {
+        name != "print"
+            && name != "len"
+            && !signatures.contains_key(name)
+            && crate::checker::is_lower_name(name)
+    };
+    let result = signatures.get(&f.name).and_then(|s| s.result);
+    if let Some(signature) = signatures.get(&f.name) {
+        for (parameter, kind) in f.params.iter().zip(&signature.parameters) {
+            if !acceptable_name(&parameter.name)
+                || wide.insert(parameter.name.clone(), *kind).is_some()
+            {
+                return Err(error(parameter.span));
+            }
+        }
+    }
+    let mut returned = false;
+    for (index, statement) in f.body.iter().enumerate() {
+        match statement {
+            Stmt::Bind {
+                name,
+                name_span,
+                ty,
+                value,
+                ..
+            } => {
+                if name == "print"
+                    || name == "len"
+                    || signatures.contains_key(name)
+                    || wide.contains_key(name)
+                    || scalar.contains(name)
+                {
+                    return Err(error(*name_span));
+                }
+                if let Some(kind) = ty.as_ref().and_then(WideIntKind::from_type) {
+                    if !acceptable_name(name) {
+                        return Err(error(*name_span));
+                    }
+                    match value {
+                        Expr::WideInt(actual, decimal, span) => {
+                            let (negative, digits) = decimal
+                                .strip_prefix('-')
+                                .map_or((false, decimal.as_str()), |s| (true, s));
+                            if *actual != kind
+                                || kind.literal(digits, negative).as_ref() != Some(decimal)
+                            {
+                                return Err(error(*span));
+                            }
+                        }
+                        Expr::Call { .. }
+                            if wide_call(value, signatures, &wide, file)? == Some(kind) => {}
+                        _ => return Err(error(value.span())),
+                    }
+                    wide.insert(name.clone(), kind);
+                } else if ty.is_none()
+                    && let Expr::Attach {
+                        expr,
+                        kind: AttachKind::Read,
+                        ..
+                    } = value
+                    && let Expr::Ident(source, _) = expr.as_ref()
+                    && let Some(kind) = wide.get(source).copied()
+                {
+                    if !acceptable_name(name) {
+                        return Err(error(*name_span));
+                    }
+                    wide.insert(name.clone(), kind);
+                } else {
+                    if !scalar_expr(value, &scalar)
+                        || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named { path, args, .. } if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str")))
+                    { return Err(error(*name_span)); }
+                    scalar.insert(name.clone());
+                }
+            }
+            Stmt::Expr {
+                expr: Expr::Call { callee, args, .. },
+                ..
+            } if matches!(callee.as_ref(), Expr::Ident(name, _) if name == "print") => {
+                for arg in args {
+                    if arg.name.is_some()
+                        || !(matches!(&arg.value, Expr::Ident(name, _) if wide.contains_key(name))
+                            || matches!(&arg.value, Expr::Attach { expr, kind: AttachKind::Read, .. } if matches!(expr.as_ref(), Expr::Ident(name, _) if wide.contains_key(name)))
+                            || scalar_expr(&arg.value, &scalar))
+                    {
+                        return Err(error(arg.span));
+                    }
+                }
+            }
+            Stmt::Expr {
+                expr: call @ Expr::Call { .. },
+                ..
+            } => {
+                if wide_call(call, signatures, &wide, file)?.is_some() {
+                    return Err(error(call.span()));
+                }
+            }
+            Stmt::Return {
+                value: Some(Expr::Ident(name, _)),
+                span,
+            } if result.is_some() => {
+                if wide.get(name).copied() != result || index + 1 != f.body.len() {
+                    return Err(error(*span));
+                }
+                returned = true;
+            }
+            _ => return Err(error(statement_span(statement))),
+        }
+    }
+    if result.is_some() && !returned {
+        return Err(error(f.span));
+    }
+    Ok(())
 }

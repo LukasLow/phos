@@ -45,6 +45,26 @@ pub fn check_module(
     let _timing = crate::timings::span("type-analysis");
     let mut prog = program.clone();
 
+    // The local parser validates all functions in a standalone signature
+    // module. Recheck the actual transformed program and reject crossing the
+    // resolved graph boundary, including the provider/init-module path.
+    if dep_infos.values().any(|dep| {
+        dep.fn_sigs.values().any(|(params, ret)| {
+            params
+                .iter()
+                .filter_map(|(_, ty)| ty.as_ref())
+                .any(|ty| WideIntKind::from_type(ty).is_some())
+                || ret.as_ref().and_then(WideIntKind::from_type).is_some()
+        })
+    }) {
+        return Err(PhosError::new(
+            hl_file,
+            Span::point(1, 1),
+            "I256/U256 bis I4096/U4096: Module mit breiten Funktionssignaturen sind zunächst nur eigenständig verfügbar und dürfen nicht importiert werden.",
+        ));
+    }
+    crate::parser::validate_signature_module(&prog, hl_file)?;
+
     // 1. Validate PascalCase on all TypeExpr occurrences across the module.
     validate_all_type_exprs(&prog, hl_file)?;
 

@@ -2562,6 +2562,18 @@ impl Codegen {
             return;
         };
 
+        // The standalone wide-signature validator proves an exact same-kind
+        // terminal identifier. Only a read-borrowed result needs an explicit
+        // independent owned materialization; no language-wide Copy/Clone rule.
+        if r.attach.is_none()
+            && WideIntKind::from_type(&r.ty).is_some()
+            && let Expr::Ident(name, _) = v
+            && self.lookup_var_mode(name) == VarMode::BorrowRead
+        {
+            self.emit_line(span, &format!("return (*{name}).clone();"));
+            return;
+        }
+
         if matches!(r.attach, Some(AttachKind::Read | AttachKind::Mut)) {
             if r.attach == Some(AttachKind::Read)
                 && let Expr::OrElse {

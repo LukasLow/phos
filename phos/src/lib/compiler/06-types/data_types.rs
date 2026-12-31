@@ -153,6 +153,7 @@ struct State<'a> {
     ret: Option<String>,
     loops: usize,
     trial: bool,
+    wide_signature_module: bool,
 }
 pub fn check<'a>(
     program: &mut Program,
@@ -160,6 +161,8 @@ pub fn check<'a>(
     deps: impl Iterator<Item = (&'a str, &'a Program)>,
 ) -> Result<()> {
     let _timing = crate::timings::span("type-analysis");
+    crate::parser::validate_signature_module(program, file)?;
+    let wide_signature_module = crate::parser::has_wide_signature(program);
     let mut functions = HashMap::new();
     let mut collect = |prefix: &str, p: &Program| {
         for item in &p.items {
@@ -198,6 +201,7 @@ pub fn check<'a>(
                 types: HashMap::new(),
                 constants: program.constants.clone(),
                 trial: false,
+                wide_signature_module,
                 lengths: HashMap::new(),
                 guards: HashSet::new(),
                 length_aliases: HashMap::new(),
@@ -447,8 +451,14 @@ impl State<'_> {
                         self.bind(name, None, value);
                         continue;
                     }
-                    if matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path.len() == 1 && args.is_empty() && WideIntKind::from_name(&path[0]).is_some())
-                    {
+                    if ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                        // Only the independently validated standalone signature
+                        // module may materialize an explicitly typed call result.
+                        if self.wide_signature_module && matches!(value, Expr::Call { .. }) {
+                            self.expr(value, None)?;
+                            self.bind(name, None, value);
+                            continue;
+                        }
                         return Err(self.error(
                             value.span(),
                             "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral.",

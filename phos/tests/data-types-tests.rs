@@ -301,6 +301,175 @@ def main():
 const WIDE_FIXED_VECTORS: &str = include_str!("wide-fixed-decimal-vectors.tsv");
 
 #[test]
+fn standalone_wide_signatures_borrow_and_materialize_owned_results_for_all_widths() {
+    let p = Project::new();
+    let mut cases = vec![(
+        "256",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    )];
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [bits, min, max, unsigned_max, ..] = fields.as_slice() else {
+            panic!("Invalid golden fixture")
+        };
+        cases.push((bits, min, max, unsigned_max));
+    }
+    for (bits, minimum, maximum, unsigned_max) in cases {
+        let mut source = String::new();
+        let mut body = String::from("def main():\n");
+        let mut expected = String::new();
+        for (suffix, ty, literal) in [
+            ("signed", format!("I{bits}"), minimum),
+            ("unsigned", format!("U{bits}"), unsigned_max),
+        ] {
+            source.push_str(&format!(
+                r#"def read_{suffix}(value {ty}!read) -> {ty}:
+    return value
+
+def plain_{suffix}(value {ty}) -> {ty}:
+    view := value!read
+    return view
+
+def forward_{suffix}(value {ty}!read) -> {ty}:
+    result {ty} := plain_{suffix}(value)
+    return result
+
+def show_{suffix}(value {ty}):
+    print(value)
+
+"#
+            ));
+            body.push_str(&format!(
+                r#"    original_{suffix} {ty} := {literal}
+    alias_{suffix} := original_{suffix}!read
+    saved_{suffix} {ty} := read_{suffix}(alias_{suffix})
+    twin_{suffix} {ty} := forward_{suffix}(saved_{suffix})
+    show_{suffix}(twin_{suffix})
+    print(original_{suffix}, saved_{suffix}, twin_{suffix})
+"#
+            ));
+            expected.push_str(&format!("{literal}\n{literal} {literal} {literal}\n"));
+        }
+        body.push_str(&format!("    upper_signed I{bits} := {maximum}\n    upper_saved I{bits} := plain_signed(upper_signed)\n    print(upper_signed, upper_saved)\n"));
+        expected.push_str(&format!("{maximum} {maximum}\n"));
+        source.push_str(&body);
+        p.both(&source, &expected);
+        for prod in [false, true] {
+            let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+            for (suffix, ty) in [
+                ("signed", format!("I{bits}")),
+                ("unsigned", format!("U{bits}")),
+            ] {
+                for name in ["read", "plain", "forward"] {
+                    assert!(generated.contains(&format!("fn {name}_{suffix}(value: &phos_runtime::prelude::{ty}) -> phos_runtime::prelude::{ty}")), "wrong signature: {generated}");
+                }
+            }
+            assert!(
+                generated.contains("return (*value).clone();")
+                    && generated.contains("return (*view).clone();")
+                    && generated.contains("return result;"),
+                "wrong owned materialization: {generated}"
+            );
+        }
+    }
+}
+
+#[test]
+fn standalone_wide_signatures_reject_unproven_callers_and_unsupported_contexts() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            let check = p.driver.check_with_context(&path, &ctx).unwrap_err();
+            let build = p.driver.build_with_context(&path, None, &ctx).unwrap_err();
+            for error in [check, build] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend failure: {profile} {source}")
+                };
+                assert!(
+                    text.contains("I256/U256") && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    let signature = "def show(value U256):\n    print(value)\n\ndef identify(value U256!read) -> U256:\n    return value\n\n";
+    for body in [
+        "show(1)",
+        "show()",
+        "show(1, 2)",
+        "show(value=1)",
+        "callback := show",
+        "show := 1\n    print(show)",
+        "print(show)",
+        "value U512 := 1\n    show(value)",
+        "value I256 := 1\n    show(value)",
+        "value U256 := 1\n    show(value!read)",
+        "value U256 := 1\n    show(value!mut)",
+        "value U256 := 1\n    show(value!take)",
+        "value U256 := 1\n    show(value!copy)",
+        "value U256 := 1\n    result := identify(value)",
+        "value U256 := 1\n    result U512 := identify(value)",
+        "value U256 := 1\n    identify(value)",
+        "value U256 := 1\n    print(identify(value))",
+        "value U256 := 1\n    result U256 := missing(value)",
+        "value U256 := 1\n    if true:\n        show(value)",
+        "value U256 := 1\n    value = 2",
+    ] {
+        reject(&format!("{signature}def main():\n    {body}\n"));
+    }
+    for declaration in [
+        "def show(value U256!take):\n    print(value)",
+        "def show(value U256!mut):\n    print(value)",
+        "def show(value U256!copy):\n    print(value)",
+        "def show(value U256, second U512):\n    print(value, second)",
+        "def show(value U256, second U8):\n    print(value, second)",
+        "def show(value U256) -> U512:\n    return value",
+        "def show(value U256) -> U256!read:\n    return value",
+        "def show(value U256) -> U256:\n    return 1",
+        "def show(value U256) -> U256:\n    other U512 := 1\n    return other",
+        "def show(value U256) -> U256:\n    print(value)",
+        "def show(value U256):\n    value = 1",
+        "def show[Item](value U256):\n    print(value)",
+        "def show(value List[U256]):\n    print(value)",
+        "def!rs show(value U256):\n    print(value)",
+        "type Holder all:\n    data U8\n\ndef Holder.show(self, value U256):\n    print(value)",
+        "def show(value u256):\n    print(value)",
+        "def show(value U256):\n    show := value!read\n    print(show)",
+        "def show(value U256):\n    print(value)\n\ndef unused():\n    callback := show",
+        "def show(value U256):\n    print(value)\n\ndef unused():\n    show(1)",
+        "comptime if true:\n    def show(value U256):\n        print(value)",
+        "type Holder all:\n    data U8\n\ndef show(value U256):\n    print(value)",
+        "def show(value U256):\n    print(value)\n\ntest \"unsupported\":\n    show(1)",
+        "api module:\n    docs:\n        summary \"Unsupported\"\n\ndef show(value U256):\n    print(value)",
+    ] {
+        reject(&format!("{declaration}\n\ndef main():\n    print(0)\n"));
+    }
+    reject("def main():\n    value U256 := missing()\n    print(value)\n");
+    fs::write(
+        p.dir.join("provider.phos"),
+        "def show(value U256):\n    print(value)\n",
+    )
+    .unwrap();
+    for source in [
+        "import .provider\n\ndef main():\n    provider:show(1)\n",
+        "from .provider import show as renamed\n\ndef main():\n    renamed(1)\n",
+        "import .provider\n\ndef main():\n    print(0)\n",
+        "import .provider\n\ndef consume(value U256):\n    print(value)\n\ndef main():\n    print(0)\n",
+    ] {
+        reject(source);
+    }
+}
+
+#[test]
 fn wider_fixed_decimal_bounds_and_immutable_aliases_roundtrip() {
     let p = Project::new();
     for line in WIDE_FIXED_VECTORS
@@ -434,7 +603,7 @@ fn wider_fixed_decimal_adjacent_invalid_and_unsupported_contexts_reject_before_l
         }
         for source in [
             format!(
-                "def unused(value I{bits}!read):\n    print(value)\n\ndef main():\n    print(0)\n"
+                "def unused(value I{bits}!mut):\n    print(value)\n\ndef main():\n    print(0)\n"
             ),
             format!("def unused() -> U{bits}:\n    return 1\n\ndef main():\n    print(0)\n"),
             format!("def main():\n    value u{bits} := 1\n    print(value)\n"),
@@ -589,7 +758,7 @@ fn wide256_rejects_out_of_range_and_unsupported_contexts_in_frontend() {
         ("def main():\n    value := 340282366920938463463374607431768211456\n    print(value)\n".to_owned(), "I256"),
         ("def main():\n    value U256 := 1 + 1\n    print(value)\n".to_owned(), "I256/U256"),
         ("def main():\n    value i256 := 1\n    print(value)\n".to_owned(), "I256"),
-        ("def unused(value I256):\n    print(value)\n\ndef main():\n    print(0)\n".to_owned(), "I256"),
+        ("def unused(value I256!mut):\n    print(value)\n\ndef main():\n    print(0)\n".to_owned(), "I256"),
         ("def unused() -> U256:\n    return 1\n\ndef main():\n    print(0)\n".to_owned(), "U256"),
         ("def main():\n    if true:\n        value I256 := 1\n        print(value)\n".to_owned(), "I256/U256"),
         ("def main():\n    value U8 := 256\n    print(value)\n".to_owned(), "U8"),

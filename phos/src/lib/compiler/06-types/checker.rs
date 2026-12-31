@@ -131,6 +131,27 @@ pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosE
     check_with_imports(program, file, std::iter::empty(), std::iter::empty())
 }
 
+fn wide_signature_api(api: &crate::codegen::ModuleApi) -> bool {
+    api.fn_param_types
+        .values()
+        .flatten()
+        .flatten()
+        .any(|ty| WideIntKind::from_type(ty).is_some())
+        || api
+            .fn_returns
+            .values()
+            .flatten()
+            .any(|ret| WideIntKind::from_type(&ret.ty).is_some())
+}
+
+fn wide_import_error(file: &str, span: Span) -> PhosError {
+    PhosError::new(
+        file,
+        span,
+        "I256/U256 bis I4096/U4096: Module mit breiten Funktionssignaturen sind zunächst nur eigenständig verfügbar und dürfen nicht importiert werden.",
+    )
+}
+
 /// Resolve direct type aliases from the exporting module, including re-exports.
 /// The two iterators follow module and from-imports in source order.
 pub(crate) fn check_with_imports<'a>(
@@ -142,6 +163,9 @@ pub(crate) fn check_with_imports<'a>(
     let _timing = crate::timings::span("type-analysis");
     let mut checker = Checker::new(file);
     for (imp, api) in program.imports.iter().zip(modules) {
+        if api.is_some_and(wide_signature_api) {
+            return Err(wide_import_error(file, imp.span));
+        }
         if imp.path.segments.len() > 1
             && imp.path.is_bare()
             && let Some(api) = api
@@ -151,7 +175,13 @@ pub(crate) fn check_with_imports<'a>(
                 .extend(api.units.declared_names().cloned());
         }
     }
-    checker.run(program, imports)?;
+    let imports = imports.collect::<Vec<_>>();
+    for (imp, api) in program.from_imports.iter().zip(&imports) {
+        if api.is_some_and(wide_signature_api) {
+            return Err(wide_import_error(file, imp.span));
+        }
+    }
+    checker.run(program, imports.into_iter())?;
     checker
         .warnings
         .sort_by_key(|w| (w.span.line, w.span.col_start));

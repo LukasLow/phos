@@ -14,6 +14,7 @@ pub struct Parser<'a> {
     file: &'a str,
     current_foreign: Option<ForeignLang>,
     wide_locals: Option<usize>,
+    wide_body_errors: Vec<PhosError>,
     in_test: bool,
     dotted_paths: Vec<ModuleDot>,
 }
@@ -39,10 +40,15 @@ pub(crate) fn parse_for_lint(
         file,
         current_foreign: None,
         wide_locals: None,
+        wide_body_errors: Vec::new(),
         in_test: false,
         dotted_paths: Vec::new(),
     };
     let program = p.parse_program()?;
+    p.validate_wide_program(&program, true)?;
+    if !has_wide_signature(&program) && !p.wide_body_errors.is_empty() {
+        return Err(p.wide_body_errors.remove(0));
+    }
     Ok((program, p.dotted_paths))
 }
 
@@ -392,6 +398,7 @@ pub(crate) fn constant_expr(source: &str) -> Result<Expr, String> {
         file: "templ",
         current_foreign: None,
         wide_locals: None,
+        wide_body_errors: Vec::new(),
         in_test: false,
         dotted_paths: Vec::new(),
     };
@@ -422,3 +429,4 @@ mod statements;
 mod types;
 mod units;
 mod wide_locals;
+pub(crate) use wide_locals::{has_wide_signature, validate_signature_module};

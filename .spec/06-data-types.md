@@ -33,10 +33,9 @@ Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung v
 
 `I256`, `U256`, `I512`, `U512`, `I1024`, `U1024`, `I2048`, `U2048`,
 `I4096` und `U4096` sind eigenständige, nicht automatisch kopierende Werte. Der
-erste begrenzte Umfang erlaubt explizit typisierte lokale Dezimalliterale
+begrenzte lokale Umfang erlaubt explizit typisierte Dezimalliterale
 und direkte Ausgabe, einschließlich lokaler unveränderlicher `!read`-Aliase,
-in gewöhnlichen freien parameterlosen Funktionen ohne
-Rückgabewert. Die Bindungen stehen auf der direkten Anweisungsebene; einfache
+in gewöhnlichen freien parameterlosen Funktionen ohne Rückgabewert. Die Bindungen stehen auf der direkten Anweisungsebene; einfache
 skalare Bindungen und Ausdrücke behalten dort die gewöhnliche Prüfung.
 
 ```phos
@@ -53,10 +52,33 @@ Bei Bitbreite N ist der vorzeichenbehaftete Bereich −2^(N−1) bis
 ist exakt; negative vorzeichenlose Literale
 (auch −0) und Werte außerhalb des Bereichs sind Übersetzungsfehler. Ein
 vorzeichenbehaftetes −0 ergibt 0. Ungetypte Literale oberhalb U128 sind nicht
-zulässig. Ein `!read`-Alias darf nur direkt ausgegeben oder erneut unveränderlich
-gelesen werden. Signaturen, weitere Besitz- und Zuweisungskontexte, Container,
-Kontrollfluss, Umwandlungen, Arithmetik, Bitoperationen, variable Breiten und
-Fremd-ABI sind für diese Werte noch nicht verfügbar. Es gibt keine Zusage
+zulässig. Im lokalen Literalmodus darf ein `!read`-Alias nur direkt ausgegeben
+oder erneut unveränderlich gelesen werden. In einem eigenständigen Modul mit ausschließlich flachen
+freien Funktionen sind direkte positionale Aufrufe mit exakt gleichem breitem
+Typ verfügbar. Sowohl `value U256` als auch `value U256!read` sind unveränderliche
+Ausleihen. Alle Parameter einer solchen Signatur haben denselben breiten Typ;
+weitere Funktionen im Modul sind parameterlos und ohne Rückgabewert. Eine
+Rückgabe eines bekannten Bezeichners desselben Typs ist ein eigenständiger
+Wert, der direkt in einer explizit typisierten lokalen Bindung aufgenommen wird. Das Modul darf
+zunächst weder Importe enthalten noch selbst importiert werden, und enthält
+keine weiteren Deklarations-, API-, Test- oder Kompilierzeitblöcke. Der Aufruf
+verwendet nur bereits typisierte lokale Werte oder unveränderliche Aliase;
+Literale als Argumente, indirekte Aufrufe und allgemeine Signaturen sind noch
+nicht verfügbar.
+
+```phos
+def identity(value U256!read) -> U256:
+    return value
+
+def main():
+    original U256 := 340282366920938463463374607431768211456
+    saved U256 := identity(original)
+    print(original, saved)
+```
+
+Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,
+Arithmetik, Bitoperationen, variable Breiten und Fremd-ABI sind für diese Werte
+noch nicht verfügbar. Es gibt keine Zusage
 über Speicherlayout oder automatische Skalarkonvertierung.
 
 ## Texte und Sammlungen
