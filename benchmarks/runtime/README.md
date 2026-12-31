@@ -14,13 +14,18 @@ python3 -B -m benchmarks.runtime.measure \
 ```
 
 The fixture is a `List[Int]` containing eight repetitions of
-`[0, 1, 7, 128, 255, 42, 128, 3]`. The twenty independently checked formulas
+`[0, 1, 7, 128, 255, 42, 128, 3]`. The twenty-eight independently checked formulas
 are sum (4512), squares (796928), maximum (255), branch threshold (24),
 shift threshold (24), nibble swap (4872), positive integer division (31312)
 adjacent XOR (6285), cubes (166801104), bit union (255), low bits (288),
 weighted sum (882656), continuation-byte classification (16), clamp (5008),
 odd sum (2128), sparse squared sum (262144), bit reversal (7080),
-population count (152), variable shift (271888), and Gray code (4656).
+population count (152), variable shift (271888), Gray code (4656), constant remainder (1040),
+Horner polynomial (1176388560), previous-byte-dependent division (52704)
+and remainder (1384), adjacent dot product (400104), rising count (40),
+big-endian pair sum (1158816), and biased squared difference (4923943).
+Adjacent formulas use all 63 consecutive pairs without wrapping; the squared
+difference adds 256 before squaring.
 Every label/value must match exactly, not just a
 combined checksum. The input digest uses the 64 values as bytes for a stable
 representation, but the executed program uses signed scalar `Int` values; this
@@ -38,7 +43,7 @@ incorrect output, failed command or timeout marks the sample invalid; only
 valid samples appear in either speed summary. Nonzero exit means incomplete.
 Cold means empty Phos cache, not cold OS page cache.
 
-Program wall time includes process startup, all twenty formulas and output; it
+Program wall time includes process startup, all twenty-eight formulas and output; it
 is not per-kernel execution throughput, and reports for different workload
 identities are not directly comparable; and no performance threshold or claim
 is provided. The project, build cache and empty external library directory

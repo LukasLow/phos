@@ -22,6 +22,8 @@ TIMING = "Timings (ms, wall): 1.0\ntiming lexing 1 0.1 0.1\n"
 class RuntimeMeasurementTests(unittest.TestCase):
     def test_independent_expected_vector_and_input(self):
         values = [0, 1, 7, 128, 255, 42, 128, 3] * 8
+        pairs = list(zip(values, values[1:]))
+        self.assertEqual(len(pairs), 63)
         independent = [
             sum(values), sum(v ** 2 for v in values), max(values),
             len([v for v in values if v >= 128]), sum(v >> 7 for v in values),
@@ -35,22 +37,32 @@ class RuntimeMeasurementTests(unittest.TestCase):
             sum(int(f"{v:08b}"[::-1], 2) for v in values),
             sum(v.bit_count() for v in values), sum(v * 2 ** (v % 8) for v in values),
             sum(v ^ (v // 2) for v in values),
+            sum(divmod(v * 257, 37)[1] for v in values),
+            sum(7 * v ** 3 + 11 * v ** 2 + 3 * v + 17 for v in values),
+            sum(divmod(b * 257, a + 1)[0] for a, b in pairs),
+            sum(divmod(b * 257, a + 1)[1] for a, b in pairs),
+            sum(a * b for a, b in pairs), sum(b > a for a, b in pairs),
+            sum(int.from_bytes(bytes((a, b)), "big") for a, b in pairs),
+            sum((256 + b - a) ** 2 for a, b in pairs),
         ]
         self.assertEqual(independent, [
             4512, 796928, 255, 24, 24, 4872, 31312, 6285,
             166801104, 255, 288, 882656, 16, 5008, 2128, 262144, 7080, 152, 271888, 4656,
+            1040, 1176388560, 52704, 1384, 400104, 40, 1158816, 4923943,
         ])
         self.assertEqual([name for name, _ in measure.EXPECTED], [
             "sum", "squares", "maximum", "threshold", "threshold_shift", "nibbles",
             "division", "adjacent_xor", "cubes", "bit_union", "low_bits", "weighted",
             "continuation", "clamp", "odd_sum", "sparse_mask", "reverse_bits",
             "popcount", "variable_shift", "gray_code",
+            "modulo_constant", "polynomial", "divide_variable", "modulo_variable",
+            "dot_product", "rising", "big_endian16", "delta_square",
         ])
         self.assertEqual(list(measure.VALUES), values)
         self.assertEqual([v for _, v in measure.EXPECTED], independent)
         self.assertEqual(measure.INPUT_SHA256, hashlib.sha256(bytes(values)).hexdigest())
-        self.assertEqual(len(measure.EXPECTED), 20)
-        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 20)
+        self.assertEqual(len(measure.EXPECTED), 28)
+        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 28)
 
     def test_fixture_hash_is_independent_and_same_source_not_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -80,6 +92,10 @@ class RuntimeMeasurementTests(unittest.TestCase):
             expected.replace("gray_code 4656\n", ""),
             expected.replace("variable_shift 271888\ngray_code 4656\n",
                              "gray_code 4656\nvariable_shift 271888\n"),
+            expected.replace("delta_square 4923943", "delta_square 4923944"),
+            expected.replace("delta_square 4923943\n", ""),
+            expected.replace("big_endian16 1158816\ndelta_square 4923943\n",
+                             "delta_square 4923943\nbig_endian16 1158816\n"),
             expected + "sum 4512\n", expected.replace("4512", "04512"),
         ]:
             self.assertFalse(measure.expected_program(sample(malformed)))

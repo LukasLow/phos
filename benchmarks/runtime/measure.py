@@ -31,6 +31,14 @@ EXPECTED = (
     ("popcount", 152),
     ("variable_shift", 271888),
     ("gray_code", 4656),
+    ("modulo_constant", 1040),
+    ("polynomial", 1176388560),
+    ("divide_variable", 52704),
+    ("modulo_variable", 1384),
+    ("dot_product", 400104),
+    ("rising", 40),
+    ("big_endian16", 1158816),
+    ("delta_square", 4923943),
 )
 EXPECTED_OUTPUT = "".join(f"{name} {value}\n" for name, value in EXPECTED)
 INPUT_SHA256 = hashlib.sha256(bytes(VALUES)).hexdigest()
@@ -174,6 +182,92 @@ def gray_code(values List[Int]) -> Int:
         total += value ^ (value >> 1)
     return total
 
+def modulo_constant(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += (value * 257) % 37
+    return total
+
+def polynomial(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += ((value * 7 + 11) * value + 3) * value + 17
+    return total
+
+def divide_variable(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            total += (value * 257) // (previous + 1)
+        previous = value
+    return total
+
+def modulo_variable(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            total += (value * 257) % (previous + 1)
+        previous = value
+    return total
+
+def dot_product(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            total += value * previous
+        previous = value
+    return total
+
+def rising(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            if value > previous:
+                total += 1
+        previous = value
+    return total
+
+def big_endian16(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            total += (previous << 8) | value
+        previous = value
+    return total
+
+def delta_square(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            distance := value + 256 - previous
+            total += distance * distance
+        previous = value
+    return total
+
 def main():
     values List[Int] := [""" + ", ".join(map(str, VALUES)) + """]
     print("sum", sum_values(values))
@@ -196,6 +290,14 @@ def main():
     print("popcount", popcount(values))
     print("variable_shift", variable_shift(values))
     print("gray_code", gray_code(values))
+    print("modulo_constant", modulo_constant(values))
+    print("polynomial", polynomial(values))
+    print("divide_variable", divide_variable(values))
+    print("modulo_variable", modulo_variable(values))
+    print("dot_product", dot_product(values))
+    print("rising", rising(values))
+    print("big_endian16", big_endian16(values))
+    print("delta_square", delta_square(values))
 """
 FILES = {"main.phos": SOURCE.encode("utf-8"),
          "phos.toml": b'name = "runtime_measurement"\n'}
@@ -333,11 +435,11 @@ def main(argv=None):
     with options.report.open("x", encoding="utf-8") as destination:
         report = {
             "schema": 1,
-            "workload": "scalar-list-int-twenty-formulas",
+            "workload": "scalar-list-int-twenty-eight-formulas",
             "input_count": len(VALUES), "input_sha256": INPUT_SHA256,
             "fixture_sha256": source_digest(), "expected_results": list(EXPECTED),
             "cold_means": "empty Phos cache, not cold OS page cache",
-            "program_timing_scope": "direct process wall time including startup, all twenty formulas and output",
+            "program_timing_scope": "direct process wall time including startup, all twenty-eight formulas and output",
             "samples": [], "complete": False,
         }
         try:
