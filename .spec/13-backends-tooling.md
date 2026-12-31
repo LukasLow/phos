@@ -24,6 +24,19 @@ Die [Compilersteuerung](../phos/src/lib/compiler/pipeline.rs) verbindet die
 Schritte. Die Verzeichnisse im Compiler gliedern Zuständigkeiten.
 Sie definieren keine öffentliche, versionierte IR-Schnittstelle.
 
+## Assembler-Ansicht
+
+`phos asm ZIEL --fn MODUL::FUNKTION [-p dev|prod]` zeigt auf dem nativen
+Linux-x86_64-GNU-Host den von Rust ausgegebenen Assembler-Abschnitt einer
+gewöhnlichen freien Funktion in einem flachen lokalen Quellgraphen ohne
+externe Pakete, Fremdcode oder Templates. Der Quellpfad und das Manifest
+müssen regulär im gewählten Ordner liegen; Symlinks und fremde Projektwurzeln
+sind nicht zulässig. Die üblichen Profilvorgaben bleiben
+aktiv. Der temporäre private Cache ist vom regulären Build-Cache getrennt;
+das Programm wird nicht gestartet. Optimierte, mehrdeutige oder nicht
+unterstützte Symbole sind Fehler ohne vermutete Ausgabe. Dies ist keine
+Disassemblierung des endgültig gelinkten Programms.
+
 ## Prüfungen und Artefakte
 
 `phos check` prüft das Ziel ohne abschließendes Linken eines Programms.

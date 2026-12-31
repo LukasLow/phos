@@ -4,10 +4,22 @@ impl Driver {
     pub(super) fn build_prod(
         &self,
         manifest: PackageManifest,
+        modules: Vec<ParsedModule>,
+        executable: bool,
+        t0: Instant,
+        ctx: &BuildContext,
+    ) -> Result<(Artifact, BuildStats), CompileError> {
+        self.build_prod_with_assembly(manifest, modules, executable, t0, ctx, None)
+    }
+
+    pub(super) fn build_prod_with_assembly(
+        &self,
+        manifest: PackageManifest,
         mut modules: Vec<ParsedModule>,
         executable: bool,
         t0: Instant,
         ctx: &BuildContext,
+        assembly: Option<&AssemblyEmission>,
     ) -> Result<(Artifact, BuildStats), CompileError> {
         let mut cache = Session::start(&self.cache_dir, true)?;
         let std = self.load_required_std(&modules, ctx, &mut cache)?;
@@ -146,6 +158,9 @@ impl Driver {
         }
 
         cmd.arg("-o").arg(&artifact).arg(&rs_path);
+        if let Some(request) = assembly {
+            request.configure(&mut cmd, &artifact)?;
+        }
 
         let output = crate::timings::rustc_output(&mut cmd, executable)
             .map_err(|e| CompileError::Io(format!("`rustc` Aufruf fehlgeschlagen: {e}")))?;
@@ -160,6 +175,9 @@ impl Driver {
             });
         }
 
+        if let Some(request) = assembly {
+            request.capture(&artifact)?;
+        }
         cache.publish(&[&artifact, &rs_path])?;
         Ok((
             cache.artifact(artifact)?,

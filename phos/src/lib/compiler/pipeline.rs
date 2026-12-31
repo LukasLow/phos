@@ -290,6 +290,22 @@ impl Driver {
             false,
             self.file_target || (crate::source::is_source(target) && target.is_file()),
         )?;
+        self.compile_loaded(manifest, modules, ctx, require_main, t0, None)
+    }
+
+    fn compile_loaded(
+        &self,
+        manifest: PackageManifest,
+        modules: Vec<ParsedModule>,
+        ctx: &BuildContext,
+        require_main: bool,
+        t0: Instant,
+        assembly: Option<&AssemblyEmission>,
+    ) -> Result<(Artifact, BuildStats), CompileError> {
+        let local_native_prod = ctx.profile == "prod"
+            && self.external.is_none()
+            && ctx.os == BuildContext::host_os()
+            && ctx.arch == BuildContext::host_arch();
         let entry = modules.last().expect("entry follows its dependencies");
         let executable = entry.program.items.iter().any(|item| {
             matches!(item, Item::Fn(f) if f.name == "main" && f.receiver.is_none()
@@ -312,9 +328,9 @@ impl Driver {
             if local_native_prod && executable {
                 prod.lto = ctx.lto.or(self.default_prod_lto);
             }
-            self.build_prod(manifest, modules, executable, t0, &prod)
+            self.build_prod_with_assembly(manifest, modules, executable, t0, &prod, assembly)
         } else {
-            self.build_dev(manifest, modules, executable, t0, ctx)
+            self.build_dev_with_assembly(manifest, modules, executable, t0, ctx, assembly)
         }
     }
 }
@@ -354,6 +370,10 @@ fn collect_warnings(modules: &[ParsedModule]) -> Vec<String> {
 
 #[path = "../stdlib/libraries.rs"]
 mod libraries;
+
+#[path = "../backend/rust/assembly_view.rs"]
+mod assembly_view;
+use assembly_view::AssemblyEmission;
 
 #[path = "../backend/rust/emit.rs"]
 mod emit;

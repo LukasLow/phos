@@ -97,7 +97,11 @@ fn discover(target: &Path, allow_missing: bool) -> Result<Option<PackageManifest
 pub fn parse_manifest(path: &Path) -> Result<PackageManifest, String> {
     let content = fs::read_to_string(path)
         .map_err(|e| format!("Fehler: Konnte `{}` nicht lesen: {e}\n", path.display()))?;
+    parse_manifest_source(path, &content)
+}
 
+/// The ordinary parser also accepts source already read by a bounded caller.
+pub(crate) fn parse_manifest_source(path: &Path, content: &str) -> Result<PackageManifest, String> {
     let mut name = None;
     let mut namespace = None;
 
