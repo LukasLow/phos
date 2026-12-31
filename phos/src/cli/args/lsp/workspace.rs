@@ -1869,6 +1869,11 @@ mod tests {
         let proof = dot_source_proof(text, &imports).unwrap();
         assert_eq!(proof.full, (2, 11, 23));
         assert_eq!(proof.edit, (2, 16, 17));
+        let statement =
+            "import .leaf as local\r\ndef use_it(item Int):\r\n    local.helper(item)\r\n";
+        let proof = dot_source_proof(statement, &analysis::snapshot(statement).imports).unwrap();
+        assert_eq!(proof.full, (2, 4, 16));
+        assert_eq!(proof.edit, (2, 9, 10));
         let fixed = text.replace("local.helper", "local:helper");
         let program = analysis::bounded_syntax(&fixed).ok().unwrap();
         assert!(phos::checker::check_program(&program, "buffer.phos").is_ok());

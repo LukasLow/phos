@@ -4343,3 +4343,116 @@ fn lsp_module_dot_quickfix_declines_ambiguous_stale_or_unproven_current_sources(
         );
     }
 }
+
+#[test]
+fn lsp_whole_direct_call_statements_have_exact_navigation_and_signature_evidence() {
+    let project = Project::new("lsp-whole-call-statement");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let source = "def choose(item Int):\r\n    helper(item)\r\ndef helper(item Int) -> Int:\r\n    return item\r\n";
+    let imported = "import .leaf as local\r\ndef choose(item Int):\r\n    local:helper(item)\r\n";
+    let target = "def helper(item Int) -> Int:\n    return item\n";
+    let caps = r#"{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}"#;
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            definition_request(10, uri, 1, 4),
+            definition_request(11, uri, 1, 11),
+            references_request(12, uri, 1, 4, true),
+            hover_request(13, uri, 1, 5),
+            signature_request(14, uri, 1, 12),
+            definition_request(15, uri, 1, 10),
+            replaced(uri, 2, imported),
+            definition_request(16, uri, 2, 10),
+            opened(leaf, 1, target),
+            definition_request(17, uri, 2, 10),
+            hover_request(18, uri, 2, 11),
+            signature_request(19, uri, 2, 18),
+            definition_request(20, uri, 2, 16),
+            replaced(
+                uri,
+                3,
+                "def choose(item Int):\r\n    helper(item + 1)\r\ndef helper(item Int) -> Int:\r\n    return item\r\n",
+            ),
+            definition_request(21, uri, 1, 4),
+            references_request(22, uri, 1, 4, true),
+            replaced(
+                uri,
+                4,
+                "def choose(item Int):\r\n    helper(other(item))\r\ndef helper(item Int) -> Int:\r\n    return item\r\ndef other(item Int) -> Int:\r\n    return item\r\n",
+            ),
+            definition_request(23, uri, 1, 4),
+            replaced(
+                uri,
+                5,
+                "def choose(item Int):\r\n    helper()\r\ndef helper(item Int) -> Int:\r\n    return item\r\n",
+            ),
+            definition_request(24, uri, 1, 4),
+            replaced(uri, 6, source),
+            changed(uri, "7", "[]"),
+            definition_request(25, uri, 1, 4),
+            replaced(uri, 8, source),
+            definition_request(26, uri, 1, 4),
+            closed(uri),
+            definition_request(27, uri, 1, 4),
+        ],
+        caps,
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    let range = |r: &JsonValue| {
+        let s = r.get("start").unwrap();
+        let e = r.get("end").unwrap();
+        let row = s.get("line").and_then(JsonValue::as_u64).unwrap();
+        assert_eq!(e.get("line").and_then(JsonValue::as_u64), Some(row));
+        (
+            row,
+            s.get("character").and_then(JsonValue::as_u64).unwrap(),
+            e.get("character").and_then(JsonValue::as_u64).unwrap(),
+        )
+    };
+    for (id, uri, expected) in [
+        (10, uri, (2, 4, 10)),
+        (11, uri, (0, 11, 15)),
+        (17, leaf, (0, 4, 10)),
+        (26, uri, (2, 4, 10)),
+    ] {
+        let result = response(id);
+        assert_eq!(result.get("uri").and_then(JsonValue::as_str), Some(uri));
+        assert_eq!(range(result.get("range").unwrap()), expected);
+    }
+    let refs = response(12)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|loc| range(loc.get("range").unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(refs, [(1, 4, 10), (2, 4, 10)]);
+    for id in [13, 18] {
+        assert!(response(id).get("contents").is_some());
+    }
+    for id in [14, 19] {
+        assert_eq!(
+            response(id)
+                .get("activeParameter")
+                .and_then(JsonValue::as_u64),
+            Some(0)
+        );
+    }
+    for id in [15, 16, 20, 21, 22, 23, 24, 25, 27] {
+        assert!(
+            matches!(response(id), JsonValue::Null),
+            "id {id}: {:?}",
+            response(id)
+        );
+    }
+}

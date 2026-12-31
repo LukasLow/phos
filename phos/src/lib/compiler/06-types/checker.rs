@@ -316,6 +316,15 @@ fn ordinary_definition_stmts(
         Stmt::Return { value, .. } => value
             .as_ref()
             .is_none_or(|value| ordinary_definition_expr(value, functions, imports, true)),
+        // A whole ordinary direct call in statement position has the same
+        // checked lexical/arity evidence as a direct binding or return.
+        // Do not admit compound expressions, nested calls or named/complex
+        // operands into this additional context.
+        Stmt::Expr { expr, .. } => {
+            matches!(expr,Expr::Call{args,..}
+            if args.iter().all(|arg|arg.name.is_none() && completion_atom(&arg.value)))
+                && ordinary_definition_expr(expr, functions, imports, true)
+        }
         // The checker already evaluates each ordinary condition in the
         // enclosing lexical scope and pushes/pops each branch separately.
         // No compile-time or expression-valued branches are admitted.

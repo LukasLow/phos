@@ -56,7 +56,9 @@ definition liefert bei einer ausdrücklich angegebenen logischen Wurzel
 die exakte lokale :=-Bindung oder gewöhnliche Parameterdeklaration eines
 gelesenen Namens oder des nachweisbaren Ziels einer einfachen lokalen
 Zuweisung. Nur gewöhnliche importfreie Module mit freien Funktionen, einfachen
-Bindungen, Zuweisungen, Rückgaben und gewöhnlichen if-Zweigen; direkte gewöhnliche freie Aufrufe mit passender positionaler Stelligkeit, keine Feld-,
+Bindungen, Zuweisungen, Rückgaben und gewöhnlichen if-Zweigen; direkte
+gewöhnliche freie Aufrufe auch als ganze Anweisung mit passender
+positionaler Stelligkeit, keine Feld-,
 Parameterzuweisungsziele oder allgemeine dokumentübergreifende Symbole,
 keine vollständige Typprüfung. Relative Importpfade öffnen nur eindeutig
 beobachtete, vorläufig analysierbare Zielmodule, ohne Dateizugriff.

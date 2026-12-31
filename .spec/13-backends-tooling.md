@@ -188,6 +188,9 @@ Nur eine vollständig nachgewiesene lokale Namensgruppe in einem
 eindeutigen importfreien Puffer, ohne Namenskollision und nach erneuter
 Prüfung des rein internen Änderungsvorschlags. Keine Funktions-, Datei-
 oder projektweite Umbenennung, keine automatische Anwendung.
+Gewöhnliche direkte Aufrufanweisungen mit atomaren positionalen
+Argumenten liefern dieselben begrenzten Referenz- und Signaturnachweise
+wie direkte Rückgabe- und Bindungsaufrufe.
 `codeAction` bietet ausschließlich eine versionsgebundene Ein-Zeichen-
 Korrektur eines nachgewiesenen aktuellen Modulzugriffsfehlers mit
 bereitem beobachtetem Abhängigkeitsgraphen und eindeutiger gewöhnlicher
