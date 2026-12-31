@@ -115,6 +115,28 @@ The maintainer can refresh [CHANGELOG.md](CHANGELOG.md) with
 `changie batch VERSION` with the agreed version number, then `changie merge`.
 Review the version file and the generated changelog together before committing.
 
+## CI selection and releases
+
+Ready pull requests and pushes to main compare the checked-out revision with
+the base commit. Documentation changes run documentation checks. An isolated
+Rust integration test change runs the corresponding suite module plus format
+and Clippy checks. Changes to shared fixtures or the compiler run the full
+Linux suite. Three runners split the integration tests by exact test name.
+Unit tests, Clippy and stdlib checks run alongside them.
+
+For stdlib edits, CI checks imports and tests changed files and their transitive
+consumers in Dev and Prod. Missing files, unknown dependencies and shared inputs
+widen the selection. Manual and nightly runs cover all three operating systems.
+
+To release, open a same-repository PR from `release/vX.Y.Z` into `main`.
+Increase the version in [Cargo.toml](phos/Cargo.toml), update the lockfile
+and include the changelog above. Use a new stable version such as `0.0.3`.
+The [release workflow](.github/workflows/release.yml) starts publication only
+after that PR merges. It checks the merged commit on Linux, macOS and Windows,
+then publishes the native CLI archives and SHA-256 checksums in GitHub Releases.
+Ordinary pushes, tags and manual CI runs cannot publish. The CLI still needs
+the Rust toolchain for native compilation.
+
 ## Review
 
 From the repository root, check the diff and the links in tracked documents.

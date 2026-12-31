@@ -8,6 +8,8 @@ import sys
 import tempfile
 import tomllib
 
+SHARDS = 3
+
 
 def git(*args):
     return subprocess.check_output(["git", *args])
@@ -24,6 +26,28 @@ def changes(base):
     return [Path(os.fsdecode(path)) for path in data.split(b"\0") if path]
 
 
+def isolated_suites(paths):
+    tests = Path("phos/tests")
+    if not paths or any(p.parent != tests or p.suffix != ".rs" for p in paths):
+        return []
+    suite = (tests / "suite.rs").read_text(encoding="utf-8")
+    modules = []
+    for path in sorted(paths):
+        name = path.stem.replace("-", "_")
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", name) or not path.is_file():
+            return []
+        declaration = f'mod {name};'
+        if "-" in path.name:
+            declaration = f'#[path = "{path.name}"]\n' + declaration
+        if declaration not in suite or "#[test]" not in path.read_text(encoding="utf-8"):
+            return []
+        if any(f"{name}::" in other.read_text(encoding="utf-8")
+               for other in tests.glob("*.rs") if other != path):
+            return []
+        modules.append(name + "::")
+    return modules
+
+
 def route(paths):
     if not paths:
         return "full", True
@@ -36,6 +60,8 @@ def route(paths):
         return "docs", True
     if all(p.parts[0] == "stdlib" for p in code):
         return "stdlib", bool(docs)
+    if isolated_suites(code):
+        return "tests", bool(docs)
     return "full", True
 
 
@@ -99,39 +125,48 @@ def imports(text):
             block = indent
         elif block is not None or re.match(r"(?:from|import)\s", line):
             line = re.sub(r"\s*:\s*", ":", line)
-            yield from re.findall(r"(?<!\S)\w+(?::\w+)+(?=\s|$)", line)
+            yield from re.findall(r"(?<!\S)(?:\.+\w+(?::\w+)*|\w+(?::\w+)+)(?=\s|$)", line)
 
 
-def selected(root, files, changes):
-    if not changes:
-        return set(files)
-    affected = set()
-    for path in changes:
-        if not path.is_relative_to(root) or path.suffix.lower() == ".md":
-            continue
-        if path.suffix == ".phos" and path.with_suffix("") in files:
-            affected.add(path.with_suffix(""))
-            continue
-        module = next((p for p in path.parents if p in files), None)
-        if module is None:  # removed module, shared metadata or layout change
-            return set(files)
-        affected.add(module)
+def affected_files(root, files, changes):
+    """Follow both local and stdlib imports. Uncertain changes widen coverage."""
+    sources = {p for group in files.values() for p in group}
+    changed = {p for p in changes if p.is_relative_to(root) and p.suffix.lower() != ".md"}
+    if not changed or not changed <= sources:
+        return sources
+
+    def key(path):
+        return path.parent if path.name == "__init__.phos" else path.with_suffix("")
+
+    lookup = {key(p): p for p in sources}
+    if len(lookup) != len(sources):
+        return sources
     reverse = {}
-    for module, sources in files.items():
-        for path in sources:
-            for target in imports(path.read_text(encoding="utf-8")):
-                reverse.setdefault(root.joinpath(*target.split(":")), set()).add(module)
-    pending = list(affected)
+    for path in sources:
+        text = path.read_text(encoding="utf-8")
+        if re.search(r'\b(?:embed|template|include)\b|(?:import|from)\s+"', text):
+            return sources
+        for target in imports(text):
+            relative = len(target) - len(target.lstrip("."))
+            if relative > len(path.relative_to(root).parts):
+                return sources
+            base = path.parents[relative - 1] if relative else root
+            dep = base.joinpath(*target[relative:].split(":"))
+            if dep not in lookup:
+                return sources
+            reverse.setdefault(lookup[dep], set()).add(path)
+    pending = list(changed)
     while pending:
-        for dependent in reverse.get(pending.pop(), set()) - affected:
-            affected.add(dependent)
+        for dependent in reverse.get(pending.pop(), set()) - changed:
+            changed.add(dependent)
             pending.append(dependent)
-    return affected
+    return changed
 
 
 def check_stdlib(root, paths):
     files = packages(root)
-    targets = sorted(selected(root, files, paths))
+    affected = affected_files(root, files, paths)
+    targets = sorted(module for module, group in files.items() if affected.intersection(group))
     print("Selected modules:", [str(p) for p in targets], flush=True)
     if not targets:
         return
@@ -151,7 +186,7 @@ def check_stdlib(root, paths):
                 print(f"{name} [{profile}]", flush=True)
                 subprocess.run([binary, "build", probe, "-p", profile], check=True, env=env)
                 # Select exact files, so testing a parent never runs child modules.
-                for path in files[module]:
+                for path in sorted(affected.intersection(files[module])):
                     if re.search(r'^\s*test\s+"', path.read_text(encoding="utf-8"), re.M):
                         subprocess.run([binary, "test", path, "-p", profile], check=True, env=env)
 
@@ -162,19 +197,39 @@ def output(**values):
             print(f"{key}={value}", file=out)
 
 
+def matrix(mode, complete, paths=()):
+    linux = "ubuntu-latest"
+    if complete:
+        jobs = [{"os": os_name, "task": "all"}
+                for os_name in (linux, "macos-latest", "windows-latest")]
+    elif mode == "full":
+        jobs = [{"os": linux, "task": "compiler"}]
+        jobs.extend({"os": linux, "task": "suite", "index": i, "count": SHARDS}
+                    for i in range(SHARDS))
+    else:
+        jobs = [{"os": linux, "task": mode}]
+    if mode == "tests":
+        filters = isolated_suites({p for p in paths if p.parent == Path("phos/tests")
+                                   and p.suffix == ".rs"})
+        if not filters:
+            raise ValueError("Missing test modules")
+        jobs[0]["filters"] = " ".join(filters)
+    return {"include": jobs}
+
+
 def main(command):
-    tmp = Path(os.environ["RUNNER_TEMP"])
-    plan = tmp / "phos-plan.json"
+    complete = os.getenv("GITHUB_EVENT_NAME") in {"schedule", "workflow_dispatch"} or (
+        os.getenv("GITHUB_EVENT_NAME") == "pull_request" and os.getenv("PR_ACTION") == "closed")
     if command == "plan":
-        paths = changes(os.environ.get("BASE_SHA"))
+        paths = [] if complete else changes(os.environ.get("BASE_SHA"))
         mode, docs = route(paths)
         print(f"mode={mode}, documentation={docs}")
-        plan.write_text(json.dumps(list(map(str, paths)) if mode == "stdlib" else []))
-        output(mode=mode, docs=str(docs).lower())
+        output(mode=mode, docs=str(docs).lower(), matrix=json.dumps(matrix(mode, complete, paths)))
     elif command == "docs":
         check_docs()
     elif command == "stdlib":
-        check_stdlib(Path("stdlib"), [Path(p) for p in json.loads(plan.read_text())])
+        paths = changes(os.getenv("BASE_SHA")) if os.getenv("TASK") == "stdlib" else []
+        check_stdlib(Path("stdlib"), paths)
     else:
         raise SystemExit(f"unknown CI command {command}")
 

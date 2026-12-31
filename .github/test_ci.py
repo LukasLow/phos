@@ -1,4 +1,5 @@
 """Offline regression tests for the GitHub Actions helpers."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci import check_stdlib, packages, route, selected
+from ci import affected_files, check_stdlib, matrix, packages, route
+from compiler_tests import partition
+from release import validate
 
 
 class CommandLine(unittest.TestCase):
@@ -18,7 +21,8 @@ class CommandLine(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output), BASE_SHA="")
             subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
                            env=env, check=True, capture_output=True)
-            self.assertEqual(output.read_text(), "mode=full\ndocs=true\n")
+            self.assertTrue(output.read_text().startswith("mode=full\ndocs=true\nmatrix="))
+            self.assertTrue(json.loads(output.read_text().split("matrix=")[1])["include"])
 
 
 class Selection(unittest.TestCase):
@@ -32,6 +36,10 @@ class Selection(unittest.TestCase):
             (["stdlib/format/json/README.md"], ("docs", True)),
             (["stdlib/format/json/__init__.phos"], ("stdlib", False)),
             (["README.md", "stdlib/web/http/socket.c"], ("stdlib", True)),
+            (["phos/tests/api-search.rs"], ("tests", False)),
+            (["phos/tests/cli-project.rs"], ("full", True)),
+            (["phos/tests/codegen-tests.rs"], ("full", True)),
+            (["phos/tests/suite.rs"], ("full", True)),
             (["phos/Cargo.lock"], ("full", True)),
             (["phos/build.rs"], ("full", True)),
             (["phos/src/main.rs", "stdlib/format/json/value.phos"], ("full", True)),
@@ -56,10 +64,12 @@ class Selection(unittest.TestCase):
                 (folder / "__init__.phos").write_text(source)
             files = packages(root)
             self.assertEqual(len(files), 5)
-            changes = [root / "format/json/encode.phos"]
-            self.assertEqual(selected(root, files, changes), set(files) - {root / "time/clock"})
-            self.assertEqual(selected(root, files, [root / "old/deleted/__init__.phos"]), set(files))
-            self.assertEqual(selected(root, files, []), set(files))
+            changes = [root / "format/json/__init__.phos"]
+            self.assertEqual(affected_files(root, files, changes),
+                             {p / "__init__.phos" for p in files if p != root / "time/clock"})
+            self.assertEqual(affected_files(root, files, [root / "old/deleted/__init__.phos"]),
+                             set().union(*files.values()))
+            self.assertEqual(affected_files(root, files, []), set().union(*files.values()))
 
     def test_file_to_folder_move_preserves_importers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -71,15 +81,34 @@ class Selection(unittest.TestCase):
             http = root / "web/http"
             single = http.with_suffix(".phos")
             single.write_text("def status() -> Int:\n    return 200")
-            expected = {http, client.with_suffix("")}
-            self.assertEqual(selected(root, packages(root), [single]), expected)
+            expected = {single, client}
+            self.assertEqual(affected_files(root, packages(root), [single]), expected)
             http.mkdir()
             entry = http / "__init__.phos"
             single.rename(entry)
-            self.assertEqual(selected(root, packages(root), [entry]), expected)
+            self.assertEqual(affected_files(root, packages(root), [entry]), {entry, client})
             single.touch()
             with self.assertRaisesRegex(ValueError, "ambiguous"):
                 packages(root)
+
+    def test_file_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "format/json"
+            module.mkdir(parents=True)
+            leaf = module / "value.phos"
+            leaf.touch()
+            other = module / "other.phos"
+            other.touch()
+            entry = module / "__init__.phos"
+            entry.write_text("from .value import parse")
+            consumer = root / "format/read.phos"
+            consumer.write_text("import format:json")
+            files = packages(root)
+            self.assertEqual(affected_files(root, files, [leaf]), {leaf, entry, consumer})
+            self.assertEqual(affected_files(root, files, [other]), {other})
+            other.write_text("import .missing")
+            self.assertEqual(affected_files(root, files, [leaf]), {leaf, entry, consumer, other})
 
     def test_structure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,6 +122,39 @@ class Selection(unittest.TestCase):
             (root / "web/http/handler.phos").touch()
             with self.assertRaises(ValueError):
                 packages(root)
+
+
+class CompilerTests(unittest.TestCase):
+    def test_release_plan_ignores_diff(self):
+        script = Path(__file__).with_name("ci.py").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_EVENT_NAME="pull_request",
+                       PR_ACTION="closed", BASE_SHA="a" * 40)
+            subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
+                           env=env, check=True, capture_output=True)
+            self.assertEqual(json.loads(output.read_text().split("matrix=")[1]),
+                             matrix("full", True))
+
+    def test_partition(self):
+        names = [f"example::case_{i}" for i in range(401)]
+        listing = "".join(f"{n}: test\n" for n in names)
+        jobs = matrix("full", False)["include"]
+        parts = [partition(listing, j["index"], j["count"]) for j in jobs if j["task"] == "suite"]
+        self.assertCountEqual([n for group in parts for n in group], names)
+        self.assertEqual(len(parts), 3)
+        with self.assertRaises(ValueError):
+            partition("", 0, 3)
+
+    def test_release(self):
+        jobs = matrix("full", True)["include"]
+        self.assertEqual({j["os"] for j in jobs}, {"ubuntu-latest", "windows-latest", "macos-latest"})
+        self.assertTrue(all(j["task"] == "all" for j in jobs))
+        self.assertEqual(validate("release/v0.1.0", "0.0.9", "0.1.0"), "v0.1.0")
+        for branch, previous in [("topic", "0.0.1"), ("release/v0.1.0", "0.1.0"),
+                                 ("release/v0.1.0", "0.2.0"), ("release/v0.1.1", "0.0.1")]:
+            with self.assertRaises(ValueError):
+                validate(branch, previous, "0.1.0")
 
 
 class StandardLibraryChecks(unittest.TestCase):
