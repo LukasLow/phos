@@ -36,6 +36,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "mod",
             "cache",
             "editor",
+            "toolchain",
             "api",
             "api docs",
             "api search",
@@ -58,7 +59,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         println!("{}", api::skill(&args[1..])?);
         return Ok(());
     }
-    if matches!(topic, "mod" | "cache" | "editor") {
+    if matches!(topic, "mod" | "cache" | "editor" | "toolchain") {
         print!("{}", group_skill(topic));
         return Ok(());
     }

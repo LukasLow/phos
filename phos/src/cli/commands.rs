@@ -1,6 +1,7 @@
 //! The CLI, --help and the command sections of phos skill share this registry.
 use super::args::{
     api, bench, build, cache, check, editor, emit, fmt, init, lint, module, prod, run, skill, test,
+    toolchain,
 };
 use phos::driver::CompileError;
 use std::process::ExitCode;
@@ -53,6 +54,7 @@ pub const COMMANDS: &[Command] = &[
     command!("mod vendor", Simple, module::vendor),
     command!("cache info", Simple, cache::info),
     command!("cache clean", Simple, cache::clean),
+    command!("toolchain resolve", Simple, toolchain),
     command!("skill", Simple, skill),
 ];
 
@@ -104,7 +106,7 @@ pub fn execute(input: &[String]) -> Result<ExitCode, CompileError> {
             };
             return Ok(result("api", api::run(rest), code));
         }
-        "mod" | "cache" | "editor" => match rest.split_first() {
+        "mod" | "cache" | "editor" | "toolchain" => match rest.split_first() {
             None => return Err(CompileError::Frontend(usage(head))),
             Some((op, [])) if matches!(op.as_str(), "-h" | "--help") => {
                 print!("{}", usage(head));

@@ -1,0 +1,3 @@
+kind: Added
+body: Inspect an optional project compiler version hint and a conventional local candidate with `phos toolchain resolve`, without running or installing anything.
+time: 2026-12-31T05:25:41.455108Z
