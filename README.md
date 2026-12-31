@@ -94,6 +94,8 @@ examples and tests together in a source file.
 Run `cargo soft` in `phos/` for the library and integration suite, or
 `cargo slow` for the whole workspace including ignored tests. The compiler
 uses Rust's standard library without third-party crates.
+For opt-in reproducible compiler-phase measurements, see the
+[local benchmark guide](benchmarks/compiler/README.md).
 
 The command implementations live in [src/cli/args](phos/src/cli/args).
 The [compiler pipeline](phos/src/lib/compiler/pipeline.rs) coordinates

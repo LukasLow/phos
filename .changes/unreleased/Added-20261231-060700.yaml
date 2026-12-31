@@ -1,0 +1,3 @@
+kind: Added
+body: Add opt-in deterministic native scalar workload measurements with separate compiler and program intervals.
+time: 2026-12-31T06:07:00Z
