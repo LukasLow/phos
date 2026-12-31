@@ -401,6 +401,34 @@ pub fn check_module(
         )
         .collect();
 
+    // Keep an independent, unique signature proof for ordinary local free
+    // functions. The general lookup also serves constructors, methods and
+    // imported symbols and does not establish a lexical call identity.
+    let mut direct_shift_signatures = HashMap::new();
+    for item in &prog.items {
+        if let Item::Fn(f) = item
+            && f.receiver.is_none()
+        {
+            let signature = (f.foreign.is_none() && f.generics.is_empty()).then(|| {
+                f.params
+                    .iter()
+                    .map(|p| {
+                        if p.is_self || p.attach.is_some() {
+                            None
+                        } else {
+                            p.ty.as_ref()
+                                .and_then(crate::data_types_check::declared_integer_width)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
+            direct_shift_signatures
+                .entry(f.name.clone())
+                .and_modify(|previous| *previous = None)
+                .or_insert(signature);
+        }
+    }
+
     // 5. Flow-sensitive checking & prefix-free variant rewriting on all function/method bodies.
     let mut checker = BodyChecker {
         mod_name,
@@ -410,7 +438,9 @@ pub fn check_module(
         visible_methods: &visible_methods,
         var_types: Vec::new(),
         declared_shift_widths: Vec::new(),
+        direct_shift_signatures: &direct_shift_signatures,
         in_object_entries: false,
+        in_with_entries: false,
         smart_casts: Vec::new(),
         current_ret: None,
     };
@@ -1192,8 +1222,10 @@ struct BodyChecker<'a> {
     // Track explicit integer declarations separately, including unknown
     // shadowing bindings that must hide outer widths.
     declared_shift_widths: Vec<HashMap<String, Option<u32>>>,
+    direct_shift_signatures: &'a HashMap<String, Option<Vec<Option<u32>>>>,
     // Object-field assignment targets are not lexical identifiers.
     in_object_entries: bool,
+    in_with_entries: bool,
     smart_casts: Vec<HashMap<crate::errors_opt::SmartCastTarget, TypeExpr>>,
     current_ret: Option<TypeExpr>,
 }
@@ -1351,6 +1383,46 @@ impl<'a> BodyChecker<'a> {
         }
     }
 
+    fn check_direct_shift_arguments(
+        &self,
+        callee: &Expr,
+        args: &[CallArg],
+    ) -> Result<(), PhosError> {
+        let Expr::Ident(name, _) = callee else {
+            return Ok(());
+        };
+        if self.in_object_entries
+            || self.in_with_entries
+            || !crate::checker::is_lower_name(name)
+            || name == "print"
+            || (name == "len" && args.len() == 1)
+            || self.info.imported_symbols.contains_key(name)
+            || self.resolve_constructor_type(callee).is_some()
+            || self
+                .declared_shift_widths
+                .iter()
+                .any(|scope| scope.contains_key(name))
+        {
+            return Ok(());
+        }
+        let Some(Some(widths)) = self.direct_shift_signatures.get(name) else {
+            return Ok(());
+        };
+        // Ordinary free-function lowering supports only positional arguments;
+        // named constructor fields, unknown arity and callbacks are excluded.
+        if widths.len() != args.len() || args.iter().any(|arg| arg.name.is_some()) {
+            return Ok(());
+        }
+        for (arg, width) in args.iter().zip(widths) {
+            if let Some(width) = width
+                && crate::data_types_check::integer_literal_tree(&arg.value)
+            {
+                self.check_shift_context(&arg.value, *width)?;
+            }
+        }
+        Ok(())
+    }
+
     fn lookup_var_type(&self, name: &str) -> Option<TypeExpr> {
         self.var_types
             .iter()
@@ -1489,9 +1561,12 @@ impl<'a> BodyChecker<'a> {
                 facts.invalidate(name);
                 let mut inner = facts.clone();
                 self.push_scope();
+                let previous = self.in_with_entries;
+                self.in_with_entries = true;
                 for stmt in body {
                     self.check_stmt(stmt, &mut inner)?;
                 }
+                self.in_with_entries = previous;
                 self.pop_scope();
                 Ok(())
             }
@@ -1958,6 +2033,7 @@ impl<'a> BodyChecker<'a> {
             }
             Expr::Call { callee, args, span } => {
                 let call_span = *span;
+                self.check_direct_shift_arguments(callee, args)?;
                 // Rewrite prefix-free `one` variants in call arguments when parameter types are known
                 let param_types = self.lookup_callee_param_types(callee);
                 if let Some(ptys) = param_types {
@@ -3405,14 +3481,14 @@ impl<'a> BodyChecker<'a> {
         scrutinee_ty: Option<&TypeExpr>,
         shorthand: bool,
     ) {
-        let Some(sc_ty) = scrutinee_ty else {
-            let mut names = HashSet::new();
-            crate::concurrency_check::pattern_names(pat, &mut names);
-            if let Some(scope) = self.declared_shift_widths.last_mut() {
-                scope.extend(names.into_iter().map(|name| (name, None)));
-            }
-            return;
-        };
+        // Every syntactic binder shadows an outer function or width even
+        // when a variant's field type cannot be recovered here.
+        let mut names = HashSet::new();
+        crate::concurrency_check::pattern_names(pat, &mut names);
+        if let Some(scope) = self.declared_shift_widths.last_mut() {
+            scope.extend(names.into_iter().map(|name| (name, None)));
+        }
+        let Some(sc_ty) = scrutinee_ty else { return };
         match pat {
             Pattern::Ident(n, _) => {
                 let bound_ty = match sc_ty {

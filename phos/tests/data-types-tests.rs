@@ -595,6 +595,147 @@ fn rejects_literal_shift(p: &Project, src: &str, line: usize, token: &str) {
 }
 
 #[test]
+fn local_free_scalar_arguments_reject_literal_shift_width_at_the_distance() {
+    let p = Project::new();
+    for (ty, width) in [
+        ("U8", 8),
+        ("I8", 8),
+        ("U16", 16),
+        ("I64", 64),
+        ("U128", 128),
+    ] {
+        for op in ["<<", ">>"] {
+            let distance = width.to_string();
+            // Both a reachable call and an uncalled function body are checked.
+            for caller in ["main", "unused"] {
+                let suffix = if caller == "main" {
+                    ""
+                } else {
+                    "\ndef main():\n    print(0)\n"
+                };
+                let source = format!(
+                    "def accept(value {ty}) -> {ty}:\n    return value\n\ndef {caller}():\n    print(accept(1 {op} {distance}))\n{suffix}"
+                );
+                rejects_literal_shift(&p, &source, 5, &distance);
+            }
+        }
+    }
+    rejects_literal_shift(
+        &p,
+        "def accept(wide U128, narrow U8) -> U8:\n    print(wide)\n    return narrow\n\ndef main():\n    print(accept(1 << 127, (1 << 8) | 1))\n",
+        6,
+        "8",
+    );
+    rejects_literal_shift(
+        &p,
+        "def accept(value U8) -> U8:\n    return value\n\ndef main():\n    print(accept(1 >> -1))\n",
+        5,
+        "-1",
+    );
+}
+
+#[test]
+fn local_free_scalar_argument_bounds_do_not_leak_into_other_call_contexts() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("helper.phos"),
+        "def accept(value U128) -> U128:\n    return value\n",
+    )
+    .unwrap();
+    p.both(
+        r#"import .helper
+
+def accept(value U8) -> U8:
+    return value
+
+def wide(value U128) -> U128:
+    return value
+
+def pair(first U8, second U128):
+    print(first, second)
+
+def len(value U8) -> Int:
+    return 17
+
+def invoke(accept def(U128) -> U128) -> U128:
+    return accept(1 << 127)
+
+def generic[Item](_value Item) -> Int:
+    return 23
+
+type Holder all:
+    value U128 = 0
+
+def Holder.accept(self!mut, value U128):
+    self.value = value
+
+def main():
+    pair((1 << 7) | 1, 1 << 127)
+    print(accept(1 << 7), wide(1 << 127), helper:accept(1 << 127))
+    print(invoke(wide), 1 << 8, len([1 << 8]), generic(1 << 8))
+    item := Holder:
+        accept(1 << 127)
+    print(item.value)
+    item!with:
+        accept(1 << 126)
+    print(item.value)
+"#,
+        concat!(
+            "129 170141183460469231731687303715884105728\n",
+            "128 170141183460469231731687303715884105728 170141183460469231731687303715884105728\n",
+            "170141183460469231731687303715884105728 256 1 23\n",
+            "170141183460469231731687303715884105728\n",
+            "85070591730234615865843651857942052864\n",
+        ),
+    );
+    // The existing numeric analysis also sees the same-named print
+    // declaration. Keep the builtin control a plain literal tree, rather
+    // than unrelated typed print arguments subject to that older lookup.
+    p.both(
+        "def print(value U8):\n    print(value)\n\ndef main():\n    print(1 << 8)\n",
+        "256\n",
+    );
+}
+
+#[test]
+fn opaque_and_indirect_scalar_arguments_keep_runtime_shift_checks() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("helper.phos"),
+        "def accept(value U8) -> U8:\n    return value\n",
+    )
+    .unwrap();
+    for (source, expected) in [
+        (
+            "def accept(value U8) -> U8:\n    return value\n\ndef small_value() -> U8:\n    print(\"left\")\n    return 1\n\ndef main():\n    print(accept(small_value() << 128))\n",
+            "left\n",
+        ),
+        (
+            "import .helper\n\ndef main():\n    print(helper:accept(1 << 8))\n",
+            "",
+        ),
+        (
+            "def accept(value U8) -> U8:\n    return value\n\ndef invoke(accept def(U8) -> U8) -> U8:\n    return accept(1 << 8)\n\ndef main():\n    print(invoke(accept))\n",
+            "",
+        ),
+        (
+            "def accept(value U8) -> U8:\n    return value\n\ndef distance() -> Int:\n    print(\"right\")\n    return 8\n\ndef main():\n    print(accept(1 << distance()))\n",
+            "right\n",
+        ),
+    ] {
+        for prod in [false, true] {
+            let out = p.run(source, prod);
+            assert_eq!(out.status.code(), Some(1), "{source}\n{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"),
+                "{source}\n{out:?}"
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{source}");
+        }
+    }
+}
+
+#[test]
 fn literal_shifts_reject_declared_scalar_widths_before_building() {
     let p = Project::new();
     for (ty, width) in [
