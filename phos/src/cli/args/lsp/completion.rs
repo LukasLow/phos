@@ -115,6 +115,53 @@ pub(super) fn items(
 mod tests {
     use super::*;
     #[test]
+    fn bare_call_prefix_uses_actual_active_checker_scopes_and_caps() {
+        let source = concat!(
+            "def choose(item Int) -> Int:\n",
+            "    if item > 0:\n",
+            "        helper := 2\n",
+            "        hel(item)\n",
+            "    helper := hel(item)\n",
+            "    return hel(item)\n",
+            "def hidden(hel Int) -> Int:\n",
+            "    return hel(1)\n",
+            "def helper(item Int) -> Int:\n",
+            "    return item\n"
+        );
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        let facts = phos::checker::bare_call_completions(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 3);
+        assert_eq!(
+            facts.iter().map(|f| f.shadows.clone()).collect::<Vec<_>>(),
+            [vec!["helper".to_owned()], vec![], vec!["helper".to_owned()]]
+        );
+        for (fact, line) in facts.iter().zip([4, 5, 6]) {
+            assert_eq!(fact.span.line, line);
+            assert_eq!(fact.name, "hel");
+            assert_eq!(fact.arity, 1);
+        }
+        assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+        for invalid in [
+            "import .leaf\ndef call_it() -> Int:\n    return hel(1)\n",
+            "def call_it() -> Int:\n    return hel(1 + 2)\n",
+            "def call_it() -> Int:\n    return hel(leaf(1))\n",
+            "def call_it() -> Int:\n    return hel(1) + 1\n",
+            "def call_it() -> Int:\n    value := 1\n    value = hel(1)\n    return value\n",
+            "def call_it() -> Int:\n    if hel(1):\n        return 2\n    return 3\n",
+            "def call_it() -> Int:\n    value := 1\n    value := 2\n    return hel(value)\n",
+        ] {
+            let program = analysis::bounded_syntax(invalid).ok().unwrap();
+            assert!(
+                phos::checker::bare_call_completions(&program, "buffer.phos").is_none(),
+                "{invalid}"
+            );
+        }
+        let many = format!("def call_it():\n{}", "    hel(1)\n".repeat(129));
+        let program = analysis::bounded_syntax(&many).ok().unwrap();
+        assert!(phos::checker::bare_call_completions(&program, "buffer.phos").is_none());
+    }
+
+    #[test]
     fn final_module_segment_and_valid_leaf_only() {
         let text = "import ..pkg:lea\r\nfrom .sibling import item\r\n";
         let parsed = analysis::bounded_syntax(text).ok().unwrap();

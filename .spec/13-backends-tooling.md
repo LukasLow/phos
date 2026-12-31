@@ -194,7 +194,10 @@ Modul- oder Paketnamen mit bereitem Abhängigkeitsgraphen vor. Die Liste
 ist unvollständig. Am exakten Ende des Members eines gewöhnlichen
 qualifizierten Aufrufs werden außerdem eindeutige längere gewöhnliche
 Funktionsnamen mit passender positionaler Stelligkeit aus dem bereit
-beobachteten Zielmodul angeboten. Kein Dateizugriff oder allgemeine
+beobachteten Zielmodul angeboten. Im importfreien Puffer sind auch
+gewöhnliche freie Aufrufpräfixe mit passender Stelligkeit möglich;
+die tatsächlichen aktiven lokalen Bindungen schließen verdeckte
+Kandidaten aus. Kein Dateizugriff oder allgemeine
 Vervollständigung.
 
 ## Weitere Entwicklung

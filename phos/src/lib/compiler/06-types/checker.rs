@@ -164,6 +164,15 @@ pub struct ImportedCallSite {
     pub argument_spans: Vec<Span>,
 }
 
+/// Opt-in actual lexical evidence for completion at a whole ordinary bare call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BareCallPrefix {
+    pub name: String,
+    pub span: Span,
+    pub arity: usize,
+    pub shadows: Vec<String>,
+}
+
 #[derive(Default)]
 struct DefinitionImports {
     modules: HashSet<String>,
@@ -376,6 +385,128 @@ fn ordinary_definition_functions(
         .then_some(functions)
 }
 
+// Completion deliberately has its own gate. An unresolved callee prefix
+// is not definition evidence, and candidate names may genuinely be shadowed.
+fn ordinary_completion_headers(program: &Program) -> bool {
+    if !program.contracts.is_empty()
+        || !program.requirements.is_empty()
+        || program.module_docs.is_some()
+        || !program.apis.is_empty()
+        || !program.tests.is_empty()
+        || !program.origins.is_empty()
+        || !program.constants.is_empty()
+        || !program.comptime_ifs.is_empty()
+        || !program.build_modules.is_empty()
+        || !program.imports.is_empty()
+        || !program.from_imports.is_empty()
+        || !program.symbol_origins.is_empty()
+    {
+        return false;
+    }
+    let mut names = HashSet::new();
+    program.items.iter().all(|item| {
+        let Item::Fn(f) = item else {
+            return false;
+        };
+        f.receiver.is_none()
+            && f.foreign.is_none()
+            && f.generics.is_empty()
+            && is_lower_name(&f.name)
+            && !f.name.starts_with("__")
+            && f.name_span.line != 0
+            && f.name_span.col_start != 0
+            && f.name_span.col_end.checked_sub(f.name_span.col_start) == Some(f.name.len())
+            && names.insert(f.name.as_str())
+            && f.params.iter().all(|p| {
+                !p.is_self
+                    && p.attach.is_none()
+                    && p.ty.as_ref().is_some_and(ordinary_definition_type)
+            })
+            && f.ret
+                .as_ref()
+                .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
+    })
+}
+
+fn completion_atom(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Ident(..)
+    )
+}
+
+fn completion_scalar(expr: &Expr, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match expr {
+        Expr::Unary { expr, .. } => completion_scalar(expr, depth + 1),
+        Expr::Binary { left, right, .. } => {
+            completion_scalar(left, depth + 1) && completion_scalar(right, depth + 1)
+        }
+        atom => completion_atom(atom),
+    }
+}
+
+fn bare_call_shape(expr: &Expr) -> bool {
+    matches!(expr,Expr::Call{callee,args,..} if matches!(callee.as_ref(),Expr::Ident(..)) && args.len()<=128 && args.iter().all(|arg|arg.name.is_none() && completion_atom(&arg.value)))
+}
+
+fn bare_completion_body(body: &[Stmt], depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    let value = |value: &Expr| completion_scalar(value, 0) || bare_call_shape(value);
+    body.iter().all(|stmt| match stmt {
+        Stmt::Bind {
+            name,
+            ty,
+            value: expr,
+            ..
+        } => {
+            matches!(
+                classify_name(name),
+                NameKind::Lower | NameKind::Const | NameKind::Wildcard
+            ) && !name.starts_with("__")
+                && ty.as_ref().is_none_or(ordinary_definition_type)
+                && value(expr)
+        }
+        Stmt::Return { value: expr, .. } => expr.as_ref().is_none_or(value),
+        Stmt::Expr { expr, .. } => bare_call_shape(expr),
+        Stmt::If {
+            branches,
+            else_body,
+            ..
+        } => {
+            !branches.is_empty()
+                && branches.iter().all(|(cond, stmts)| {
+                    completion_scalar(cond, 0) && bare_completion_body(stmts, depth + 1)
+                })
+                && else_body
+                    .as_ref()
+                    .is_none_or(|stmts| bare_completion_body(stmts, depth + 1))
+        }
+        _ => false,
+    })
+}
+
+/// Separate completion-only pass. The normal checker decides known local
+/// binding errors, and a prefix never becomes positive definition evidence.
+pub fn bare_call_completions(program: &Program, file: &str) -> Option<Vec<BareCallPrefix>> {
+    if !ordinary_completion_headers(program)
+        || !program
+            .items
+            .iter()
+            .all(|item| matches!(item,Item::Fn(f) if bare_completion_body(&f.body,0)))
+    {
+        return None;
+    }
+    let mut checker = Checker::new(file);
+    checker.bare_call_prefixes = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    checker.bare_call_prefixes
+}
+
 /// Opt-in, bounded evidence for ordinary local/parameter reads, plain
 /// local assignment targets, and direct named ordinary free-function calls.
 /// Unsupported syntax, a binding-check error or overflow yields no evidence.
@@ -494,6 +625,7 @@ struct Checker<'a> {
     definition_imports: Option<DefinitionImports>,
     imported_calls: Option<Vec<ImportedCallSite>>,
     imported_call_overflow: bool,
+    bare_call_prefixes: Option<Vec<BareCallPrefix>>,
     file: &'a str,
     imported_modules: HashSet<String>,
     build_modules: HashSet<String>,
@@ -513,6 +645,7 @@ impl<'a> Checker<'a> {
             definition_imports: None,
             imported_calls: None,
             imported_call_overflow: false,
+            bare_call_prefixes: None,
             file,
             imported_modules: HashSet::new(),
             build_modules: HashSet::new(),
@@ -1152,6 +1285,7 @@ impl<'a> Checker<'a> {
                 }
                 // Evaluate RHS before introducing the new binding.
                 self.check_expr(value)?;
+                self.record_bare_call_prefix(value);
 
                 if name == "_" {
                     return Ok(());
@@ -1234,6 +1368,7 @@ impl<'a> Checker<'a> {
             Stmt::Return { value, .. } => {
                 if let Some(v) = value {
                     self.check_expr(v)?;
+                    self.record_bare_call_prefix(v);
                 }
                 Ok(())
             }
@@ -1333,7 +1468,11 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
             Stmt::Drop { expr, .. } => self.check_expr(expr),
-            Stmt::Expr { expr, .. } => self.check_expr(expr),
+            Stmt::Expr { expr, .. } => {
+                self.check_expr(expr)?;
+                self.record_bare_call_prefix(expr);
+                Ok(())
+            }
         }
     }
 
@@ -1593,6 +1732,44 @@ impl<'a> Checker<'a> {
                 declaration_span,
                 kind,
                 call,
+            });
+        }
+    }
+
+    // Called only for a checked entire RHS/return/expression statement,
+    // before introducing a new binding. No speculative lexical scan.
+    fn record_bare_call_prefix(&mut self, expr: &Expr) {
+        if self.bare_call_prefixes.is_none() || !bare_call_shape(expr) {
+            return;
+        }
+        let Expr::Call { callee, args, .. } = expr else {
+            return;
+        };
+        let Expr::Ident(name, span) = callee.as_ref() else {
+            return;
+        };
+        if !direct_definition_function_name(name) || self.lookup(name).is_some() {
+            return;
+        }
+        let mut shadows = Vec::new();
+        for candidate in self.scopes.iter().flat_map(|scope| scope.keys()) {
+            if candidate.starts_with(name) && !shadows.contains(candidate) {
+                if shadows.len() == MAX_LOCAL_DEFINITIONS {
+                    return;
+                }
+                shadows.push(candidate.clone());
+            }
+        }
+        shadows.sort();
+        let facts = self.bare_call_prefixes.as_mut().expect("enabled collector");
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.bare_call_prefixes = None;
+        } else {
+            facts.push(BareCallPrefix {
+                name: name.clone(),
+                span: *span,
+                arity: args.len(),
+                shadows,
             });
         }
     }

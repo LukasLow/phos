@@ -702,6 +702,37 @@ fn qualified_completion_names(text: &str, prefix: &str, arity: usize) -> Option<
     Some(names)
 }
 
+fn bare_call_completion(text: &str, position: (usize, usize)) -> Option<String> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    let facts = phos::checker::bare_call_completions(&program, "buffer.phos")?;
+    let mut selected = None;
+    for fact in &facts {
+        let range = super::outline::name_range(text, &fact.name, fact.span)?;
+        if position == (range.0, range.2) && selected.replace((fact, range)).is_some() {
+            return None;
+        }
+    }
+    let (fact, range) = selected?;
+    let mut names = BTreeSet::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else {
+            return None;
+        };
+        if f.name != fact.name
+            && f.name.starts_with(&fact.name)
+            && !fact.shadows.contains(&f.name)
+            && phos::checker::ordinary_imported_call_target(f, fact.arity)
+            && binding_count(&program, &f.name) == 1
+        {
+            super::outline::name_range(text, &f.name, f.name_span)?;
+            if !names.insert(f.name.clone()) {
+                return None;
+            }
+        }
+    }
+    completion::items(&names, range, 3)
+}
+
 fn direct_symbol_range(
     text: &str,
     name: &str,
@@ -1309,6 +1340,29 @@ impl Roots {
                 .flatten()
         })?;
         completion::items(&names, request.range, 3)
+    }
+
+    /// A separate opt-in checker pass proves ordinary whole bare call
+    /// prefixes and their active lexical shadows, only in this buffer.
+    pub(super) fn bare_call_completion(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || bare_call_completion(text, position))
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })
     }
 
     /// Relative import token navigation is intentionally independent of the

@@ -3749,3 +3749,137 @@ fn lsp_qualified_call_completion_reuses_current_call_and_exact_provider_proof() 
         assert!(items(id).is_empty(), "id {id}: {:?}", items(id));
     }
 }
+
+#[test]
+fn lsp_bare_call_completion_uses_checked_lexical_shadow_at_exact_callee_end() {
+    let project = Project::new("lsp-bare-call-completion");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let targets = concat!(
+        "def helper(item Int) -> Int:\r\n    return item\r\n",
+        "def helpful(item Int) -> Int:\r\n    return item\r\n",
+        "def helix(item Int, other Int) -> Int:\r\n    return item + other\r\n",
+        "def _helper(item Int) -> Int:\r\n    return item\r\n"
+    );
+    let source = format!(
+        "def choose(item Int) -> Int:\r\n    if item > 0:\r\n        helper := 2\r\n        hel(item)\r\n    helper := hel(item)\r\n    return hel(item)\r\ndef hidden(hel Int) -> Int:\r\n    return hel(1)\r\n{targets}"
+    );
+    let request = |id, line, character| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/completion","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            request(10, 4, 17),
+            opened(uri, 1, &source),
+            request(11, 3, 11),
+            request(12, 4, 17),
+            request(13, 5, 14),
+            request(14, 7, 14),
+            request(15, 4, 16),
+            request(16, 4, 18),
+            definition_request(17, uri, 4, 15),
+            signature_request(18, uri, 4, 18),
+            opened(alias, 1, &source),
+            request(19, 4, 17),
+            closed(alias),
+            request(20, 4, 17),
+            changed(uri, "2", "[]"),
+            request(21, 4, 17),
+            replaced(uri, 1, &source),
+            request(22, 4, 17),
+            replaced(uri, 3, &source),
+            request(23, 4, 17),
+            replaced(
+                uri,
+                4,
+                &format!("def choose(helper Int) -> Int:\r\n    return hel(1)\r\n{targets}"),
+            ),
+            request(24, 1, 14),
+            replaced(
+                uri,
+                5,
+                &format!(
+                    "import .leaf\r\ndef choose(item Int) -> Int:\r\n    return hel(item)\r\n{targets}"
+                ),
+            ),
+            opened(
+                "file:///virtual/project/leaf.phos",
+                1,
+                "def answer() -> Int:\n    return 1\n",
+            ),
+            request(25, 2, 14),
+            replaced(
+                uri,
+                6,
+                &format!("def choose(item Int) -> Int:\r\n    return hel(item + 1)\r\n{targets}"),
+            ),
+            request(26, 1, 14),
+            replaced(
+                uri,
+                7,
+                &format!(
+                    "def choose(item Int) -> Int:\r\n    return hel(item)\r\ndef hel(item Int) -> Int:\r\n    return item\r\n{targets}"
+                ),
+            ),
+            request(27, 1, 14),
+            closed(uri),
+            request(28, 1, 14),
+        ],
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let items = |id| {
+        let result = response(id).get("result").unwrap();
+        assert_eq!(
+            result.get("isIncomplete").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        result.get("items").unwrap().as_array().unwrap()
+    };
+    for (id, row, col, expected) in [
+        (11, 3, 8, vec!["helpful"]),
+        (12, 4, 14, vec!["helper", "helpful"]),
+        (13, 5, 11, vec!["helpful"]),
+        (20, 4, 14, vec!["helper", "helpful"]),
+        (23, 4, 14, vec!["helper", "helpful"]),
+        (24, 1, 11, vec!["helpful"]),
+        (27, 1, 11, vec!["helper", "helpful"]),
+    ] {
+        let actual = items(id)
+            .iter()
+            .map(|item| {
+                let name = item.get("label").and_then(JsonValue::as_str).unwrap();
+                assert_eq!(item.get("kind").and_then(JsonValue::as_u64), Some(3));
+                let edit = item.get("textEdit").unwrap();
+                assert_eq!(edit.get("newText").and_then(JsonValue::as_str), Some(name));
+                let range = edit.get("range").unwrap();
+                for (key, expected) in [("start", col), ("end", col + 3)] {
+                    let pos = range.get(key).unwrap();
+                    assert_eq!(pos.get("line").and_then(JsonValue::as_u64), Some(row));
+                    assert_eq!(
+                        pos.get("character").and_then(JsonValue::as_u64),
+                        Some(expected)
+                    );
+                }
+                name
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "request {id}");
+    }
+    for id in [10, 14, 15, 16, 19, 21, 22, 25, 26, 28] {
+        assert!(items(id).is_empty(), "id {id}: {:?}", items(id));
+    }
+    for id in [17, 18] {
+        assert!(matches!(response(id).get("result"), Some(JsonValue::Null)));
+    }
+}
