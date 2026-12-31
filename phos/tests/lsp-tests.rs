@@ -3502,3 +3502,132 @@ fn lsp_rename_is_an_exact_versioned_suggestion_and_never_mutates_buffer() {
         }
     }
 }
+
+#[test]
+fn lsp_relative_module_completion_uses_only_exact_open_ready_candidates() {
+    let project = Project::new("lsp-module-completion");
+    let root = "file:///virtual/project";
+    let separate = "file:///virtual/project/pkg/separate";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let leaf_alias = "file:///virtual/project/%6ceaf.phos";
+    let leaf_pkg = "file:///virtual/project/leaf/__init__.phos";
+    let learn = "file:///virtual/project/learn/__init__.phos";
+    let lead = "file:///virtual/project/lead.phos";
+    let source =
+        "import .lea\r\nimport .missing\r\n# .leaf 😀 decoy\r\ndef main():\r\n    print(1)\r\n";
+    let ready = "def helper() -> Int:\n    return 17\n";
+    let request = |id, uri: &str, line, character| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/completion","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let frames=graph_session_frames(&project,&[root,separate],vec![
+        request(10,uri,0,11),opened(uri,1,source),request(11,uri,0,11),
+        opened(leaf,1,ready),opened(learn,1,ready),opened(lead,1,"import .missing\n"),
+        opened("file:///virtual/project/lea.phos",1,ready),opened("file:///virtual/project/least.phos",1,"def broken(\n"),
+        opened("file:///virtual/project/leak.phos",1,"import .main\n"),opened("file:///virtual/project/lea-invalid.phos",1,ready),
+        opened("file:///virtual/project/leash.phos",1,"import .lea\ndef broken() -> Int:\n    value := 1\n    value := 2\n    return value\n"),
+        request(12,uri,0,11),request(13,uri,0,10),request(14,uri,0,12),request(15,uri,2,7),
+        opened(leaf_alias,1,ready),request(16,uri,0,11),changed(leaf_alias,"2","[]"),request(17,uri,0,11),closed(leaf_alias),request(18,uri,0,11),
+        opened(leaf_pkg,1,ready),request(19,uri,0,11),closed(leaf_pkg),request(20,uri,0,11),
+        opened(alias,1,source),request(21,uri,0,11),closed(alias),changed(uri,"2","[]"),request(22,uri,0,11),replaced(uri,1,source),request(23,uri,0,11),replaced(uri,3,source),request(24,uri,0,11),
+        replaced(uri,4,"from .lea import helper\ndef main():\n    print(1)\n"),request(25,uri,0,9),
+        replaced(uri,5,"import .pkg:lea\n"),opened("file:///virtual/project/pkg/leaf.phos",1,ready),opened("file:///virtual/project/pkg/separate/learn.phos",1,ready),request(26,uri,0,15),
+        replaced(uri,6,"import ..lea\n"),request(27,uri,0,12),
+        replaced(uri,7,"import .lea\ndef choose() -> Int:\n    value := 1\n    value := 2\n    return value\n"),request(28,uri,0,11),
+        replaced(uri,8,"import .\n"),request(29,uri,0,8),closed(uri),request(30,uri,0,11),
+        r#"{"jsonrpc":"2.0","id":31,"method":"textDocument/completion","params":{"textDocument":{},"position":{"line":0,"character":0}}}"#.to_owned(),
+    ]);
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let provider = response(1)
+        .get("result")
+        .unwrap()
+        .get("capabilities")
+        .unwrap()
+        .get("completionProvider")
+        .unwrap();
+    assert!(matches!(provider,JsonValue::Object(map) if map.is_empty()));
+    let items = |id| {
+        let result = response(id).get("result").unwrap();
+        assert_eq!(
+            result.get("isIncomplete").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        result.get("items").unwrap().as_array().unwrap()
+    };
+    for (id, expected, start, end) in [
+        (12, vec!["leaf", "learn"], 8, 11),
+        (16, vec!["learn"], 8, 11),
+        (17, vec!["learn"], 8, 11),
+        (18, vec!["leaf", "learn"], 8, 11),
+        (19, vec!["learn"], 8, 11),
+        (20, vec!["leaf", "learn"], 8, 11),
+        (24, vec!["leaf", "learn"], 8, 11),
+        (25, vec!["leaf", "learn"], 6, 9),
+        (26, vec!["leaf"], 12, 15),
+    ] {
+        let actual = items(id)
+            .iter()
+            .map(|item| {
+                let label = item.get("label").and_then(JsonValue::as_str).unwrap();
+                assert_eq!(item.get("kind").and_then(JsonValue::as_u64), Some(9));
+                let edit = item.get("textEdit").unwrap();
+                assert_eq!(edit.get("newText").and_then(JsonValue::as_str), Some(label));
+                let range = edit.get("range").unwrap();
+                for (key, col) in [("start", start), ("end", end)] {
+                    let pos = range.get(key).unwrap();
+                    assert_eq!(pos.get("line").and_then(JsonValue::as_u64), Some(0));
+                    assert_eq!(pos.get("character").and_then(JsonValue::as_u64), Some(col));
+                }
+                assert!(item.get("additionalTextEdits").is_none());
+                label
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "request {id}");
+    }
+    for id in [10, 11, 13, 14, 15, 21, 22, 23, 27, 28, 29, 30] {
+        assert!(items(id).is_empty(), "request {id}: {:?}", items(id));
+    }
+    assert!(
+        matches!(response(31).get("error").unwrap().get("code"),Some(JsonValue::Number(n)) if *n == -32602.0)
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[],
+        vec![
+            opened(uri, 1, source),
+            opened(leaf, 1, ready),
+            request(32, uri, 0, 11),
+        ],
+    );
+    assert!(
+        frames[0]
+            .get("result")
+            .unwrap()
+            .get("capabilities")
+            .unwrap()
+            .get("completionProvider")
+            .is_none()
+    );
+    assert!(
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(32))
+            .unwrap()
+            .get("result")
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

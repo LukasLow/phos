@@ -2,6 +2,7 @@ use phos::json_mini::{JsonValue, parse_json_strict};
 use std::io::{BufReader, Read, Write};
 
 mod analysis;
+mod completion;
 mod definition;
 mod document;
 mod formatting;
@@ -89,7 +90,10 @@ prepareRename/rename schlägt nur bei kompatibler Client-Unterstützung
 versionsgebundene Änderungen für genau eine vollständig nachgewiesene
 lokale Namensgruppe im offenen importfreien Puffer vor. Der neue Name
 muss eindeutig sein; geänderter Text wird intern erneut geprüft.
-Keine Umbenennung von Funktionen oder Dateien, kein Schreibzugriff."#;
+Keine Umbenennung von Funktionen oder Dateien, kein Schreibzugriff.
+completion bietet am exakten Ende eines gegebenen relativen Importpfads
+nur beobachtete eindeutige offene Modul- oder Paketnamen als Vorschläge.
+Kein Dateizugriff und keine allgemeine Vervollständigung."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -271,7 +275,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let rename_provider = if rename_enabled { rename::PROVIDER } else { "" };
                     state = State::Ready;
                     let definition_provider = if roots.has_roots() {
-                        r#","definitionProvider":true,"signatureHelpProvider":{},"referencesProvider":true"#
+                        r#","definitionProvider":true,"signatureHelpProvider":{},"referencesProvider":true,"completionProvider":{}"#
                     } else {
                         ""
                     };
@@ -361,6 +365,24 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let result = roots
                         .signature_help(&docs, uri, position)
                         .unwrap_or_else(|| "null".to_owned());
+                    send_result(&mut output, request_id, &result)?;
+                }
+                ("textDocument/completion", State::Ready) => {
+                    let Some(params) = message.get("params") else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(uri) = params.get("textDocument").and_then(document::uri) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(position) = params.get("position").and_then(document::position) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let result = roots
+                        .module_completion(&docs, uri, position)
+                        .unwrap_or_else(|| completion::EMPTY.to_owned());
                     send_result(&mut output, request_id, &result)?;
                 }
                 ("textDocument/semanticTokens/full", State::Ready) => {

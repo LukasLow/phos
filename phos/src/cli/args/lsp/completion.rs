@@ -1,0 +1,160 @@
+//! Bounded plain-text completion suggestions from exact observed source.
+use super::{analysis, outline::name_range, quote, references::Range};
+use phos::{
+    ast::ModulePath,
+    lexer::{TokenKind, lex},
+    span::Span,
+};
+use std::collections::BTreeSet;
+
+pub(super) const EMPTY: &str = r#"{"isIncomplete":true,"items":[]}"#;
+const MAX_COMPLETIONS: usize = 128;
+const MAX_RESPONSE: usize = 512 * 1024;
+
+pub(super) fn module_range(
+    text: &str,
+    path: &ModulePath,
+    position: (usize, usize),
+) -> Option<Range> {
+    if path.relative_dots == 0 || path.root.is_some() {
+        return None;
+    }
+    let leaf = path.segments.last()?;
+    let (row, _, end) = name_range(text, &path.display_str(), path.span)?;
+    if position != (row, end) {
+        return None;
+    }
+    let start = path.span.col_end.checked_sub(leaf.len())?;
+    if start < path.span.col_start {
+        return None;
+    }
+    name_range(
+        text,
+        leaf,
+        Span::new(path.span.line, start, path.span.col_end),
+    )
+}
+
+pub(super) fn module_leaf(path: &[String], parent: &[String]) -> Option<String> {
+    let suffix = path.strip_prefix(parent)?;
+    match suffix {
+        [file] => file.strip_suffix(".phos").map(str::to_owned),
+        [directory, file] if file == phos::source::INIT_FILE => Some(directory.clone()),
+        _ => None,
+    }
+}
+
+pub(super) fn valid_leaf(name: &str) -> bool {
+    let Ok(tokens) = lex(name, "buffer.phos") else {
+        return false;
+    };
+    matches!(tokens.as_slice(),[token,newline,eof] if matches!(&token.kind,TokenKind::Ident(id) if id==name) && matches!(newline.kind,TokenKind::Newline) && matches!(eof.kind,TokenKind::Eof) && name_range(name,name,token.span).is_some())
+}
+
+/// Binding-only proof on the parsed in-memory program, even when the path
+/// prefix itself is unresolved. No provider lookup or backend execution.
+pub(super) fn binding_ready(text: &str, import: Option<&ModulePath>) -> bool {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn_scoped(scope, || {
+                let Ok(program) = analysis::bounded_syntax(text) else {
+                    return false;
+                };
+                if let Some(import) = import {
+                    let count = program
+                        .imports
+                        .iter()
+                        .map(|i| &i.path)
+                        .chain(program.from_imports.iter().map(|i| &i.path))
+                        .filter(|candidate| *candidate == import)
+                        .count();
+                    if count != 1 {
+                        return false;
+                    }
+                }
+                phos::checker::check_program(&program, "buffer.phos").is_ok()
+            })
+            .ok()
+            .and_then(|thread| thread.join().ok())
+            .unwrap_or(false)
+    })
+}
+
+pub(super) fn items(
+    names: &BTreeSet<String>,
+    (row, start, end): Range,
+    kind: usize,
+) -> Option<String> {
+    if names.len() > MAX_COMPLETIONS {
+        return None;
+    }
+    let mut result = String::from(r#"{"isIncomplete":true,"items":["#);
+    for (index, name) in names.iter().enumerate() {
+        let label = quote(name);
+        let item = format!(
+            r#"{{"label":{label},"kind":{kind},"textEdit":{{"range":{{"start":{{"line":{row},"character":{start}}},"end":{{"line":{row},"character":{end}}}}},"newText":{label}}}}}"#
+        );
+        let extra = item
+            .len()
+            .checked_add(usize::from(index != 0))?
+            .checked_add(2)?;
+        if result.len().checked_add(extra)? > MAX_RESPONSE {
+            return None;
+        }
+        if index != 0 {
+            result.push(',');
+        }
+        result.push_str(&item);
+    }
+    result.push_str("]}");
+    Some(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn final_module_segment_and_valid_leaf_only() {
+        let text = "import ..pkg:lea\r\nfrom .sibling import item\r\n";
+        let parsed = analysis::bounded_syntax(text).ok().unwrap();
+        assert_eq!(
+            module_range(text, &parsed.imports[0].path, (0, 16)),
+            Some((0, 13, 16))
+        );
+        assert!(module_range(text, &parsed.imports[0].path, (0, 15)).is_none());
+        assert_eq!(
+            module_range(text, &parsed.from_imports[0].path, (1, 13)),
+            Some((1, 6, 13))
+        );
+        assert!(valid_leaf("leaf"));
+        for name in ["if", "abc.def", "abc def", "abc/def", ""] {
+            assert!(!valid_leaf(name), "{name}");
+        }
+        let parent = vec!["virtual".to_owned(), "project".to_owned()];
+        let path = |suffix: &[&str]| {
+            parent
+                .iter()
+                .cloned()
+                .chain(suffix.iter().map(|s| s.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            module_leaf(&path(&["leaf.phos"]), &parent).as_deref(),
+            Some("leaf")
+        );
+        assert_eq!(
+            module_leaf(&path(&["learn", phos::source::INIT_FILE]), &parent).as_deref(),
+            Some("learn")
+        );
+        assert!(module_leaf(&path(&["learn", "sub.phos"]), &parent).is_none());
+        assert!(
+            items(
+                &(0..129).map(|i| format!("leaf{i}")).collect(),
+                (0, 0, 1),
+                9
+            )
+            .is_none()
+        );
+    }
+}

@@ -188,6 +188,10 @@ Nur eine vollständig nachgewiesene lokale Namensgruppe in einem
 eindeutigen importfreien Puffer, ohne Namenskollision und nach erneuter
 Prüfung des rein internen Änderungsvorschlags. Keine Funktions-, Datei-
 oder projektweite Umbenennung, keine automatische Anwendung.
+`completion` schlägt am exakten Ende einer vorhandenen relativen
+Importpfadkomponente ausschließlich passende eindeutig beobachtete
+Modul- oder Paketnamen mit bereitem Abhängigkeitsgraphen vor. Die Liste
+ist unvollständig; kein Dateizugriff oder allgemeine Vervollständigung.
 
 ## Weitere Entwicklung
 

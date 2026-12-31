@@ -1,7 +1,7 @@
 //! Bounded logical graph of observed editor buffers. Never use filesystem
 //! path resolution, metadata, project manifests or a compiler backend here.
 use super::{
-    analysis,
+    analysis, completion,
     document::{self, Documents},
 };
 use phos::{
@@ -10,7 +10,7 @@ use phos::{
     source::{INIT_FILE, ModuleCandidate, choose_module_candidate},
     span::Span,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ROOTS: usize = 128;
 const MAX_URI: usize = 4096;
@@ -1109,6 +1109,96 @@ impl Roots {
                 .flatten()
         })?;
         Some(call_hover_response(&signature, request.range))
+    }
+
+    /// Complete only the exact existing final relative module-path token
+    /// from coherent observed siblings or immediate package initializers.
+    pub(super) fn module_completion(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let root = self.root_for_uri(uri)?;
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        let nodes = self.observed_nodes(root, docs);
+        let source = nodes
+            .iter()
+            .position(|node| node.editor.is_some_and(|(name, _)| name == uri))?;
+        let source_analysis = nodes[source].analysis.as_ref()?;
+        if source_analysis.status != analysis::Status::Parsed {
+            return None;
+        }
+        let mut matched = source_analysis.imports.iter().filter_map(|path| {
+            completion::module_range(text, path, position).map(|range| (path, range))
+        });
+        let (import, range) = matched.next()?;
+        if matched.next().is_some() || !completion::binding_ready(text, Some(import)) {
+            return None;
+        }
+        let (prefix, segments) = import.segments.split_last()?;
+        let base_len = nodes[source].path.len().checked_sub(import.relative_dots)?;
+        if base_len < self.paths[root].len()
+            || self.root_for_path(&nodes[source].path[..base_len]) != Some(root)
+        {
+            return None;
+        }
+        let mut parent = nodes[source].path[..base_len].to_vec();
+        parent.extend(segments.iter().cloned());
+        if self.root_for_path(&parent) != Some(root) {
+            return None;
+        }
+        let leaves: BTreeSet<_> = nodes
+            .iter()
+            .filter_map(|node| completion::module_leaf(&node.path, &parent))
+            .filter(|leaf| {
+                leaf != prefix && leaf.starts_with(prefix) && completion::valid_leaf(leaf)
+            })
+            .collect();
+        let edges = self.graph_edges(root, &nodes)?;
+        let reachable = reachability(&edges);
+        let statuses = statuses(&nodes, &edges, &reachable);
+        let mut open = BTreeMap::<LogicalPath, Vec<usize>>::new();
+        for (index, node) in nodes.iter().enumerate() {
+            open.entry(node.path.clone()).or_default().push(index);
+        }
+        // The unresolved source prefix itself is not a dependency failure
+        // for completion. Each proposed replacement must lead to a ready
+        // graph that cannot reach the source, preserving the cycle rule.
+        let mut local_ready = vec![None; nodes.len()];
+        let mut names = BTreeSet::new();
+        for leaf in leaves {
+            let mut candidate = import.clone();
+            *candidate.segments.last_mut()? = leaf.clone();
+            let Destination::Open(target) =
+                destination(self, root, &nodes[source].path, &candidate, &open)
+            else {
+                continue;
+            };
+            if target == source
+                || reachable[target][source]
+                || statuses[target] != DependencyStatus::Parsed
+            {
+                continue;
+            }
+            let ready = (0..nodes.len())
+                .filter(|&i| i == target || reachable[target][i])
+                .all(|i| {
+                    *local_ready[i].get_or_insert_with(|| {
+                        nodes[i]
+                            .text
+                            .is_some_and(|text| completion::binding_ready(text, None))
+                    })
+                });
+            if ready {
+                names.insert(leaf);
+            }
+        }
+        completion::items(&names, range, 9)
     }
 
     /// Relative import token navigation is intentionally independent of the
