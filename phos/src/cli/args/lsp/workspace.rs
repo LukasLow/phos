@@ -733,6 +733,37 @@ fn bare_call_completion(text: &str, position: (usize, usize)) -> Option<String> 
     completion::items(&names, range, 3)
 }
 
+fn local_value_completion(text: &str, position: (usize, usize)) -> Option<String> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    let facts = phos::checker::local_value_prefixes(&program, "buffer.phos")?;
+    let mut selected = None;
+    for fact in &facts {
+        let range = super::outline::name_range(text, &fact.name, fact.span)?;
+        if position == (range.0, range.2) && selected.replace((fact, range)).is_some() {
+            return None;
+        }
+    }
+    let (fact, range) = selected?;
+    if binding_count(&program, &fact.name) != 0 {
+        return None;
+    }
+    let mut names = BTreeSet::new();
+    let mut declarations = BTreeSet::new();
+    for (name, span) in &fact.candidates {
+        let declaration = super::outline::name_range(text, name, *span)?;
+        if name == &fact.name
+            || !name.starts_with(&fact.name)
+            || binding_count(&program, name) != 0
+            || (declaration.0, declaration.2) > (range.0, range.1)
+            || !names.insert(name.clone())
+            || !declarations.insert(declaration)
+        {
+            return None;
+        }
+    }
+    completion::items(&names, range, 6)
+}
+
 fn direct_symbol_range(
     text: &str,
     name: &str,
@@ -1359,6 +1390,30 @@ impl Roots {
             std::thread::Builder::new()
                 .stack_size(32 * 1024 * 1024)
                 .spawn_scoped(scope, || bare_call_completion(text, position))
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })
+    }
+
+    /// Complete whole ordinary values only from exact current local
+    /// declaration facts; the normal compiler and other editor collectors
+    /// never enable this completion-specific pass.
+    pub(super) fn local_value_completion(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || local_value_completion(text, position))
                 .ok()
                 .and_then(|thread| thread.join().ok())
                 .flatten()

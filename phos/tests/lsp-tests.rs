@@ -3893,3 +3893,145 @@ fn lsp_bare_call_completion_uses_checked_lexical_shadow_at_exact_callee_end() {
         assert!(matches!(response(id).get("result"), Some(JsonValue::Null)));
     }
 }
+
+#[test]
+fn lsp_local_value_completion_uses_only_visible_whole_value_prefix_declarations() {
+    let project = Project::new("lsp-local-value-completion");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let source = concat!(
+        "def choose(items Int, item_count Int) -> Int:\r\n",
+        "    item_total := 3\r\n",
+        "    item_temp := it\r\n",
+        "    item_total = it\r\n",
+        "    return it\r\n",
+        "def _hidden(items Int) -> Int:\r\n    return it\r\n"
+    );
+    let request = |id, line, character| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/completion","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            request(10, 2, 19),
+            opened(uri, 1, source),
+            request(11, 2, 19),
+            request(12, 3, 19),
+            request(13, 4, 13),
+            request(14, 2, 18),
+            request(15, 2, 13),
+            request(16, 3, 14),
+            request(17, 6, 13),
+            definition_request(18, uri, 4, 11),
+            opened(alias, 1, source),
+            request(19, 2, 19),
+            closed(alias),
+            request(20, 2, 19),
+            changed(uri, "2", "[]"),
+            request(21, 2, 19),
+            replaced(uri, 1, source),
+            request(22, 2, 19),
+            replaced(uri, 3, source),
+            request(23, 2, 19),
+            replaced(
+                uri,
+                4,
+                "def choose(items Int) -> Int:\n    item_total := 2\n    return item_\n",
+            ),
+            request(24, 2, 16),
+            replaced(uri, 5, "def choose(items Int) -> Int:\n    return it + 1\n"),
+            request(25, 1, 13),
+            replaced(
+                uri,
+                6,
+                "def choose(items Int) -> Int:\n    items = it\n    return it\n",
+            ),
+            request(26, 2, 13),
+            replaced(
+                uri,
+                7,
+                "def choose(items Int) -> Int:\n    if true:\n        return it\n    return 0\n",
+            ),
+            request(27, 2, 17),
+            replaced(
+                uri,
+                8,
+                "def choose(item Str, items Str) -> Str:\n    return item\n",
+            ),
+            request(28, 1, 15),
+            replaced(
+                uri,
+                9,
+                "def choose(items Int) -> Int:\n    return it\ndef it() -> Int:\n    return 1\n",
+            ),
+            request(29, 1, 13),
+            closed(uri),
+            request(30, 2, 19),
+        ],
+    );
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let items = |id| {
+        let result = response(id).get("result").unwrap();
+        assert_eq!(
+            result.get("isIncomplete").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        result.get("items").unwrap().as_array().unwrap()
+    };
+    for (id, row, col, len, expected) in [
+        (11, 2, 17, 2, vec!["item_count", "item_total", "items"]),
+        (
+            12,
+            3,
+            17,
+            2,
+            vec!["item_count", "item_temp", "item_total", "items"],
+        ),
+        (
+            13,
+            4,
+            11,
+            2,
+            vec!["item_count", "item_temp", "item_total", "items"],
+        ),
+        (20, 2, 17, 2, vec!["item_count", "item_total", "items"]),
+        (23, 2, 17, 2, vec!["item_count", "item_total", "items"]),
+        (24, 2, 11, 5, vec!["item_total"]),
+        (28, 1, 11, 4, vec!["items"]),
+    ] {
+        let actual = items(id)
+            .iter()
+            .map(|item| {
+                let name = item.get("label").and_then(JsonValue::as_str).unwrap();
+                assert_eq!(item.get("kind").and_then(JsonValue::as_u64), Some(6));
+                let edit = item.get("textEdit").unwrap();
+                assert_eq!(edit.get("newText").and_then(JsonValue::as_str), Some(name));
+                let range = edit.get("range").unwrap();
+                for (key, expected) in [("start", col), ("end", col + len)] {
+                    let pos = range.get(key).unwrap();
+                    assert_eq!(pos.get("line").and_then(JsonValue::as_u64), Some(row));
+                    assert_eq!(
+                        pos.get("character").and_then(JsonValue::as_u64),
+                        Some(expected)
+                    );
+                }
+                name
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "request {id}");
+    }
+    for id in [10, 14, 15, 16, 17, 19, 21, 22, 25, 26, 27, 29, 30] {
+        assert!(items(id).is_empty(), "id {id}: {:?}", items(id));
+    }
+    assert!(matches!(response(18).get("result"), Some(JsonValue::Null)));
+}

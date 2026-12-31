@@ -197,7 +197,10 @@ Funktionsnamen mit passender positionaler Stelligkeit aus dem bereit
 beobachteten Zielmodul angeboten. Im importfreien Puffer sind auch
 gewöhnliche freie Aufrufpräfixe mit passender Stelligkeit möglich;
 die tatsächlichen aktiven lokalen Bindungen schließen verdeckte
-Kandidaten aus. Kein Dateizugriff oder allgemeine
+Kandidaten aus. Ganze gewöhnliche lokale Wertpräfixe in geradlinigen
+Bindungen, einfachen lokalen Zuweisungen und Rückgaben können an
+ihrer exakten Token-Endposition sichtbare lokale Deklarationen oder
+Parameter vorschlagen (keine Typprüfung). Kein Dateizugriff oder allgemeine
 Vervollständigung.
 
 ## Weitere Entwicklung

@@ -173,6 +173,14 @@ pub struct BareCallPrefix {
     pub shadows: Vec<String>,
 }
 
+/// Opt-in actual in-scope declarations for a whole ordinary value prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalValuePrefix {
+    pub name: String,
+    pub span: Span,
+    pub candidates: Vec<(String, Span)>,
+}
+
 #[derive(Default)]
 struct DefinitionImports {
     modules: HashSet<String>,
@@ -507,6 +515,91 @@ pub fn bare_call_completions(program: &Program, file: &str) -> Option<Vec<BareCa
     checker.bare_call_prefixes
 }
 
+fn local_value_scalar(expr: &Expr, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match expr {
+        Expr::Unary { op, expr, .. } => {
+            matches!(op, UnaryOp::Neg | UnaryOp::Not) && local_value_scalar(expr, depth + 1)
+        }
+        Expr::Binary {
+            op, left, right, ..
+        } => {
+            matches!(
+                op,
+                BinaryOp::Add
+                    | BinaryOp::Sub
+                    | BinaryOp::Mul
+                    | BinaryOp::Div
+                    | BinaryOp::FloorDiv
+                    | BinaryOp::Rem
+                    | BinaryOp::Eq
+                    | BinaryOp::Ne
+                    | BinaryOp::Lt
+                    | BinaryOp::Le
+                    | BinaryOp::Gt
+                    | BinaryOp::Ge
+                    | BinaryOp::And
+                    | BinaryOp::Or
+            ) && local_value_scalar(left, depth + 1)
+                && local_value_scalar(right, depth + 1)
+        }
+        atom => completion_atom(atom),
+    }
+}
+
+fn ordinary_local_value_body(body: &[Stmt]) -> bool {
+    body.iter().all(|stmt| match stmt {
+        Stmt::Bind {
+            name, ty, value, ..
+        } => {
+            is_lower_name(name)
+                && !name.starts_with("__")
+                && ty.as_ref().is_none_or(ordinary_definition_type)
+                && local_value_scalar(value, 0)
+        }
+        Stmt::Assign {
+            target: Expr::Ident(name, _),
+            ty: None,
+            value,
+            ..
+        } => direct_definition_function_name(name) && local_value_scalar(value, 0),
+        Stmt::Return { value, .. } => value
+            .as_ref()
+            .is_none_or(|value| local_value_scalar(value, 0)),
+        _ => false,
+    })
+}
+
+fn exact_plain_parameter(p: &Param) -> bool {
+    let (Some(name), Some(TypeExpr::Named { span, .. })) = (p.name_span, p.ty.as_ref()) else {
+        return false;
+    };
+    !p.is_self
+        && p.attach.is_none()
+        && direct_definition_function_name(&p.name)
+        && name.line > 0
+        && name.col_start > 0
+        && name.line == span.line
+        && name.col_end.checked_sub(name.col_start) == Some(p.name.len())
+        && name.col_start == p.span.col_start
+        && name.col_end < span.col_start
+        && span.col_end <= p.span.col_end
+}
+
+/// Separate straight-line value-prefix pass. Candidate declarations come
+/// from the actual checker scopes; an unbound prefix itself is not a read
+/// or a claim that the resulting program would compile.
+pub fn local_value_prefixes(program: &Program, file: &str) -> Option<Vec<LocalValuePrefix>> {
+    ordinary_definition_functions(program, None)?;
+    if !ordinary_completion_headers(program) || !program.items.iter().all(|item|matches!(item,Item::Fn(f) if f.params.iter().all(exact_plain_parameter) && ordinary_local_value_body(&f.body))) {return None;}
+    let mut checker = Checker::new(file);
+    checker.local_value_prefixes = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    checker.local_value_prefixes
+}
+
 /// Opt-in, bounded evidence for ordinary local/parameter reads, plain
 /// local assignment targets, and direct named ordinary free-function calls.
 /// Unsupported syntax, a binding-check error or overflow yields no evidence.
@@ -626,6 +719,9 @@ struct Checker<'a> {
     imported_calls: Option<Vec<ImportedCallSite>>,
     imported_call_overflow: bool,
     bare_call_prefixes: Option<Vec<BareCallPrefix>>,
+    local_value_prefixes: Option<Vec<LocalValuePrefix>>,
+    local_value_function: bool,
+    local_value_reads: usize,
     bare_call_function: bool,
     file: &'a str,
     imported_modules: HashSet<String>,
@@ -647,6 +743,9 @@ impl<'a> Checker<'a> {
             imported_calls: None,
             imported_call_overflow: false,
             bare_call_prefixes: None,
+            local_value_prefixes: None,
+            local_value_function: false,
+            local_value_reads: 0,
             bare_call_function: false,
             file,
             imported_modules: HashSet::new(),
@@ -1193,9 +1292,12 @@ impl<'a> Checker<'a> {
         }
 
         let previous_bare_function = self.bare_call_function;
+        let previous_local_value_function = self.local_value_function;
+        self.local_value_function = self.local_value_prefixes.is_some() && !f.name.starts_with('_');
         self.bare_call_function = self.bare_call_prefixes.is_some() && !f.name.starts_with('_');
         let result = f.body.iter().try_for_each(|stmt| self.check_stmt(stmt));
         self.bare_call_function = previous_bare_function;
+        self.local_value_function = previous_local_value_function;
         result?;
 
         self.pop_scope();
@@ -1290,6 +1392,7 @@ impl<'a> Checker<'a> {
                 // Evaluate RHS before introducing the new binding.
                 self.check_expr(value)?;
                 self.record_bare_call_prefix(value);
+                self.record_local_value_prefix(value);
 
                 if name == "_" {
                     return Ok(());
@@ -1358,6 +1461,14 @@ impl<'a> Checker<'a> {
                 if let Expr::Ident(name, span) = target {
                     self.record_local_occurrence(name, *span, true);
                 }
+                if self.local_value_prefixes.is_some() && self.local_value_function {
+                    let valid_target = matches!(target,Expr::Ident(name,_) if self.lookup(name).is_some_and(|info| !info.is_param && !info.is_const && !info.is_read_borrowed && !info.is_mut_borrow && info.definition_span.is_some()));
+                    if valid_target {
+                        self.record_local_value_prefix(value);
+                    } else {
+                        self.local_value_prefixes = None;
+                    }
+                }
                 Ok(())
             }
             Stmt::CompoundAssign {
@@ -1373,6 +1484,7 @@ impl<'a> Checker<'a> {
                 if let Some(v) = value {
                     self.check_expr(v)?;
                     self.record_bare_call_prefix(v);
+                    self.record_local_value_prefix(v);
                 }
                 Ok(())
             }
@@ -1704,6 +1816,22 @@ impl<'a> Checker<'a> {
     }
 
     fn record_local_occurrence(&mut self, name: &str, span: Span, assignment: bool) {
+        // A separate budget, never enabling or changing the navigation
+        // collector. The original completion contract also bounded actual
+        // local operands across an otherwise eligible document.
+        if self.local_value_prefixes.is_some()
+            && self.local_value_function
+            && direct_definition_function_name(name)
+            && self.lookup(name).is_some_and(|binding| {
+                binding.definition_span.is_some() && (!assignment || !binding.is_param)
+            })
+        {
+            if self.local_value_reads == MAX_LOCAL_DEFINITIONS {
+                self.local_value_prefixes = None;
+            } else {
+                self.local_value_reads += 1;
+            }
+        }
         if self.local_definitions.is_some()
             && let Some(declaration_span) = self
                 .lookup(name)
@@ -1736,6 +1864,62 @@ impl<'a> Checker<'a> {
                 declaration_span,
                 kind,
                 call,
+            });
+        }
+    }
+
+    fn record_local_value_prefix(&mut self, expr: &Expr) {
+        if self.local_value_prefixes.is_none() || !self.local_value_function {
+            return;
+        }
+        let Expr::Ident(name, span) = expr else {
+            return;
+        };
+        if !direct_definition_function_name(name) {
+            return;
+        }
+        let ordinary = |info: &VarInfo| {
+            !info.is_const
+                && (info.is_param || (!info.is_read_borrowed && !info.is_mut_borrow))
+                && info.definition_span.is_some()
+        };
+        if self.lookup(name).is_some_and(|info| !ordinary(info)) {
+            return;
+        }
+        let mut candidates = Vec::<(String, Span)>::new();
+        for (candidate, info) in self.scopes.iter().flat_map(|scope| scope.iter()) {
+            if candidate == name
+                || !candidate.starts_with(name)
+                || !direct_definition_function_name(candidate)
+                || !ordinary(info)
+            {
+                continue;
+            }
+            let Some(declaration) = info.definition_span else {
+                continue;
+            };
+            if !self
+                .lookup(candidate)
+                .is_some_and(|active| active.definition_span == Some(declaration))
+                || candidates.iter().any(|(existing, _)| existing == candidate)
+                || candidates.len() == MAX_LOCAL_DEFINITIONS
+            {
+                return;
+            }
+            candidates.push((candidate.clone(), declaration));
+        }
+        candidates.sort_by(|a, b| a.0.cmp(&b.0));
+        let facts = self
+            .local_value_prefixes
+            .as_mut()
+            .expect("enabled collector");
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.local_value_prefixes = None;
+        } else {
+            facts.push(LocalValuePrefix {
+                name: name.clone(),
+                span: *span,
+                candidates,
             });
         }
     }

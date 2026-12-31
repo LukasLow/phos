@@ -98,6 +98,9 @@ nur ein längerer eindeutiger Funktionsname mit passender Stelligkeit aus
 dem bereiten beobachteten Zielmodul vorgeschlagen. Im importfreien
 Puffer auch gewöhnliche freie Aufrufe am exakten Namensende, mit
 passender Stelligkeit und nachgewiesen nicht verdeckten Kandidaten.
+Ganze gewöhnliche lokale Wertpräfixe in einfachen geradlinigen
+Bindungen, Zuweisungen und Rückgaben schlagen nur aktuell sichtbare
+Parameter und lokale Deklarationen vor, keine Typprüfung.
 Kein Dateizugriff und keine allgemeine Vervollständigung."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -389,6 +392,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         .module_completion(&docs, uri, position)
                         .or_else(|| roots.qualified_call_completion(&docs, uri, position))
                         .or_else(|| roots.bare_call_completion(&docs, uri, position))
+                        .or_else(|| roots.local_value_completion(&docs, uri, position))
                         .unwrap_or_else(|| completion::EMPTY.to_owned());
                     send_result(&mut output, request_id, &result)?;
                 }

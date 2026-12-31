@@ -164,6 +164,99 @@ mod tests {
     }
 
     #[test]
+    fn local_value_prefix_captures_visible_declarations_and_rejects_unsupported_scope() {
+        let source = concat!(
+            "def choose(items Int, item_count Int) -> Int:\r\n",
+            "    item_total := 3\r\n",
+            "    item_temp := it\r\n",
+            "    item_total = it\r\n",
+            "    return it\r\n",
+            "def _hidden(items Int) -> Int:\r\n",
+            "    return it\r\n"
+        );
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        let facts = phos::checker::local_value_prefixes(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 3);
+        for (fact, line, expected) in [
+            (&facts[0], 3, vec!["item_count", "item_total", "items"]),
+            (
+                &facts[1],
+                4,
+                vec!["item_count", "item_temp", "item_total", "items"],
+            ),
+            (
+                &facts[2],
+                5,
+                vec!["item_count", "item_temp", "item_total", "items"],
+            ),
+        ] {
+            assert_eq!(fact.name, "it");
+            assert_eq!(fact.span.line, line);
+            let names = fact
+                .candidates
+                .iter()
+                .map(|(name, span)| {
+                    assert!(name_range(source, name, *span).is_some());
+                    name.as_str()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(names, expected);
+        }
+        let source = "def choose(item Str, items Str) -> Str:\n    return item\n";
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        let facts = phos::checker::local_value_prefixes(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].candidates[0].0, "items");
+        for invalid in [
+            "import .leaf\ndef choose(items Int) -> Int:\n    return it\n",
+            "def choose(items Int) -> Int:\n    if true:\n        return it\n    return 0\n",
+            "def choose(items Int) -> Int:\n    return helper(it)\ndef helper(item Int) -> Int:\n    return item\n",
+            "def choose(items Int) -> Int:\n    items = it\n    return it\n",
+            "def choose(items Int) -> Int:\n    unknown = it\n    return it\n",
+            "def choose(items Int) -> Int:\n    value := 1\n    value := 2\n    return it\n",
+        ] {
+            let program = analysis::bounded_syntax(invalid).ok().unwrap();
+            assert!(
+                phos::checker::local_value_prefixes(&program, "buffer.phos").is_none(),
+                "{invalid}"
+            );
+        }
+        let source = "def choose(items Int) -> Int:\n    return it + 1\n";
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        assert!(
+            phos::checker::local_value_prefixes(&program, "buffer.phos")
+                .unwrap()
+                .is_empty()
+        );
+        let many_names = format!(
+            "def choose() -> Int:\n{}    return it\n",
+            (0..129)
+                .map(|i| format!("    item_{i} := 1\n"))
+                .collect::<String>()
+        );
+        let program = analysis::bounded_syntax(&many_names).ok().unwrap();
+        assert!(
+            phos::checker::local_value_prefixes(&program, "buffer.phos")
+                .unwrap()
+                .is_empty()
+        );
+        let many_reads = format!(
+            "def choose(items Int) -> Int:\n{}    return it\n",
+            (0..65)
+                .map(|i| format!("    value_{i} := items + items\n"))
+                .collect::<String>()
+        );
+        let program = analysis::bounded_syntax(&many_reads).ok().unwrap();
+        assert!(phos::checker::local_value_prefixes(&program, "buffer.phos").is_none());
+        let many = format!(
+            "def choose(items Int) -> Int:\n{}",
+            "    return it\n".repeat(129)
+        );
+        let program = analysis::bounded_syntax(&many).ok().unwrap();
+        assert!(phos::checker::local_value_prefixes(&program, "buffer.phos").is_none());
+    }
+
+    #[test]
     fn final_module_segment_and_valid_leaf_only() {
         let text = "import ..pkg:lea\r\nfrom .sibling import item\r\n";
         let parsed = analysis::bounded_syntax(text).ok().unwrap();
