@@ -22,11 +22,6 @@ pub mod prelude {
     fn checked<T>(value: Option<T>) -> T {
         value.unwrap_or_else(|| fail("Ganzzahl-Überlauf (overflow)"))
     }
-    fn wide_shift_distance<C: TryInto<u128>>(count: C, width: usize) -> usize {
-        let distance = count.try_into().ok().filter(|n| *n < width as u128)
-            .unwrap_or_else(|| fail("Ungültiger Shift-Abstand"));
-        distance as usize
-    }
     pub fn divide(x: f64, y: f64) -> f64 {
         if y == 0.0 {
             fail("Division durch 0")
@@ -262,6 +257,12 @@ pub mod prelude {
 
     // Distinct public concrete types, private shared magnitude implementation.
     // No Copy or primitive arithmetic implementation is introduced.
+    fn wide_shift_distance<C: TryInto<u128>>(count: C, width: usize) -> usize {
+        let distance = count.try_into().ok().filter(|n| *n < width as u128)
+            .unwrap_or_else(|| fail("Ungültiger Shift-Abstand"));
+        distance as usize
+    }
+
     macro_rules! wide_pair {
         ($signed:ident, $unsigned:ident, $limbs:literal) => {
             #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1132,6 +1132,192 @@ fn fixed_wide_quotient_remainder_reject_unproven_contexts() {
     );
 }
 
+const WIDE_SHIFT_VECTORS: &str = include_str!("wide-fixed-shift-vectors.tsv");
+
+#[test]
+fn fixed_wide_shifts_use_signed_bit_patterns_and_preserve_operands() {
+    let mut groups = std::collections::BTreeMap::<&str, Vec<[&str; 5]>>::new();
+    for line in WIDE_SHIFT_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let row: [&str; 5] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        groups.entry(row[0]).or_default().push(row);
+    }
+    assert_eq!(groups.len(), 10);
+    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 150);
+    let p = Project::new();
+    for (kind, rows) in groups {
+        let mut local = "def main():\n".to_owned();
+        let mut signature = local.clone();
+        let mut expected = String::new();
+        let mut signature_expected = String::new();
+        for (index, [_, value, count, left, right]) in rows.iter().enumerate() {
+            let code = format!(
+                "    input_{index} {kind} := {value}\n    view_{index} := input_{index}!read\n    count_{index} U16 := {count}\n    left_{index} {kind} := view_{index} << {count}\n    right_{index} {kind} := input_{index} >> count_{index}\n    other_left_{index} {kind} := input_{index} << count_{index}\n    other_right_{index} {kind} := view_{index} >> {count}\n    equal_left_{index} Bool := left_{index} == other_left_{index}\n    equal_right_{index} Bool := right_{index} == other_right_{index}\n    print(left_{index}, right_{index}, equal_left_{index}, equal_right_{index}, input_{index}, count_{index})\n"
+            );
+            local.push_str(&code);
+            signature.push_str(&code);
+            let row = format!("{left} {right} true true {value} {count}\n");
+            expected.push_str(&row);
+            signature_expected.push_str(&row);
+            if *count == "64" {
+                signature.push_str(&format!("    result_{index} {kind} := shift_left(view_{index})\n    saved_{index} {kind} := shift_right(input_{index})\n    print(result_{index}, saved_{index}, input_{index})\n"));
+                signature_expected.push_str(&format!("{left} {right} {value}\n"));
+            }
+        }
+        signature.push_str(&format!(
+            "\ndef shift_left(input {kind}!read) -> {kind}:\n    count U128 := 64\n    result {kind} := input << count\n    return result\n\ndef shift_right(input {kind}) -> {kind}:\n    result {kind} := input >> 64\n    return result\n"
+        ));
+        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
+            p.both(source, output);
+            for prod in [false, true] {
+                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+                assert!(
+                    generated.contains(&format!("{kind}::shift_checked(&*view_0, 0u128, true)"))
+                );
+                assert!(
+                    generated.contains(&format!("{kind}::shift_checked(&input_0, count_0, false)"))
+                );
+                if source == &signature {
+                    assert!(
+                        generated.contains(&format!("{kind}::shift_checked(&*input, count, true)"))
+                    );
+                    assert!(
+                        generated
+                            .contains(&format!("{kind}::shift_checked(&*input, 64u128, false)"))
+                    );
+                }
+                assert!(!generated.contains("Integer::shift"));
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_shifts_check_literal_and_runtime_distances_without_narrowing() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    for width in [256, 512, 1024, 2048, 4096] {
+        for prefix in ["I", "U"] {
+            let kind = format!("{prefix}{width}");
+            for count in [
+                "-1".to_string(),
+                width.to_string(),
+                (width + 1).to_string(),
+                u128::MAX.to_string(),
+                "9".repeat(80),
+            ] {
+                for op in ["<<", ">>"] {
+                    let source = format!(
+                        "def main():\n    input {kind} := 0\n    result {kind} := input {op} {count}\n    print(result)\n"
+                    );
+                    fs::write(&path, &source).unwrap();
+                    let column = source.lines().nth(2).unwrap().rfind(&count).unwrap() + 1;
+                    for profile in ["dev", "prod"] {
+                        let ctx = BuildContext::for_host(profile);
+                        for err in [
+                            p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                            p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+                        ] {
+                            let CompileError::Frontend(text) = err else {
+                                panic!("frontend expected {source}")
+                            };
+                            assert!(
+                                text.contains("Ungültiger Shift-Abstand")
+                                    && text.contains(&kind)
+                                    && text.contains(&format!("main.phos:3:{column}")),
+                                "{source}\n{text}"
+                            );
+                        }
+                    }
+                }
+            }
+            for (count_ty, count) in [
+                ("Int", "-1".to_owned()),
+                ("I128", i128::MIN.to_string()),
+                ("U128", u128::MAX.to_string()),
+                ("U64", (1_u64 << 32).to_string()),
+                ("U16", width.to_string()),
+            ] {
+                for op in ["<<", ">>"] {
+                    let source = format!(
+                        "def main():\n    input {kind} := 0\n    count {count_ty} := {count}\n    result {kind} := input {op} count\n    print(result)\n"
+                    );
+                    for prod in [false, true] {
+                        let out = p.run(&source, prod);
+                        assert_eq!(out.status.code(), Some(1), "{source}\n{out:?}");
+                        assert!(out.stdout.is_empty(), "{source}\n{out:?}");
+                        assert_eq!(
+                            String::from_utf8_lossy(&out.stderr),
+                            "Phos: Ungültiger Shift-Abstand\n"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_shifts_require_proven_native_count_and_direct_typed_scope() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let mut source =
+        "def main():\n    input U256 := 1\n    zero U256 := input << -0\n    print(zero)\n"
+            .to_owned();
+    for (idx, ty) in [
+        "Int", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Usize",
+    ]
+    .iter()
+    .enumerate()
+    {
+        source.push_str(&format!("    count_{idx} {ty} := 7\n    result_{idx} U256 := input << count_{idx}\n    print(result_{idx}, count_{idx})\n"));
+    }
+    p.both(&source, &format!("1\n{}", "128 7\n".repeat(12)));
+    let path = p.dir.join("main.phos");
+    for statement in [
+        "result := first << 1",
+        "result Bool := first >> 1",
+        "result U512 := first << 1",
+        "result I256 := first << 1",
+        "result U256 := first << second",
+        "result U256 := first >> inferred",
+        "result U256 := first >> computed",
+        "result U256 := first >> float_count",
+        "result U256 := first >> bool_count",
+        "result U256 := first >> signed_size",
+        "result U256 := scalar << 1",
+        "result U256 := first << (scalar + 1)",
+        "result U256 := first << unknown",
+        "result U256 := first << scalar!read",
+        "result U256 := first!read << scalar",
+        "result U256 := 1 << scalar",
+        "print(first >> 1)",
+        "first = first << scalar",
+    ] {
+        let source = format!(
+            "def main():\n    first U256 := 1\n    second U256 := 2\n    inferred := 1\n    scalar U8 := 1\n    computed U8 := scalar + 1\n    float_count F64 := 1.0\n    bool_count Bool := true\n    signed_size Isize := 1\n    {statement}\n"
+        );
+        fs::write(&path, &source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for err in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(err, CompileError::Frontend(_)),
+                    "{source}\n{}",
+                    err.render()
+                );
+            }
+        }
+    }
+    p.both("def main():\n    signed I8 := -3\n    minimum I8 := -128\n    print(signed >> 1, minimum << 1)\n", "-2 0\n");
+}
+
 const WIDE_BITWISE_VECTORS: &str = include_str!("wide-fixed-bitwise-vectors.tsv");
 
 #[test]
@@ -2187,190 +2373,4 @@ def main():
         );
         p.rejects(&source, "Indexgrenze");
     }
-}
-
-const WIDE_SHIFT_VECTORS: &str = include_str!("wide-fixed-shift-vectors.tsv");
-
-#[test]
-fn fixed_wide_shifts_use_signed_bit_patterns_and_preserve_operands() {
-    let mut groups = std::collections::BTreeMap::<&str, Vec<[&str; 5]>>::new();
-    for line in WIDE_SHIFT_VECTORS
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-    {
-        let row: [&str; 5] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
-        groups.entry(row[0]).or_default().push(row);
-    }
-    assert_eq!(groups.len(), 10);
-    assert_eq!(groups.values().map(Vec::len).sum::<usize>(), 150);
-    let p = Project::new();
-    for (kind, rows) in groups {
-        let mut local = "def main():\n".to_owned();
-        let mut signature = local.clone();
-        let mut expected = String::new();
-        let mut signature_expected = String::new();
-        for (index, [_, value, count, left, right]) in rows.iter().enumerate() {
-            let code = format!(
-                "    input_{index} {kind} := {value}\n    view_{index} := input_{index}!read\n    count_{index} U16 := {count}\n    left_{index} {kind} := view_{index} << {count}\n    right_{index} {kind} := input_{index} >> count_{index}\n    other_left_{index} {kind} := input_{index} << count_{index}\n    other_right_{index} {kind} := view_{index} >> {count}\n    equal_left_{index} Bool := left_{index} == other_left_{index}\n    equal_right_{index} Bool := right_{index} == other_right_{index}\n    print(left_{index}, right_{index}, equal_left_{index}, equal_right_{index}, input_{index}, count_{index})\n"
-            );
-            local.push_str(&code);
-            signature.push_str(&code);
-            let row = format!("{left} {right} true true {value} {count}\n");
-            expected.push_str(&row);
-            signature_expected.push_str(&row);
-            if *count == "64" {
-                signature.push_str(&format!("    result_{index} {kind} := shift_left(view_{index})\n    saved_{index} {kind} := shift_right(input_{index})\n    print(result_{index}, saved_{index}, input_{index})\n"));
-                signature_expected.push_str(&format!("{left} {right} {value}\n"));
-            }
-        }
-        signature.push_str(&format!(
-            "\ndef shift_left(input {kind}!read) -> {kind}:\n    count U128 := 64\n    result {kind} := input << count\n    return result\n\ndef shift_right(input {kind}) -> {kind}:\n    result {kind} := input >> 64\n    return result\n"
-        ));
-        for (source, output) in [(&local, &expected), (&signature, &signature_expected)] {
-            p.both(source, output);
-            for prod in [false, true] {
-                let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
-                assert!(
-                    generated.contains(&format!("{kind}::shift_checked(&*view_0, 0u128, true)"))
-                );
-                assert!(
-                    generated.contains(&format!("{kind}::shift_checked(&input_0, count_0, false)"))
-                );
-                if source == &signature {
-                    assert!(
-                        generated.contains(&format!("{kind}::shift_checked(&*input, count, true)"))
-                    );
-                    assert!(
-                        generated
-                            .contains(&format!("{kind}::shift_checked(&*input, 64u128, false)"))
-                    );
-                }
-                assert!(!generated.contains("Integer::shift"));
-            }
-        }
-    }
-}
-
-#[test]
-fn fixed_wide_shifts_check_literal_and_runtime_distances_without_narrowing() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    for width in [256, 512, 1024, 2048, 4096] {
-        for prefix in ["I", "U"] {
-            let kind = format!("{prefix}{width}");
-            for count in [
-                "-1".to_string(),
-                width.to_string(),
-                (width + 1).to_string(),
-                u128::MAX.to_string(),
-                "9".repeat(80),
-            ] {
-                for op in ["<<", ">>"] {
-                    let source = format!(
-                        "def main():\n    input {kind} := 0\n    result {kind} := input {op} {count}\n    print(result)\n"
-                    );
-                    fs::write(&path, &source).unwrap();
-                    let column = source.lines().nth(2).unwrap().rfind(&count).unwrap() + 1;
-                    for profile in ["dev", "prod"] {
-                        let ctx = BuildContext::for_host(profile);
-                        for err in [
-                            p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                            p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-                        ] {
-                            let CompileError::Frontend(text) = err else {
-                                panic!("frontend expected {source}")
-                            };
-                            assert!(
-                                text.contains("Ungültiger Shift-Abstand")
-                                    && text.contains(&kind)
-                                    && text.contains(&format!("main.phos:3:{column}")),
-                                "{source}\n{text}"
-                            );
-                        }
-                    }
-                }
-            }
-            for (count_ty, count) in [
-                ("Int", "-1".to_owned()),
-                ("I128", i128::MIN.to_string()),
-                ("U128", u128::MAX.to_string()),
-                ("U64", (1_u64 << 32).to_string()),
-                ("U16", width.to_string()),
-            ] {
-                for op in ["<<", ">>"] {
-                    let source = format!(
-                        "def main():\n    input {kind} := 0\n    count {count_ty} := {count}\n    result {kind} := input {op} count\n    print(result)\n"
-                    );
-                    for prod in [false, true] {
-                        let out = p.run(&source, prod);
-                        assert_eq!(out.status.code(), Some(1), "{source}\n{out:?}");
-                        assert!(out.stdout.is_empty(), "{source}\n{out:?}");
-                        assert_eq!(
-                            String::from_utf8_lossy(&out.stderr),
-                            "Phos: Ungültiger Shift-Abstand\n"
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn fixed_wide_shifts_require_proven_native_count_and_direct_typed_scope() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let mut source =
-        "def main():\n    input U256 := 1\n    zero U256 := input << -0\n    print(zero)\n"
-            .to_owned();
-    for (idx, ty) in [
-        "Int", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Usize",
-    ]
-    .iter()
-    .enumerate()
-    {
-        source.push_str(&format!("    count_{idx} {ty} := 7\n    result_{idx} U256 := input << count_{idx}\n    print(result_{idx}, count_{idx})\n"));
-    }
-    p.both(&source, &format!("1\n{}", "128 7\n".repeat(12)));
-    let path = p.dir.join("main.phos");
-    for statement in [
-        "result := first << 1",
-        "result Bool := first >> 1",
-        "result U512 := first << 1",
-        "result I256 := first << 1",
-        "result U256 := first << second",
-        "result U256 := first >> inferred",
-        "result U256 := first >> computed",
-        "result U256 := first >> float_count",
-        "result U256 := first >> bool_count",
-        "result U256 := first >> signed_size",
-        "result U256 := scalar << 1",
-        "result U256 := first << (scalar + 1)",
-        "result U256 := first << unknown",
-        "result U256 := first << scalar!read",
-        "result U256 := first!read << scalar",
-        "result U256 := 1 << scalar",
-        "print(first >> 1)",
-        "first = first << scalar",
-    ] {
-        let source = format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    inferred := 1\n    scalar U8 := 1\n    computed U8 := scalar + 1\n    float_count F64 := 1.0\n    bool_count Bool := true\n    signed_size Isize := 1\n    {statement}\n"
-        );
-        fs::write(&path, &source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for err in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                assert!(
-                    matches!(err, CompileError::Frontend(_)),
-                    "{source}\n{}",
-                    err.render()
-                );
-            }
-        }
-    }
-    p.both("def main():\n    signed I8 := -3\n    minimum I8 := -128\n    print(signed >> 1, minimum << 1)\n", "-2 0\n");
 }
