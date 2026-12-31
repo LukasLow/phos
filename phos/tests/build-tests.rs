@@ -261,6 +261,208 @@ PATH="$ORIGINAL_PATH" exec rustc "$@"
     (p.0.join("commands"), logged_command)
 }
 
+#[test]
+fn native_size_options_reject_invalid_unsupported_and_external_targets() {
+    let p = Project::new("native-size-invalid");
+    p.write("main.phos", "def main():\n    print(1)\n");
+    for (command, args) in [
+        ("build", &["main.phos", "--opt"][..]),
+        ("build", &["main.phos", "--opt="]),
+        ("build", &["main.phos", "--opt=3"]),
+        ("run", &["main.phos", "--opt", "S"]),
+        ("build", &["main.phos", "--opt=s", "--opt", "z"]),
+        ("check", &["main.phos", "--opt=s"]),
+        ("emit", &["main.phos", "--opt=z"]),
+        ("mod graph", &["main.phos", "--opt=s"]),
+        ("run", &["example.invalid#app", "--opt=z"]),
+        (
+            "build",
+            &["main.phos", "-p", "dev", "--opt=s", "--lto=thin"],
+        ),
+    ] {
+        let out = p.invoke(command, args);
+        assert!(!out.status.success(), "{command} {args:?}: {out:?}");
+        let diagnostic = String::from_utf8_lossy(&out.stderr);
+        let expected = if args.contains(&"--lto=thin") {
+            "--lto"
+        } else {
+            "--opt"
+        };
+        assert!(diagnostic.contains(expected), "{diagnostic}");
+        assert!(!p.0.join("cache").exists(), "{command} {args:?}");
+    }
+
+    use phos::comptime::{BuildContext, SizeOptimization};
+    use phos::driver::{CompileError, Driver};
+    let mut context = BuildContext::for_host("dev")
+        .with_arch("wasm32")
+        .with_os("wasm");
+    context.size_optimization = Some(SizeOptimization::S);
+    let driver = Driver::with_cache_dir(p.0.join("direct-cache")).unwrap();
+    let result = driver.build_with_context(&p.0.join("missing.phos"), None, &context);
+    assert!(
+        matches!(result, Err(CompileError::Frontend(ref text)) if text.contains("--opt")),
+        "{result:?}"
+    );
+
+    let context = BuildContext::for_host("prod");
+    let unchanged = format!("ctx:strict-members-v4:prod:{}:{}", context.os, context.arch);
+    assert_eq!(context.cache_key(), unchanged);
+    for opt in [SizeOptimization::S, SizeOptimization::Z] {
+        let mut selected = context.clone();
+        selected.size_optimization = Some(opt);
+        assert_eq!(
+            selected.cache_key(),
+            format!("{unchanged}:opt-{}", opt.level())
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn native_size_flags_and_lto_are_independent_with_warm_artifact_reuse() {
+    use std::collections::{HashMap, HashSet};
+    let p = Project::new("native-size-matrix");
+    p.write("helper.phos", "def value() -> Int:\n    return 17\n");
+    p.write("main.phos", "from fixture:io import IoErr\nimport .helper\nimport build\n\ndef main():\n    print(helper:value(), IoErr.NotFound, build:PROFILE)\n");
+    let (log, logged_command) = logged_compiler(&p);
+    let mut paths = HashMap::new();
+    let mut runtime_flags = HashSet::new();
+    let variants = [
+        ("dev", None, None),
+        ("dev", Some("s"), None),
+        ("dev", Some("z"), None),
+        ("prod", None, None),
+        ("prod", Some("s"), None),
+        ("prod", Some("z"), None),
+        ("prod", None, Some("off")),
+        ("prod", Some("s"), Some("off")),
+        ("prod", Some("z"), Some("off")),
+        ("prod", None, Some("thin")),
+        ("prod", Some("s"), Some("thin")),
+        ("prod", Some("z"), Some("thin")),
+        ("staging", Some("s"), None),
+    ];
+    for repeat in [false, true] {
+        for (profile, opt, lto) in variants {
+            let effective_lto = if profile == "prod" {
+                Some(lto.unwrap_or("thin"))
+            } else {
+                None
+            };
+            let key = (profile, opt, effective_lto);
+            let cold = !paths.contains_key(&key);
+            let mut cmd = logged_command("cache");
+            cmd.args(["build", "main.phos", "-p", profile]);
+            if let Some(opt) = opt {
+                if repeat {
+                    cmd.args(["--opt", opt]);
+                } else {
+                    cmd.arg(format!("--opt={opt}"));
+                }
+            }
+            if let Some(lto) = lto {
+                cmd.arg(format!("--lto={lto}"));
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{key:?}: {out:?}");
+            let report = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(report.contains("module: 0/"), !cold, "{key:?}: {report}");
+            let artifact = PathBuf::from(
+                report
+                    .split_once("]: ")
+                    .unwrap()
+                    .1
+                    .split_once(" |")
+                    .unwrap()
+                    .0,
+            );
+            let run = Command::new(&artifact).current_dir(&p.0).output().unwrap();
+            assert!(run.status.success(), "{key:?}: {run:?}");
+            assert_eq!(run.stdout, format!("17 NotFound {profile}\n").as_bytes());
+            assert!(std::fs::metadata(&artifact).unwrap().len() > 0);
+            let commands = std::fs::read_to_string(&log).unwrap();
+            if cold {
+                assert!(!paths.values().any(|old| old == &artifact), "{key:?}");
+                paths.insert(key, artifact);
+            } else {
+                assert_eq!(paths[&key], artifact);
+                assert!(!commands.contains("--crate-name"), "{key:?}: {commands}");
+                continue;
+            }
+            let level = opt.unwrap_or(if profile == "prod" { "3" } else { "0" });
+            let thin = effective_lto == Some("thin");
+            let runtime_cold = runtime_flags.insert((level, thin));
+            let runtime = commands
+                .lines()
+                .find(|line| line.contains("--crate-name=phos_runtime"));
+            assert_eq!(runtime.is_some(), runtime_cold, "{key:?}: {commands}");
+            let stdlib = commands
+                .lines()
+                .find(|line| line.contains("--crate-name phos_std_fixture__io"))
+                .expect("cold stdlib");
+            for line in runtime.into_iter().chain([stdlib]) {
+                assert!(
+                    line.contains(&format!("-Copt-level={level}"))
+                        && line.contains("-Coverflow-checks=yes"),
+                    "{line}"
+                );
+                assert_eq!(line.contains("-Cembed-bitcode=yes"), thin, "{line}");
+                assert!(!line.contains("-Clto="), "{line}");
+            }
+            let app: Vec<_> = commands
+                .lines()
+                .filter(|line| {
+                    line.contains("--crate-name meinproj")
+                        || line.contains("--crate-name main ")
+                        || line.contains("--crate-name helper ")
+                })
+                .collect();
+            assert_eq!(
+                app.len(),
+                if profile == "prod" { 1 } else { 2 },
+                "{key:?}: {commands}"
+            );
+            for line in app {
+                assert!(line.contains("-Coverflow-checks=yes"), "{line}");
+                if opt.is_some() || profile == "prod" {
+                    assert!(line.contains(&format!("opt-level={level}")), "{line}");
+                } else {
+                    assert!(!line.contains("opt-level="), "{line}");
+                }
+                assert_eq!(line.contains("-Clto=thin"), thin, "{line}");
+                assert_eq!(
+                    line.contains("-Clto=off"),
+                    effective_lto == Some("off"),
+                    "{line}"
+                );
+                assert_eq!(line.contains("-Cembed-bitcode=yes"), thin, "{line}");
+            }
+        }
+    }
+    // Run shares the same cache and accepts the separate value syntax.
+    let out = logged_command("cache")
+        .args([
+            "run",
+            "main.phos",
+            "-p",
+            "prod",
+            "--opt",
+            "s",
+            "--lto",
+            "thin",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"17 NotFound prod\n");
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("--crate-name")
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn native_prod_defaults_to_thin_and_keeps_off_optimized_and_separate() {

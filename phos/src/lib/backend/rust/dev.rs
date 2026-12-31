@@ -138,6 +138,9 @@ impl Driver {
             let t1 = Instant::now();
             let mut cmd = Command::new("rustc");
             cmd.arg("-Coverflow-checks=yes");
+            if let Some(opt) = ctx.size_optimization {
+                cmd.arg(opt.rustc_flag());
+            }
             cmd.arg("--edition=2024")
                 .arg("--error-format=json")
                 .arg("--crate-name")
