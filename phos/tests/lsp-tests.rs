@@ -3320,3 +3320,185 @@ fn lsp_semantic_tokens_use_exact_categories_and_current_rooted_text() {
         ));
     }
 }
+
+#[test]
+fn lsp_rename_is_an_exact_versioned_suggestion_and_never_mutates_buffer() {
+    let project = Project::new("lsp-local-rename");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let source = concat!(
+        "# value 😀\r\n",
+        "def choose(item Int) -> Int:\r\n",
+        "    value := item\r\n",
+        "    other := value + value\r\n",
+        "    value = other\r\n",
+        "    return value\r\n"
+    );
+    let caps = r#"{"workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{"rename":{"prepareSupport":true}}}"#;
+    let request = |id, uri: &str, line, character, name: Option<&str>| {
+        let method = if name.is_some() {
+            "rename"
+        } else {
+            "prepareRename"
+        };
+        let name = name
+            .map(|n| format!(r#", "newName":{}"#, quoted(n)))
+            .unwrap_or_default();
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/{method}","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}{name}}}}}"#,
+            quoted(uri)
+        )
+    };
+    let frames=graph_session_frames_with_caps(&project,&[root],vec![
+        request(10,uri,2,4,None),opened(uri,1,source),request(11,uri,3,14,None),request(12,uri,4,4,Some("replacement")),request(13,uri,2,4,None),
+        request(14,uri,2,4,Some("other")),request(15,uri,1,11,Some("input")),request(16,uri,0,9,None),request(17,uri,2,9,None),
+        opened(alias,1,source),request(18,uri,2,4,None),changed(alias,"2","[]"),request(19,uri,2,4,None),closed(alias),request(20,uri,2,4,None),
+        replaced(uri,2,source),request(21,uri,2,4,Some("result")),changed(uri,"3","[]"),request(22,uri,2,4,None),replaced(uri,2,source),request(23,uri,2,4,None),replaced(uri,4,source),request(24,uri,2,4,Some("result")),
+        replaced(uri,5,&format!("{source}def sibling() -> Int:\r\n    value := 9\r\n    return value\r\n")),request(25,uri,2,4,None),references_request(26,uri,2,4,true),
+        closed(uri),request(27,uri,2,4,Some("result")),
+        format!(r#"{{"jsonrpc":"2.0","id":28,"method":"textDocument/rename","params":{{"textDocument":{{"uri":{}}},"position":{{"line":2,"character":4}},"newName":7}}}}"#,quoted(uri)),
+        r#"{"jsonrpc":"2.0","id":29,"method":"textDocument/prepareRename","params":{"textDocument":{},"position":{"line":2,"character":4}}}"#.to_owned(),
+    ],caps);
+    let response = |id| {
+        frames
+            .iter()
+            .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+    };
+    let provider = response(1)
+        .get("result")
+        .unwrap()
+        .get("capabilities")
+        .unwrap()
+        .get("renameProvider")
+        .unwrap();
+    assert_eq!(
+        provider.get("prepareProvider").and_then(JsonValue::as_bool),
+        Some(true)
+    );
+    let range = |r: &JsonValue| {
+        let start = r.get("start").unwrap();
+        let end = r.get("end").unwrap();
+        let row = start.get("line").and_then(JsonValue::as_u64).unwrap();
+        assert_eq!(end.get("line").and_then(JsonValue::as_u64), Some(row));
+        (
+            row,
+            start.get("character").and_then(JsonValue::as_u64).unwrap(),
+            end.get("character").and_then(JsonValue::as_u64).unwrap(),
+        )
+    };
+    for (id, expected) in [(11, (3, 13, 18)), (13, (2, 4, 9)), (20, (2, 4, 9))] {
+        let result = response(id).get("result").unwrap();
+        assert_eq!(range(result.get("range").unwrap()), expected);
+        assert_eq!(
+            result.get("placeholder").and_then(JsonValue::as_str),
+            Some("value")
+        );
+    }
+    for (id, version, name, expected) in [
+        (
+            12,
+            1,
+            "replacement",
+            vec![(2, 4, 9), (3, 13, 18), (3, 21, 26), (4, 4, 9), (5, 11, 16)],
+        ),
+        (15, 1, "input", vec![(1, 11, 15), (2, 13, 17)]),
+        (
+            21,
+            2,
+            "result",
+            vec![(2, 4, 9), (3, 13, 18), (3, 21, 26), (4, 4, 9), (5, 11, 16)],
+        ),
+        (
+            24,
+            4,
+            "result",
+            vec![(2, 4, 9), (3, 13, 18), (3, 21, 26), (4, 4, 9), (5, 11, 16)],
+        ),
+    ] {
+        let result = response(id).get("result").unwrap();
+        assert!(result.get("changes").is_none());
+        let changes = result.get("documentChanges").unwrap().as_array().unwrap();
+        assert_eq!(changes.len(), 1);
+        let doc = changes[0].get("textDocument").unwrap();
+        assert_eq!(doc.get("uri").and_then(JsonValue::as_str), Some(uri));
+        assert_eq!(
+            doc.get("version").and_then(JsonValue::as_u64),
+            Some(version)
+        );
+        let actual = changes[0]
+            .get("edits")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|edit| {
+                assert_eq!(edit.get("newText").and_then(JsonValue::as_str), Some(name));
+                range(edit.get("range").unwrap())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+    for id in [10, 14, 16, 17, 18, 19, 22, 23, 25, 27] {
+        assert!(
+            matches!(response(id).get("result"), Some(JsonValue::Null)),
+            "id {id}"
+        );
+    }
+    assert_eq!(
+        response(26)
+            .get("result")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    for id in [28, 29] {
+        assert!(
+            matches!(response(id).get("error").unwrap().get("code"),Some(JsonValue::Number(n)) if *n == -32602.0)
+        );
+    }
+    for (roots, caps) in [
+        (&[][..], caps),
+        (&[root][..], "{}"),
+        (
+            &[root][..],
+            r#"{"workspace":{"workspaceEdit":{"documentChanges":true}},"textDocument":{"rename":{"prepareSupport":false}}}"#,
+        ),
+        (
+            &[root][..],
+            r#"{"workspace":{"workspaceEdit":{"documentChanges":false}},"textDocument":{"rename":{"prepareSupport":true}}}"#,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            roots,
+            vec![
+                opened(uri, 1, source),
+                request(30, uri, 2, 4, None),
+                request(31, uri, 2, 4, Some("result")),
+            ],
+            caps,
+        );
+        assert!(
+            frames[0]
+                .get("result")
+                .unwrap()
+                .get("capabilities")
+                .unwrap()
+                .get("renameProvider")
+                .is_none()
+        );
+        for id in [30, 31] {
+            let frame = frames
+                .iter()
+                .find(|f| f.get("id").and_then(JsonValue::as_u64) == Some(id))
+                .unwrap();
+            assert!(
+                matches!(frame.get("error").unwrap().get("code"),Some(JsonValue::Number(n)) if *n == -32601.0)
+            );
+        }
+    }
+}

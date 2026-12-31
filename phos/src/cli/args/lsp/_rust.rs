@@ -9,6 +9,7 @@ mod frame;
 mod hover;
 mod outline;
 mod references;
+mod rename;
 mod semantic;
 mod workspace;
 
@@ -79,11 +80,16 @@ im eindeutigen geöffneten importfreien Puffer. Exakte
 geprüfte Bindungsnachweise müssen alle Bezeichnertoken derselben Schreibweise
 erklären; andere lexikalische Gruppen werden niemals zusammengeführt.
 includeDeclaration steuert die Ausgabe der Deklaration. Keine allgemeinen
-Funktionswert- oder Projekt-Referenzen, kein Rename. Keine Paketauflösung und
+Funktionswert- oder Projekt-Referenzen. Keine Paketauflösung und
 keine dynamischen Projektwurzeln.
 semanticTokens/full liefert nur bei kompatibler Client-Legende belegte
 Funktions-, lokale Variablen- und Parametertoken im eindeutigen geöffneten
-importfreien Puffer. Keine Delta-/Bereichsanfragen oder allgemeine Typprüfung."#;
+importfreien Puffer. Keine Delta-/Bereichsanfragen oder allgemeine Typprüfung.
+prepareRename/rename schlägt nur bei kompatibler Client-Unterstützung
+versionsgebundene Änderungen für genau eine vollständig nachgewiesene
+lokale Namensgruppe im offenen importfreien Puffer vor. Der neue Name
+muss eindeutig sein; geänderter Text wird intern erneut geprüft.
+Keine Umbenennung von Funktionen oder Dateien, kein Schreibzugriff."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--stdio"] {
@@ -215,6 +221,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
     let mut symbol_kinds = outline::Kinds::default();
     let mut hover_enabled = false;
     let mut semantic_enabled = false;
+    let mut rename_enabled = false;
     while let Some(bytes) = frame::read(&mut input)? {
         let message = match std::str::from_utf8(&bytes)
             .ok()
@@ -260,6 +267,8 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     } else {
                         ""
                     };
+                    rename_enabled = roots.has_roots() && rename::supported(params);
+                    let rename_provider = if rename_enabled { rename::PROVIDER } else { "" };
                     state = State::Ready;
                     let definition_provider = if roots.has_roots() {
                         r#","definitionProvider":true,"signatureHelpProvider":{},"referencesProvider":true"#
@@ -270,7 +279,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         &mut output,
                         request_id,
                         &format!(
-                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}{semantic_provider}}}}}"#
+                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}{semantic_provider}{rename_provider}}}}}"#
                         ),
                     )?;
                 }
@@ -367,6 +376,47 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         docs.view(uri)
                             .and_then(|view| view.2)
                             .map_or_else(|| "null".to_owned(), semantic::tokens)
+                    } else {
+                        "null".to_owned()
+                    };
+                    send_result(&mut output, request_id, &result)?;
+                }
+                ("textDocument/prepareRename" | "textDocument/rename", State::Ready)
+                    if rename_enabled =>
+                {
+                    let Some(params) = message.get("params") else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(uri) = params.get("textDocument").and_then(document::uri) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let Some(position) = params.get("position").and_then(document::position) else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let new_name = if method == "textDocument/rename" {
+                        let Some(name) = params.get("newName").and_then(JsonValue::as_str) else {
+                            send_error(&mut output, request_id, -32602, "Invalid params")?;
+                            continue;
+                        };
+                        Some(name)
+                    } else {
+                        None
+                    };
+                    let result = if roots.unique_document(&docs, uri) {
+                        docs.view(uri)
+                            .and_then(|(_, version, text)| text.map(|text| (version, text)))
+                            .map_or_else(
+                                || "null".to_owned(),
+                                |(version, text)| match new_name {
+                                    Some(name) => {
+                                        rename::rename(uri, version, text, position, name)
+                                    }
+                                    None => rename::prepare(text, position),
+                                },
+                            )
                     } else {
                         "null".to_owned()
                     };

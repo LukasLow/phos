@@ -175,13 +175,19 @@ geprüfte lokale Bindungsgruppen vollständig erklärt sind.
 Die Identität entsteht aus der tatsächlichen lexikalischen Deklaration,
 nicht aus dem Namen; `includeDeclaration` steuert die Ausgabe.
 Bei ausgelassenen oder unklaren Verweisen, allgemeinen Funktionswerten und
-allgemeiner projektweiter Analyse gibt es keinen Treffer. Kein Rename
-und keine ungeöffneten Dateien.
+allgemeiner projektweiter Analyse gibt es keinen Treffer; keine
+ungeöffneten Dateien.
 `semanticTokens/full` liefert bei logischer Wurzel und explizit kompatibler
 Client-Legende nachweisbare Funktions-, Variablen- und Parametertoken,
 mit Deklarationsmarkierung und relativen UTF-16-Positionen im eindeutigen
 importfreien geöffneten Puffer. Keine Bereichs-/Delta-Anfragen, Typprüfung
 oder allgemeine Syntaxfarbgebung.
+`prepareRename` und `rename` werden nur bei expliziter Unterstützung
+versionsgebundener Dokumentänderungen und der Vorbereitung angeboten.
+Nur eine vollständig nachgewiesene lokale Namensgruppe in einem
+eindeutigen importfreien Puffer, ohne Namenskollision und nach erneuter
+Prüfung des rein internen Änderungsvorschlags. Keine Funktions-, Datei-
+oder projektweite Umbenennung, keine automatische Anwendung.
 
 ## Weitere Entwicklung
 

@@ -6,7 +6,7 @@ use phos::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-type Range = (usize, usize, usize);
+pub(super) type Range = (usize, usize, usize);
 
 const MAX_LOCATIONS: usize = 129;
 const MAX_RESPONSE: usize = 512 * 1024;
@@ -18,14 +18,22 @@ fn hit(range: Range, position: (usize, usize)) -> bool {
 // Positive definition evidence is not by itself a complete reference set.
 // Establish a selected lexical identity, then certify every exact token
 // with that spelling against the disjoint checker-resolved groups.
-pub(super) fn complete_group(
+pub(super) struct CompleteGroup<'a> {
+    pub name: &'a str,
+    pub declaration: Range,
+    pub selected: Range,
+    pub kind: DefinitionKind,
+    pub one_group: bool,
+    pub ranges: Vec<Range>,
+}
+
+pub(super) fn complete_proof<'a>(
     text: &str,
     position: (usize, usize),
-    facts: &[LocalDefinition],
-    include_declaration: bool,
-) -> Option<Vec<Range>> {
+    facts: &'a [LocalDefinition],
+) -> Option<CompleteGroup<'a>> {
     document::text_offset(text, position)?;
-    let mut selected: Option<(&str, Range, DefinitionKind)> = None;
+    let mut selected: Option<(&str, Range, DefinitionKind, Range)> = None;
     for fact in facts {
         let occurrence = name_range(text, &fact.name, fact.occurrence_span)?;
         let declaration = name_range(text, &fact.name, fact.declaration_span)?;
@@ -34,15 +42,22 @@ pub(super) fn complete_group(
         {
             return None;
         }
-        if hit(occurrence, position) || hit(declaration, position) {
-            let identity = (fact.name.as_str(), declaration, fact.kind);
+        let selected_range = if hit(occurrence, position) {
+            Some(occurrence)
+        } else if hit(declaration, position) {
+            Some(declaration)
+        } else {
+            None
+        };
+        if let Some(selected_range) = selected_range {
+            let identity = (fact.name.as_str(), declaration, fact.kind, selected_range);
             if selected.is_some_and(|prior| prior != identity) {
                 return None;
             }
             selected = Some(identity);
         }
     }
-    let (name, declaration, kind) = selected?;
+    let (name, declaration, kind, selected) = selected?;
     let mut groups = BTreeMap::<Range, BTreeSet<Range>>::new();
     for fact in facts
         .iter()
@@ -83,11 +98,30 @@ pub(super) fn complete_group(
     if exact_tokens != proved {
         return None;
     }
+    let one_group = groups.len() == 1;
     let mut ranges = groups.remove(&declaration)?;
-    if include_declaration {
-        ranges.insert(declaration);
+    ranges.insert(declaration);
+    (ranges.len() <= MAX_LOCATIONS).then(|| CompleteGroup {
+        name,
+        declaration,
+        selected,
+        kind,
+        one_group,
+        ranges: ranges.into_iter().collect(),
+    })
+}
+
+pub(super) fn complete_group(
+    text: &str,
+    position: (usize, usize),
+    facts: &[LocalDefinition],
+    include_declaration: bool,
+) -> Option<Vec<Range>> {
+    let mut proof = complete_proof(text, position, facts)?;
+    if !include_declaration {
+        proof.ranges.retain(|range| *range != proof.declaration);
     }
-    (ranges.len() <= MAX_LOCATIONS).then(|| ranges.into_iter().collect())
+    Some(proof.ranges)
 }
 
 fn run(
