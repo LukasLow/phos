@@ -10,6 +10,12 @@ from benchmarks.compiler import measure as compiler
 
 PERIOD = (0, 1, 7, 128, 255, 42, 128, 3)
 VALUES = PERIOD * 8
+MIXED_VALUES = (
+    0, 47, 48, 57, 58, 64, 65, 90, 91, 96, 97, 97, 98, 255, 128, 127,
+    49, 50, 51, 52, 53, 54, 55, 56, 57, 48, 49, 50, 51, 52, 53, 54,
+    90, 65, 65, 64, 32, 31, 0, 0, 255, 255, 128, 129, 130, 7, 7, 1,
+    97, 48, 57, 88, 89, 90, 91, 122, 123, 200, 201, 15, 16, 17, 254, 13,
+)
 EXPECTED = (
     ("sum", 4512),
     ("squares", 796928),
@@ -39,9 +45,36 @@ EXPECTED = (
     ("rising", 40),
     ("big_endian16", 1158816),
     ("delta_square", 4923943),
+    ("xor_bytes", 42),
+    ("equal_byte", 3),
+    ("ascii_digit", 20),
+    ("ascii_lower", 5288),
+    ("parity", 31),
+    ("transitions", 58),
+    ("moving_average", 4906),
+    ("local_peaks", 7),
+    ("rgb_luma", 4900),
+    ("big_endian24", 313568889),
+    ("rolling_hash", 860842472),
+    ("fnv_step", 2977811990),
+    ("rotate_xor", 1082383843),
+    ("smooth", 89),
+    ("checksum_mod", 5032),
+    ("decimal_parse", 2293560073),
+    ("crc8", 137),
+    ("xor_bytes_original", 0),
+    ("equal_byte_original", 0),
+    ("ascii_digit_original", 0),
+    ("ascii_lower_original", 4512),
+    ("transitions_original", 63),
 )
 EXPECTED_OUTPUT = "".join(f"{name} {value}\n" for name, value in EXPECTED)
 INPUT_SHA256 = hashlib.sha256(bytes(VALUES)).hexdigest()
+MIXED_SHA256 = hashlib.sha256(bytes(MIXED_VALUES)).hexdigest()
+INPUTS = {
+    "original": {"count": len(VALUES), "sha256": INPUT_SHA256},
+    "mixed": {"count": len(MIXED_VALUES), "sha256": MIXED_SHA256},
+}
 SOURCE = """def sum_values(values List[Int]) -> Int:
     total := 0
     for value in values:
@@ -268,6 +301,158 @@ def delta_square(values List[Int]) -> Int:
         previous = value
     return total
 
+def xor_bytes(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = total ^ value
+    return total
+
+def equal_byte(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value == 97:
+            total += 1
+    return total
+
+def ascii_digit(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value >= 48 and value <= 57:
+            total += 1
+    return total
+
+def ascii_lower(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value >= 65 and value <= 90:
+            total += value + 32
+        else:
+            total += value
+    return total
+
+def parity(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        folded := value ^ (value >> 4)
+        folded = folded ^ (folded >> 2)
+        folded = folded ^ (folded >> 1)
+        total += folded & 1
+    return total
+
+def transitions(values List[Int]) -> Int:
+    total := 0
+    previous := 0
+    first := true
+    for value in values:
+        if first:
+            first = false
+        else:
+            if value != previous:
+                total += 1
+        previous = value
+    return total
+
+def moving_average(values List[Int]) -> Int:
+    total := 0
+    seen := 0
+    older := 0
+    previous := 0
+    for value in values:
+        if seen >= 2:
+            total += (older + previous + value) // 3
+        older = previous
+        previous = value
+        seen += 1
+    return total
+
+def local_peaks(values List[Int]) -> Int:
+    total := 0
+    seen := 0
+    older := 0
+    previous := 0
+    for value in values:
+        if seen >= 2:
+            if previous > older and previous > value:
+                total += 1
+        older = previous
+        previous = value
+        seen += 1
+    return total
+
+def rgb_luma(values List[Int]) -> Int:
+    total := 0
+    seen := 0
+    older := 0
+    previous := 0
+    for value in values:
+        if seen >= 2:
+            total += (77 * older + 150 * previous + 29 * value) >> 8
+        older = previous
+        previous = value
+        seen += 1
+    return total
+
+def big_endian24(values List[Int]) -> Int:
+    total := 0
+    seen := 0
+    older := 0
+    previous := 0
+    for value in values:
+        if seen >= 2:
+            total += (older << 16) | (previous << 8) | value
+        older = previous
+        previous = value
+        seen += 1
+    return total
+
+def rolling_hash(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = (total * 33 + value) & 4294967295
+    return total
+
+def fnv_step(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = ((total ^ value) * 16777619) & 4294967295
+    return total
+
+def rotate_xor(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = (((total << 5) | (total >> 27)) & 4294967295) ^ value
+    return total
+
+def smooth(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = (7 * total + value) // 8
+    return total
+
+def checksum_mod(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = (total + value) % 65521
+    return total
+
+def decimal_parse(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value >= 48 and value <= 57:
+            total = (total * 10 + value - 48) & 4294967295
+    return total
+
+def crc8(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = total ^ value
+        for _round in 0..8:
+            if (total & 128) != 0:
+                total = ((total << 1) ^ 7) & 255
+            else:
+                total = (total << 1) & 255
+    return total
+
 def main():
     values List[Int] := [""" + ", ".join(map(str, VALUES)) + """]
     print("sum", sum_values(values))
@@ -298,6 +483,29 @@ def main():
     print("rising", rising(values))
     print("big_endian16", big_endian16(values))
     print("delta_square", delta_square(values))
+    mixed List[Int] := [""" + ", ".join(map(str, MIXED_VALUES)) + """]
+    print("xor_bytes", xor_bytes(mixed))
+    print("equal_byte", equal_byte(mixed))
+    print("ascii_digit", ascii_digit(mixed))
+    print("ascii_lower", ascii_lower(mixed))
+    print("parity", parity(mixed))
+    print("transitions", transitions(mixed))
+    print("moving_average", moving_average(mixed))
+    print("local_peaks", local_peaks(mixed))
+    print("rgb_luma", rgb_luma(mixed))
+    print("big_endian24", big_endian24(mixed))
+    print("rolling_hash", rolling_hash(mixed))
+    print("fnv_step", fnv_step(mixed))
+    print("rotate_xor", rotate_xor(mixed))
+    print("smooth", smooth(mixed))
+    print("checksum_mod", checksum_mod(mixed))
+    print("decimal_parse", decimal_parse(mixed))
+    print("crc8", crc8(mixed))
+    print("xor_bytes_original", xor_bytes(values))
+    print("equal_byte_original", equal_byte(values))
+    print("ascii_digit_original", ascii_digit(values))
+    print("ascii_lower_original", ascii_lower(values))
+    print("transitions_original", transitions(values))
 """
 FILES = {"main.phos": SOURCE.encode("utf-8"),
          "phos.toml": b'name = "runtime_measurement"\n'}
@@ -363,7 +571,7 @@ def run_case(binary, root, stdlib, profile, timeout):
         else:
             cache_ok = not home.exists() and not home.is_symlink()
         row = {"profile": profile, "phase": phase, "source_sha256": baseline,
-               "input_sha256": INPUT_SHA256, "artifact_sha256": None,
+               "input_sha256": INPUT_SHA256, "inputs": INPUTS, "artifact_sha256": None,
                "compiler": None, "compiler_timings": None, "program": None,
                "valid": False}
         if (not cache_ok or not empty_stdlib(stdlib)
@@ -435,11 +643,11 @@ def main(argv=None):
     with options.report.open("x", encoding="utf-8") as destination:
         report = {
             "schema": 1,
-            "workload": "scalar-list-int-twenty-eight-formulas",
-            "input_count": len(VALUES), "input_sha256": INPUT_SHA256,
+            "workload": "scalar-list-int-forty-five-formulas-two-inputs",
+            "input_count": len(VALUES), "input_sha256": INPUT_SHA256, "inputs": INPUTS,
             "fixture_sha256": source_digest(), "expected_results": list(EXPECTED),
             "cold_means": "empty Phos cache, not cold OS page cache",
-            "program_timing_scope": "direct process wall time including startup, all twenty-eight formulas and output",
+            "program_timing_scope": "direct process wall time including startup, all forty-five formulas, five contrast cases and output",
             "samples": [], "complete": False,
         }
         try:

@@ -45,10 +45,62 @@ class RuntimeMeasurementTests(unittest.TestCase):
             sum(int.from_bytes(bytes((a, b)), "big") for a, b in pairs),
             sum((256 + b - a) ** 2 for a, b in pairs),
         ]
+        mixed = [
+            0, 47, 48, 57, 58, 64, 65, 90, 91, 96, 97, 97, 98, 255, 128, 127,
+            49, 50, 51, 52, 53, 54, 55, 56, 57, 48, 49, 50, 51, 52, 53, 54,
+            90, 65, 65, 64, 32, 31, 0, 0, 255, 255, 128, 129, 130, 7, 7, 1,
+            97, 48, 57, 88, 89, 90, 91, 122, 123, 200, 201, 15, 16, 17, 254, 13,
+        ]
+        mixed_pairs = list(zip(mixed, mixed[1:]))
+        triples = list(zip(mixed, mixed[1:], mixed[2:]))
+        self.assertEqual((len(mixed_pairs), len(triples)), (63, 62))
+
+        def contrasts(sequence):
+            return [
+                functools.reduce(operator.xor, sequence, 0),
+                sequence.count(97),
+                sum(48 <= v <= 57 for v in sequence),
+                sum(v + 32 if 65 <= v <= 90 else v for v in sequence),
+                sum(x != y for x, y in zip(sequence, sequence[1:])),
+            ]
+
+        def rotate(state, byte):
+            high, low = divmod(state, 2 ** 27)
+            return (low * 32 + high) ^ byte
+
+        def crc_remainder(state, byte):
+            polynomial = (state ^ byte) * 256
+            for degree in range(15, 7, -1):
+                if polynomial // (2 ** degree) % 2:
+                    polynomial ^= 0x107 * 2 ** (degree - 8)
+            return polynomial
+
+        xor_bytes, equal_byte, ascii_digit, ascii_lower, transitions = contrasts(mixed)
+        digits = "".join(str(v - 48) for v in mixed if 48 <= v <= 57)
+        self.assertEqual(digits, "09123456789012345609")
+        independent.extend([
+            xor_bytes, equal_byte, ascii_digit, ascii_lower,
+            sum(v.bit_count() % 2 for v in mixed), transitions,
+            sum((a + b + c) // 3 for a, b, c in triples),
+            sum(b > max(a, c) for a, b, c in triples),
+            sum((77 * a + 150 * b + 29 * c) // 256 for a, b, c in triples),
+            sum(int.from_bytes(bytes((a, b, c)), "big") for a, b, c in triples),
+            functools.reduce(lambda cur, byte: (33 * cur + byte) % 2 ** 32, mixed, 0),
+            functools.reduce(lambda cur, byte: ((cur ^ byte) * 16777619) % 2 ** 32, mixed, 0),
+            functools.reduce(rotate, mixed, 0),
+            functools.reduce(lambda cur, byte: (7 * cur + byte) // 8, mixed, 0),
+            sum(mixed) % 65521,
+            int(digits) % 2 ** 32,
+            functools.reduce(crc_remainder, mixed, 0),
+        ])
+        independent.extend(contrasts(values))
         self.assertEqual(independent, [
             4512, 796928, 255, 24, 24, 4872, 31312, 6285,
             166801104, 255, 288, 882656, 16, 5008, 2128, 262144, 7080, 152, 271888, 4656,
             1040, 1176388560, 52704, 1384, 400104, 40, 1158816, 4923943,
+            42, 3, 20, 5288, 31, 58, 4906, 7, 4900, 313568889,
+            860842472, 2977811990, 1082383843, 89, 5032, 2293560073, 137,
+            0, 0, 0, 4512, 63,
         ])
         self.assertEqual([name for name, _ in measure.EXPECTED], [
             "sum", "squares", "maximum", "threshold", "threshold_shift", "nibbles",
@@ -57,12 +109,24 @@ class RuntimeMeasurementTests(unittest.TestCase):
             "popcount", "variable_shift", "gray_code",
             "modulo_constant", "polynomial", "divide_variable", "modulo_variable",
             "dot_product", "rising", "big_endian16", "delta_square",
+            "xor_bytes", "equal_byte", "ascii_digit", "ascii_lower", "parity", "transitions",
+            "moving_average", "local_peaks", "rgb_luma", "big_endian24", "rolling_hash",
+            "fnv_step", "rotate_xor", "smooth", "checksum_mod", "decimal_parse", "crc8",
+            "xor_bytes_original", "equal_byte_original", "ascii_digit_original",
+            "ascii_lower_original", "transitions_original",
         ])
         self.assertEqual(list(measure.VALUES), values)
         self.assertEqual([v for _, v in measure.EXPECTED], independent)
         self.assertEqual(measure.INPUT_SHA256, hashlib.sha256(bytes(values)).hexdigest())
-        self.assertEqual(len(measure.EXPECTED), 28)
-        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 28)
+        self.assertEqual(list(measure.MIXED_VALUES), mixed)
+        self.assertEqual(measure.INPUTS, {
+            "original": {"count": 64, "sha256": hashlib.sha256(bytes(values)).hexdigest()},
+            "mixed": {"count": 64, "sha256": hashlib.sha256(bytes(mixed)).hexdigest()},
+        })
+        self.assertEqual(measure.MIXED_SHA256,
+                         "223c41439b8b9917f95581256fed1dd1c995209bd634fa63c9b52ca9abb76127")
+        self.assertEqual(len(measure.EXPECTED), 50)
+        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 50)
 
     def test_fixture_hash_is_independent_and_same_source_not_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -96,6 +160,10 @@ class RuntimeMeasurementTests(unittest.TestCase):
             expected.replace("delta_square 4923943\n", ""),
             expected.replace("big_endian16 1158816\ndelta_square 4923943\n",
                              "delta_square 4923943\nbig_endian16 1158816\n"),
+            expected.replace("crc8 137", "crc8 138"),
+            expected.replace("transitions_original 63\n", ""),
+            expected.replace("ascii_lower_original 4512\ntransitions_original 63\n",
+                             "transitions_original 63\nascii_lower_original 4512\n"),
             expected + "sum 4512\n", expected.replace("4512", "04512"),
         ]:
             self.assertFalse(measure.expected_program(sample(malformed)))
@@ -146,6 +214,7 @@ class RuntimeMeasurementTests(unittest.TestCase):
             self.assertEqual(calls[0][1], calls[2][1])
             self.assertNotEqual(calls[0][1], calls[4][1])
             self.assertEqual({r["source_sha256"] for r in rows}, {measure.source_digest()})
+            self.assertTrue(all(r["inputs"] == measure.INPUTS for r in rows))
             self.assertEqual({r["artifact_sha256"] for r in rows}, {hashlib.sha256(b"test artifact").hexdigest()})
             self.assertEqual([s["median_ns"] for s in measure.summarize(rows, "compiler")], [200] * 3)
             self.assertEqual([s["median_ns"] for s in measure.summarize(rows, "program")], [50] * 3)

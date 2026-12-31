@@ -13,8 +13,8 @@ python3 -B -m benchmarks.runtime.measure \
     --repeat 1 --profile both --timeout 60
 ```
 
-The fixture is a `List[Int]` containing eight repetitions of
-`[0, 1, 7, 128, 255, 42, 128, 3]`. The twenty-eight independently checked formulas
+The original fixture is a `List[Int]` containing eight repetitions of
+`[0, 1, 7, 128, 255, 42, 128, 3]`. The original twenty-eight independently checked formulas
 are sum (4512), squares (796928), maximum (255), branch threshold (24),
 shift threshold (24), nibble swap (4872), positive integer division (31312)
 adjacent XOR (6285), cubes (166801104), bit union (255), low bits (288),
@@ -26,8 +26,19 @@ and remainder (1384), adjacent dot product (400104), rising count (40),
 big-endian pair sum (1158816), and biased squared difference (4923943).
 Adjacent formulas use all 63 consecutive pairs without wrapping; the squared
 difference adds 256 before squaring.
+The second fixed 64-element mixed input includes ASCII boundary characters,
+equal neighbors, tied and strict peaks, zero and high values. It adds seventeen
+formulas: XOR (42), equal-byte count (3), digit count (20), ASCII lowercase sum
+(5288), parity (31), transitions (58), moving average (4906), local peaks (7),
+RGB luma (4900), big-endian triple sum (313568889), rolling hash (860842472),
+FNV step from zero (2977811990), rotate/XOR (1082383843), smoothing (89),
+modular checksum (5032), decimal digit accumulation (2293560073) and CRC-8 (137).
+Five contrast outputs repeat XOR, equal-byte, digit, lowercase and transitions on
+the original input to distinguish matching and nonmatching cases. The report
+records both named input digests and lengths; the singular input fields retain
+the original input identity. There are 45 formulas and 50 exact output labels.
 Every label/value must match exactly, not just a
-combined checksum. The input digest uses the 64 values as bytes for a stable
+combined checksum. Each input digest uses its byte values for a stable
 representation, but the executed program uses signed scalar `Int` values; this
 is not a byte-throughput benchmark. No library imports, native FFI, external
 language comparison, or package install is required.
@@ -43,9 +54,9 @@ incorrect output, failed command or timeout marks the sample invalid; only
 valid samples appear in either speed summary. Nonzero exit means incomplete.
 Cold means empty Phos cache, not cold OS page cache.
 
-Program wall time includes process startup, all twenty-eight formulas and output; it
+Program wall time includes process startup, all forty-five formulas, five contrast cases and output; it
 is not per-kernel execution throughput, and reports for different workload
-identities are not directly comparable; and no performance threshold or claim
+identities are not directly comparable. No performance threshold or claim
 is provided. The project, build cache and empty external library directory
 are temporary. The shared observation helper caps retained stdout/stderr reads
 at 256 KiB per stream; its temporary spool files can grow while the trusted
