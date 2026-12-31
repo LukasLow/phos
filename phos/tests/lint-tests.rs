@@ -44,10 +44,10 @@ fn lint_ambiguous_and_stdlib_unchanged() {
     let p = Project::new("lint-ambiguous");
     for path in [
         "dupe.phos",
-        "dupe/module.phos",
+        "dupe/__init__.phos",
         "math.phos",
         "outer.phos",
-        "outer/module.phos",
+        "outer/__init__.phos",
     ] {
         p.write(path, "def item() -> Int:\n    return 1\n");
     }
@@ -123,7 +123,7 @@ fn lint_permissions_and_stdlib_override() {
     p.write("util/local.phos", "def item() -> Int:\n    return 1\n");
     p.write("other.phos", "def item() -> Int:\n    return 2\n");
     p.write(
-        "stdlib/util/local/module.phos",
+        "stdlib/util/local/__init__.phos",
         "def item() -> Int:\n    return 3\n",
     );
     let before = "import util:local other # Grüße\n\ndef main():\n    print(1)\n";
@@ -282,7 +282,7 @@ fn lint_project_prefix_and_relative_interpretations_are_ambiguous() {
     }
     // Even an ambiguous relative interpretation, not just two unique files, blocks the hint.
     p.write(
-        "demo/helper/module.phos",
+        "demo/helper/__init__.phos",
         "def answer() -> Int:\n    return 44\n",
     );
     p.write(

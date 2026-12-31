@@ -87,14 +87,14 @@ fn resolve(
     let locate = |parts: &[String]| {
         if let Some(packages) = &packages {
             // A namespace alone has no API, even when it contains source files.
-            let index = base
-                .join(parts.iter().collect::<PathBuf>())
-                .join("module.phos");
-            return Ok((parts.len() >= 2
-                && parts.iter().all(|s| !s.contains("__"))
-                && packages.contains(&parts.join("__"))
-                && index.is_file())
-            .then_some(index));
+            let name = parts.join("__");
+            if parts.len() < 2
+                || parts.iter().any(|s| s.contains("__"))
+                || !packages.contains(&name)
+            {
+                return Ok(None);
+            }
+            return phos::stdlib_loader::package_source(&base, &name).map(Some);
         }
         if parts.is_empty() && entry.is_some() {
             Ok(entry.clone())
@@ -262,7 +262,7 @@ database = { path = "../db" }
         )
         .unwrap();
         fs::write(dep.join("phos.toml"), "name = \"wire\"\n").unwrap();
-        let db_entry = dep.join("module.phos");
+        let db_entry = dep.join("__init__.phos");
         let client = dep.join("client.phos");
         let main = project.join("main.phos");
         let utils = cwd.join("utils.phos");

@@ -16,10 +16,9 @@ pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileEr
 
     let name = target.to_string_lossy();
     if command == "build" && name == "." {
-        return crate::source::named(target, "module")
-            .map_err(CompileError::Frontend)?
+        return crate::source::init_file(target)
             .ok_or_else(|| CompileError::Frontend(
-                "Fehler: `phos build .` benötigt im aktuellen Ordner eine `module.phos`. Gib alternativ eine Quelldatei oder ein Projektmodul an.\n".into(),
+                "Fehler: `phos build .` benötigt im aktuellen Ordner eine `__init__.phos`. Gib alternativ eine Quelldatei oder ein Projektmodul an.\n".into(),
             ));
     }
     let separator = if command == "build" { ':' } else { '/' };
@@ -31,7 +30,7 @@ pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileEr
         .any(|part| part.is_empty() || part.contains(['.', '/', ':', '\\']))
     {
         let expected = if command == "build" {
-            "Quelldatei, projekt[:modul] oder . für module"
+            "Quelldatei, projekt[:modul] oder . für __init__.phos"
         } else {
             ".phos-Datei oder projekt[/modul]"
         };
@@ -52,7 +51,7 @@ pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileEr
     .filter(|file| file.is_file())
     .ok_or_else(|| {
         CompileError::Frontend(format!(
-            "Fehler: Modul `{name}` nicht gefunden. Ordner benötigen eine `module.phos`.\n"
+            "Fehler: Modul `{name}` nicht gefunden. Ordner benötigen eine `__init__.phos`.\n"
         ))
     })
 }

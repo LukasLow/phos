@@ -4,7 +4,7 @@ use phos::driver::{CompileError, graph};
 pub const SKILL: &str = r##"phos mod graph [datei.phos|projekt[/modul]] [--reverse] [--depth N] [--json] [-p profil]
 
 Welche Module lädt mein Programm? Ohne Ziel beginnt der Baum bei main.phos,
-ersatzweise module.phos. Der Projektname in phos.toml erlaubt auch ein Ziel
+ersatzweise __init__.phos. Der Projektname in phos.toml erlaubt auch ein Ziel
 wie meinproj/main. Mit -p prod siehst du die aktiven Importe dieses Profils.
 Ohne -p gilt default_profile aus dem Manifest oder dev.
 

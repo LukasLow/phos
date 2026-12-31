@@ -10,8 +10,8 @@ Importierte Module behalten die Endung .phos.
 
 Erzeugt ein Programm oder eine Bibliothek, ohne das Ergebnis zu starten.
 Dafür brauchst du rustc und einen Systemlinker, bei C-Interop außerdem cc und ar.
-Ohne Ziel gilt main.phos, ersatzweise module.phos. Der explizite Pfad .
-wählt ausschließlich module.phos im aktuellen Ordner.
+Ohne Ziel gilt main.phos, ersatzweise __init__.phos. Der explizite Pfad .
+wählt ausschließlich __init__.phos im aktuellen Ordner.
 
     phos build ./main.phos -p prod -o ./programm
     phos build meinproj:main --timings

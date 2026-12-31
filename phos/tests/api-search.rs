@@ -81,7 +81,7 @@ fn included() {
 fn offline() {
     let tree = Tree::new();
     tree.write("app/phos.toml","[package]\nname='app'\n[deps] # lokal\nwire={path='libs/socket'}\nremote={repo='https://example.invalid',version='v1'}");
-    tree.write("app/libs/socket/module.phos", "struct Socket:");
+    tree.write("app/libs/socket/__init__.phos", "struct Socket:");
     tree.write("app/libs/socket/types.phos", "type Str");
     tree.write("extra/other.phos", "templ trace:\n    def generated():");
     tree.write("app/src/work.phos","struct User[T]:\n    def read(self):\n        @broken\nfn paint(\ndef!rs User.write(self):\nenum Mode:\n    def test(self):\nPORT Int := @unknown()\nother := 1");
@@ -223,13 +223,13 @@ fn errors_and_limits() {
 fn safe_paths() {
     use std::os::unix::fs::symlink;
     let t = Tree::new();
-    t.write("outside#socket/module.phos", "type Socket");
+    t.write("outside#socket/__init__.phos", "type Socket");
     t.write("app/main.phos", "type Main");
     t.write("manifest","[deps]\nwire={path='../outside#socket'}\nmixed={path='.',repo='bad'}\nparent={path='..'}\nself={path='.'}\nescape={path='linked/..'}\nmissing={path='../missing'}");
     for (target, name) in [
         ("manifest", "phos.toml"),
         ("outside#socket", "linked"),
-        ("outside#socket/module.phos", "hidden.phos"),
+        ("outside#socket/__init__.phos", "hidden.phos"),
         ("app", "cycle"),
     ] {
         symlink(t.0.join(target), t.0.join("app").join(name)).unwrap();
@@ -242,7 +242,7 @@ fn safe_paths() {
     let parsed = parse_json(&json).unwrap();
     assert_eq!(
         parsed.as_array().unwrap()[0].get("file").unwrap().as_str(),
-        t.0.join("outside#socket/module.phos").to_str()
+        t.0.join("outside#socket/__init__.phos").to_str()
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains("phos.toml:6: Symbolischer Link"));
     for line in 3..=7 {
@@ -270,14 +270,14 @@ fn safe_paths() {
 fn stdlib_aliases_and_unimported_files() {
     let tree = Tree::new();
     tree.write(
-        "stdlib/web/net/module.phos",
+        "stdlib/web/net/__init__.phos",
         "from .types import Raw as Socket, State as Status # public",
     );
     tree.write(
         "stdlib/web/net/types.phos",
         "struct Raw:\n    def open(self):\nenum State:",
     );
-    tree.write("stdlib/web/module.phos", "def forbidden():");
+    tree.write("stdlib/web/__init__.phos", "def forbidden():");
     tree.write("stdlib/web/net/unlisted.phos", "def!rs helper(");
     let out = Command::new(env!("CARGO_BIN_EXE_phos"))
         .current_dir(&tree.0)
@@ -302,7 +302,7 @@ fn root_and_manifest_boundaries() {
     tree.write("outer.phos", "type Outer");
     tree.write("repo/.git", "gitdir: ../worktree");
     tree.write("repo/main.phos", "type Main");
-    tree.write("repo/sub/module.phos", "templ trace:");
+    tree.write("repo/sub/__init__.phos", "templ trace:");
     tree.write("repo/sub/v.phos", "FOO := @no_such_template\n# BAD := 1");
     assert_eq!(
         names(&tree.ok("repo/sub", &["--source", "project", "--json"])),

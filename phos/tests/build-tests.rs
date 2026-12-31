@@ -53,10 +53,10 @@ def main():
 fn package_libraries_are_compiled_and_cached() {
     let p = Project::new("build-lib");
     p.write(
-        "server/module.phos",
+        "server/__init__.phos",
         "def answer() -> Int:\n    return 42\n",
     );
-    p.write("module.phos", "from .server import answer\n");
+    p.write("__init__.phos", "from .server import answer\n");
     p.write(
         "consumer.rs",
         "fn main() { assert_eq!(built::answer(), 42); }",
@@ -105,7 +105,7 @@ fn imported_main_does_not_make_a_library_executable() {
 #[test]
 fn rejects_ambiguous_and_invalid_targets() {
     let p = Project::new("build-errors");
-    for file in ["main.phos", "sub.phos", "sub/module.phos"] {
+    for file in ["main.phos", "sub.phos", "sub/__init__.phos"] {
         p.write(file, "def main():\n    print(1)\n");
     }
     for args in [
@@ -128,8 +128,8 @@ fn rejects_ambiguous_and_invalid_targets() {
 fn default_build_and_graph_prefer_main_then_fall_back_to_module() {
     let p = Project::new("build-implicit");
     assert!(!p.invoke("build", &[]).status.success());
-    p.write("module.phos", "def main():\n    print(42)\n");
-    for (name, expected) in [("module.phos", "42\n"), ("main.phos", "17\n")] {
+    p.write("__init__.phos", "def main():\n    print(42)\n");
+    for (name, expected) in [("__init__.phos", "42\n"), ("main.phos", "17\n")] {
         if name == "main.phos" {
             p.write(name, "def main():\n    print(17)\n");
         }
@@ -155,15 +155,15 @@ fn build_dot_requires_a_unique_initializer_in_the_working_directory() {
     p.write("main.phos", "def main():\n    print(1)\n");
     let missing = p.invoke("build", &["."]);
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("module"));
-    p.write("module.phos", "def main():\n    print(42)\n");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("__init__.phos"));
+    p.write("__init__.phos", "def main():\n    print(42)\n");
     for profile in ["dev", "prod"] {
         let path = build(&p, &[".", "-p", profile], false);
-        assert_eq!(path, build(&p, &["./module.phos", "-p", profile], true));
+        assert_eq!(path, build(&p, &["./__init__.phos", "-p", profile], true));
         assert_eq!(Command::new(path).output().unwrap().stdout, b"42\n");
     }
     assert!(!p.invoke("run", &["."]).status.success());
-    p.write("module.phos", "def value() -> Int:\n    return 7\n");
+    p.write("__init__.phos", "def value() -> Int:\n    return 7\n");
     assert_eq!(build(&p, &["."], false).extension().unwrap(), "rlib");
 }
 
@@ -226,7 +226,10 @@ fn native_lto_rejects_unsupported_options_before_artifacts() {
 #[cfg(unix)]
 fn logged_compiler(p: &Project) -> (PathBuf, impl Fn(&str) -> Command + '_) {
     use std::os::unix::fs::PermissionsExt;
-    p.write("lib/fixture/io/module.phos", "from .errors import IoErr\n");
+    p.write(
+        "lib/fixture/io/__init__.phos",
+        "from .errors import IoErr\n",
+    );
     p.write(
         "lib/fixture/io/errors.phos",
         "type IoErr one:\n    NotFound\n",

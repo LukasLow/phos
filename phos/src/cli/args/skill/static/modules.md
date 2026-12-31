@@ -22,8 +22,12 @@ Dateiziel kannst du ohne Manifest starten. Der Dateiordner ist dann
 die Wurzel und projektabsolute oder externe Paketimporte benötigen ein
 Manifest. Bei einem Paket namens `meinproj` kannst du auch `from "meinproj":gruss import hallo` schreiben.
 
-Für ein Ordnermodul liegt der Einstieg in `gruss/module.phos`.
-Vermeide es, gleichzeitig `gruss.phos` und `gruss/module.phos` anzulegen.
+Du kannst `gruss.phos` nach `gruss/__init__.phos` verschieben.
+`import .gruss` bleibt dabei gleich. Weitere Dateien im Ordner sind
+eigene Module. Bündle ihre Namen explizit in `__init__.phos`, zum Beispiel
+mit `from .morgen import hallo`. Ohne `__init__.phos` hat der Ordner selbst
+keine API.
+Vermeide es, gleichzeitig `gruss.phos` und `gruss/__init__.phos` anzulegen.
 Das macht die Auflösung mehrdeutig. Beim Bauen verwendest du `phos build meinproj:gruss`.
 Für `run` und `mod graph` bleibt der Schrägstrich als Modultrenner erhalten.
 

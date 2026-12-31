@@ -46,7 +46,7 @@ impl Fixture {
     fn db(&self, v: &str, value: i32) -> String {
         self.write("libs/db/phos.toml", "name = \"database\"\n");
         self.write(
-            "libs/db/module.phos",
+            "libs/db/__init__.phos",
             &format!("def value() -> Int:\n    return {value}\n"),
         );
         self.tag(&format!("database@v{v}"))
@@ -98,7 +98,7 @@ fn scoped_aliases_versions_and_lock() {
         &format!("name='client'\n[deps]\ndatabase='{SOURCE}#database@1.2.0'\n"),
     );
     f.write(
-        "client/module.phos",
+        "client/__init__.phos",
         "import \"database\" as db\n\ndef number() -> Int:\n    return db:value()\n",
     );
     f.tag("client@v1.0.0");
@@ -239,7 +239,7 @@ fn safe_get_and_conflicts() {
 fn identical_sources_keep_distinct_types() {
     let f = Fixture::new("pkg-types");
     f.write("phos.mod.toml", "database = '.'\n");
-    f.write("module.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
+    f.write("__init__.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
     f.tag("database@v1.0.0");
     // Even the very same commit tagged with two majors has two type identities.
     f.git(&["tag", "database@v2.0.0"]);
@@ -278,7 +278,7 @@ fn path_dependency_and_transitive_pin_conflict() {
         "local/phos.toml",
         &format!("name='local'\n[deps]\ndb='{SOURCE}#database@0.3.0'\n"),
     );
-    f.0.write("local/module.phos", "from \"db\" import value\n");
+    f.0.write("local/__init__.phos", "from \"db\" import value\n");
     f.0.write(
         "main.phos",
         "import \"local\" as lib\n\ndef main():\n    print(lib:value())\n",
@@ -292,7 +292,7 @@ fn path_dependency_and_transitive_pin_conflict() {
         "client/phos.toml",
         &format!("name='client'\n[deps]\ndb='{SOURCE}#database@0.3.1'\n"),
     );
-    f.write("client/module.phos", "import \"db\" as db\n");
+    f.write("client/__init__.phos", "import \"db\" as db\n");
     f.tag("client@v1.0.0");
     let out = f.call(&["mod", "get", &format!("{SOURCE}#client@1.0.0")]);
     assert!(
@@ -349,7 +349,7 @@ fn vendor_offline_transitive_clean_ci_and_tamper_detection() {
         &format!("name='client'\n[deps]\ndatabase='{SOURCE}#database@1.0.0'\n"),
     );
     f.write(
-        "client/module.phos",
+        "client/__init__.phos",
         "import \"database\" as db\ndef answer() -> Int:\n    return db:value()\n",
     );
     f.tag("client@v1.0.0");
@@ -375,7 +375,7 @@ fn vendor_offline_transitive_clean_ci_and_tamper_detection() {
     assert_eq!(f.ok(&["run", "main.phos"]), "42\n");
     assert_eq!(lock, f.read("phos.lock"));
     assert_eq!(f.read("vendor/other"), "keep");
-    let path = format!("vendor/phos/{SOURCE}/database@v1.0.0/{sha}/source/libs/db/module.phos");
+    let path = format!("vendor/phos/{SOURCE}/database@v1.0.0/{sha}/source/libs/db/__init__.phos");
     f.0.write(&path, "def value() -> Int:\n    return 17\n");
     let err = f.call(&["check", "main.phos"]);
     assert!(
@@ -426,7 +426,7 @@ fn local_get_uses_manifest_name_and_relative_path_without_a_lock() {
     let p = Project::new("pkgs-local-get");
     p.write("modules/number lib/phos.toml", "name='numbers'\n");
     p.write(
-        "modules/number lib/module.phos",
+        "modules/number lib/__init__.phos",
         "from .helpers import value\n",
     );
     p.write(
@@ -455,7 +455,7 @@ fn local_get_uses_manifest_name_and_relative_path_without_a_lock() {
         out.status.success() && String::from_utf8_lossy(&out.stdout).contains("def value"),
         "{out:?}"
     );
-    let out = p.invoke("check", &["modules/number lib/module.phos"]);
+    let out = p.invoke("check", &["modules/number lib/__init__.phos"]);
     assert!(out.status.success(), "{out:?}");
     assert!(!p.invoke("mod get", &["./does-not-exist"]).status.success());
     assert_eq!(fs::read_to_string(p.0.join("phos.toml")).unwrap(), manifest);

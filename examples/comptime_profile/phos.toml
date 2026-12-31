@@ -6,5 +6,5 @@ namespace = "demo/comptime_profile"
 main = "./main.phos"
 
 [prod.server]
-main = "./server/module.phos"
+main = "./server/__init__.phos"
 output = "./.dist/server"

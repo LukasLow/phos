@@ -12,7 +12,7 @@ class Selection(unittest.TestCase):
             ([], ("full", True)),
             (["README.md", ".spec/stdlib/.index/web/http.toml"], ("docs", True)),
             (["stdlib/format/json/README.md"], ("docs", True)),
-            (["stdlib/format/json/module.phos"], ("stdlib", False)),
+            (["stdlib/format/json/__init__.phos"], ("stdlib", False)),
             (["README.md", "stdlib/web/http/socket.c"], ("stdlib", True)),
             (["phos/Cargo.lock"], ("full", True)),
             (["phos/build.rs"], ("full", True)),
@@ -35,22 +35,42 @@ class Selection(unittest.TestCase):
             }.items():
                 folder = root / name
                 folder.mkdir(parents=True)
-                (folder / "module.phos").write_text(source)
+                (folder / "__init__.phos").write_text(source)
             files = packages(root)
             self.assertEqual(len(files), 5)
             changes = [root / "format/json/encode.phos"]
             self.assertEqual(selected(root, files, changes), set(files) - {root / "time/clock"})
-            self.assertEqual(selected(root, files, [root / "old/deleted/module.phos"]), set(files))
+            self.assertEqual(selected(root, files, [root / "old/deleted/__init__.phos"]), set(files))
             self.assertEqual(selected(root, files, []), set(files))
+
+    def test_file_to_folder_move_preserves_importers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "web").mkdir()
+            (root / "app").mkdir()
+            client = root / "app/client.phos"
+            client.write_text("import web:http")
+            http = root / "web/http"
+            single = http.with_suffix(".phos")
+            single.write_text("def status() -> Int:\n    return 200")
+            expected = {http, client.with_suffix("")}
+            self.assertEqual(selected(root, packages(root), [single]), expected)
+            http.mkdir()
+            entry = http / "__init__.phos"
+            single.rename(entry)
+            self.assertEqual(selected(root, packages(root), [entry]), expected)
+            single.touch()
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                packages(root)
 
     def test_structure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "web").mkdir()
-            (root / "web/module.phos").touch()
+            (root / "web/__init__.phos").touch()
             with self.assertRaises(ValueError):
                 packages(root)
-            (root / "web/module.phos").unlink()
+            (root / "web/__init__.phos").unlink()
             (root / "web/http").mkdir()
             (root / "web/http/handler.phos").touch()
             with self.assertRaises(ValueError):

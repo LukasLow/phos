@@ -117,7 +117,7 @@ fn invalid_options_and_help_do_not_prepare_project() {
 #[test]
 fn application_bench_accepts_local_run_module_syntax() {
     let p = Project::new("bench-module");
-    p.write("tools/module.phos", "def main():\n    print(7)\n");
+    p.write("tools/__init__.phos", "def main():\n    print(7)\n");
     let out = p.invoke(
         "bench",
         &[

@@ -54,7 +54,8 @@ impl Module {
                 let path = relative(file, std_dir);
                 (
                     "stdlib",
-                    path.strip_suffix("/module.phos")
+                    path.strip_suffix("/__init__.phos")
+                        .or_else(|| path.strip_suffix(".phos"))
                         .unwrap_or(&path)
                         .replace('/', ":"),
                     "stdlib".into(),

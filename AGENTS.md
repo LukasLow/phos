@@ -1,5 +1,20 @@
 # Arbeit an Phos
 
+## Leitbild und Module
+
+Phos orientiert sich bei der Syntax an Python, bei der CLI und der Einfachheit
+an Go und beim Sicherheitsmodell an Rust.
+
+- Eine Datei ist ein Modul. Der Einstieg eines Ordnermoduls heißt `__init__.phos`.
+  Der Wechsel von `http.phos` zu `http/__init__.phos` erhält den Importpfad
+  und die öffentliche API. Beide Formen gleichzeitig sind mehrdeutig.
+- Dateien im selben Ordner werden nie automatisch zusammengeführt.
+  Nur eigene Definitionen und explizite Reexporte gehören zum Ordnermodul.
+  Ein Ordner ohne `__init__.phos` stellt selbst keine API bereit.
+- Sichere diese Regeln bei Änderungen an der Modulauflösung mit Regressionstests ab.
+
+## Arbeitsweise
+
 - Lies die einschlägigen Kapitel der [Sprachspezifikation](.spec/00-overview.md).
   Die [Stdlib-Planung](.spec/stdlib/README.md) ist ein veränderbarer Entwurf.
 - Prüfe vor einer Stdlib-Aufnahme [QUEUE.md](QUEUE.md) auf dem aktuellen

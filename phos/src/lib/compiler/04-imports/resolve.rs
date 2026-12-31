@@ -163,7 +163,7 @@ pub(super) fn rooted_module_file(
     resolve_local_candidate(base, &path.segments, display, span, path)?.ok_or_else(|| {
         let expected = base.join(path.segments.iter().collect::<PathBuf>());
         CompileError::Frontend(format!(
-            "Fehler [{display}:{}]: Modul `{}` nicht gefunden (erwartet `{}.phos` oder `{}/module.phos`).\n",
+            "Fehler [{display}:{}]: Modul `{}` nicht gefunden (erwartet `{}.phos` oder `{}/__init__.phos`).\n",
             span.line, path.display_str(), expected.display(), expected.display()
         ))
     })

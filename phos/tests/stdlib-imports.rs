@@ -9,7 +9,7 @@ fn transitive_std_imports_track_changes_and_reject_cycles() {
     );
     for name in ["outer/parent", "outer/child", "inner/base"] {
         p.write(
-            &format!("lib/{name}/module.phos"),
+            &format!("lib/{name}/__init__.phos"),
             "from .value import answer\n",
         );
     }
@@ -49,7 +49,7 @@ fn namespaces_cannot_shadow_builtin_core() {
         "import test:dependent\n\ndef main():\n    print(dependent:answer())\n",
     );
     p.write(
-        "lib/test/dependent/module.phos",
+        "lib/test/dependent/__init__.phos",
         "from .value import answer\n",
     );
     let run = |profile: &str| p.invoke_with_lib("run", &["main.phos", "-p", profile]);
@@ -64,7 +64,7 @@ fn namespaces_cannot_shadow_builtin_core() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(String::from_utf8_lossy(&out.stdout), "40\n");
     }
-    p.write("lib/core/module.phos", "from .value import number\n");
+    p.write("lib/core/__init__.phos", "from .value import number\n");
     p.write(
         "lib/core/value.phos",
         "def number() -> Int:\n    return 41\n",
@@ -85,13 +85,16 @@ fn namespace_is_not_an_importable_module() {
         "main.phos",
         "import outer:child\n\ndef main():\n    print(child:answer())\n",
     );
-    p.write("lib/outer/child/module.phos", "from .value import answer\n");
+    p.write(
+        "lib/outer/child/__init__.phos",
+        "from .value import answer\n",
+    );
     p.write(
         "lib/outer/child/value.phos",
         "def answer() -> Int:\n    return 42\n",
     );
     p.write(
-        "lib/outer/module.phos",
+        "lib/outer/__init__.phos",
         "def forbidden() -> Int:\n    return 17\n",
     );
     let packages = phos::stdlib_loader::available_std_packages(&p.0.join("lib"));
@@ -108,11 +111,11 @@ fn namespace_is_not_an_importable_module() {
 fn namespace_cannot_be_imported_even_if_it_has_an_entry_file() {
     let p = Project::new("namespace-only");
     p.write(
-        "lib/web/module.phos",
+        "lib/web/__init__.phos",
         "def answer() -> Int:\n    return 17\n",
     );
     p.write(
-        "lib/web/http/module.phos",
+        "lib/web/http/__init__.phos",
         "def answer() -> Int:\n    return 42\n",
     );
     p.write(
@@ -126,4 +129,38 @@ fn namespace_cannot_be_imported_even_if_it_has_an_entry_file() {
             "{out:?}"
         );
     }
+}
+
+#[test]
+fn stdlib_file_and_folder_have_the_same_import_below_a_namespace() {
+    let p = Project::new("stdlib-http-move");
+    p.write(
+        "main.phos",
+        "import web:http\n\ndef main():\n    print(http:status())\n",
+    );
+    let source = "def status() -> Int:\n    return 200\n";
+    p.write("lib/web/http.phos", source);
+    let verify = || {
+        let out = p.invoke_with_lib("run", &["main.phos"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"200\n");
+        let graph = p.invoke_with_lib("mod graph", &["main.phos"]);
+        assert!(graph.status.success(), "{graph:?}");
+        assert!(String::from_utf8_lossy(&graph.stdout).contains("web:http"));
+    };
+    verify();
+    std::fs::create_dir(p.0.join("lib/web/http")).unwrap();
+    std::fs::rename(
+        p.0.join("lib/web/http.phos"),
+        p.0.join("lib/web/http/__init__.phos"),
+    )
+    .unwrap();
+    verify();
+    p.write("lib/web/http.phos", source);
+    let ambiguous = p.invoke_with_lib("check", &["main.phos"]);
+    assert!(!ambiguous.status.success(), "{ambiguous:?}");
+    assert!(
+        String::from_utf8_lossy(&ambiguous.stderr).contains("Mehrdeutig"),
+        "{ambiguous:?}"
+    );
 }

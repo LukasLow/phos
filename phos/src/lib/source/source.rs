@@ -2,17 +2,33 @@
 use std::path::{Path, PathBuf};
 
 const EXTENSION: &str = "phos";
+pub const INIT_FILE: &str = "__init__.phos";
 
 pub fn is_source(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == EXTENSION)
 }
 
 pub fn is_init(path: &Path) -> bool {
-    is_source(path) && path.file_stem().is_some_and(|s| s == "module")
+    path.file_name().is_some_and(|name| name == INIT_FILE)
 }
 
-pub(crate) fn has_init(dir: &Path) -> bool {
-    dir.join("module.phos").is_file()
+/// A single file directly inside a stdlib namespace defines its own module.
+/// Files inside an existing module stay private unless explicitly re-exported.
+pub fn stdlib_file_id(relative: &Path) -> Option<String> {
+    if !is_source(relative) || relative.components().count() != 2 {
+        return None;
+    }
+    let lib = relative.parent()?.file_name()?.to_str()?;
+    let name = relative.file_stem()?.to_str()?;
+    [lib, name]
+        .iter()
+        .all(|s| crate::manifest::valid_name(s) && !s.contains("__"))
+        .then(|| format!("{lib}__{name}"))
+}
+
+pub(crate) fn init_file(dir: &Path) -> Option<PathBuf> {
+    let path = dir.join(INIT_FILE);
+    path.is_file().then_some(path)
 }
 
 pub(crate) fn named(dir: &Path, stem: &str) -> Result<Option<PathBuf>, String> {
@@ -29,7 +45,7 @@ pub fn select(
     ambiguity: impl FnOnce() -> String,
 ) -> Result<Option<PathBuf>, String> {
     let file = stem.with_extension(EXTENSION);
-    let entry = stem.join("module.phos");
+    let entry = stem.join(INIT_FILE);
     match (file.is_file(), include_package && entry.is_file()) {
         (true, true) => Err(format!(
             "{} — sowohl `{}` als auch `{}` existieren.\n",
@@ -49,10 +65,9 @@ pub fn module_file(
     segments: &[String],
     ambiguity: impl FnOnce() -> String,
 ) -> Result<Option<PathBuf>, String> {
-    let stem = if segments.is_empty() {
-        base.join("module")
-    } else {
-        base.join(segments.iter().collect::<PathBuf>())
-    };
-    select(&stem, !segments.is_empty(), ambiguity)
+    if segments.is_empty() {
+        return Ok(init_file(base));
+    }
+    let stem = base.join(segments.iter().collect::<PathBuf>());
+    select(&stem, true, ambiguity)
 }

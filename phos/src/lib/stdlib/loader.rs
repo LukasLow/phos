@@ -31,7 +31,7 @@ pub struct BuiltStdPackage {
 }
 
 /// The first component is a namespace. Only packages below it can export APIs.
-/// An intermediate directory with no module.phos can contain nested packages.
+/// An intermediate directory with no __init__.phos can contain nested packages.
 pub fn available_std_packages(dir: &Path) -> HashSet<String> {
     let _timing = crate::timings::span("filesystem-discovery");
     let mut packages = HashSet::new();
@@ -41,7 +41,18 @@ pub fn available_std_packages(dir: &Path) -> HashSet<String> {
             continue;
         };
         for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_file() {
+                if let Ok(rel) = entry.path().strip_prefix(dir)
+                    && let Some(id) = crate::source::stdlib_file_id(rel)
+                {
+                    packages.insert(id);
+                }
+                continue;
+            }
+            if !kind.is_dir() {
                 continue;
             }
             let Ok(name) = entry.file_name().into_string() else {
@@ -56,13 +67,25 @@ pub fn available_std_packages(dir: &Path) -> HashSet<String> {
             } else {
                 format!("{prefix}__{name}")
             };
-            if !prefix.is_empty() && crate::source::has_init(&path) {
+            if !prefix.is_empty() && crate::source::init_file(&path).is_some() {
                 packages.insert(id.clone());
             }
             pending.push((path, id));
         }
     }
     packages
+}
+
+pub fn package_source(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let stem = root.join(id.replace("__", "/"));
+    let file = if id.split("__").count() == 2 {
+        crate::source::select(&stem, true, || {
+            format!("Mehrdeutiges Stdlib-Modul {}", id.replace("__", ":"))
+        })?
+    } else {
+        crate::source::init_file(&stem)
+    };
+    file.ok_or_else(|| format!("Stdlib-Modul {} fehlt", id.replace("__", ":")))
 }
 
 fn is_builtin_core(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -> bool {
@@ -154,10 +177,8 @@ fn build(
         )));
     }
     graph.active.push(pkg_name.to_owned());
-    let pkg_dir = stdlib_dir.join(pkg_name.replace("__", "/"));
-    let init_path = crate::source::named(&pkg_dir, "module")
-        .map_err(CompileError::Frontend)?
-        .ok_or_else(|| CompileError::Frontend(format!("Stdlib-Paket {pkg_name} ohne module")))?;
+    let init_path = package_source(stdlib_dir, pkg_name).map_err(CompileError::Frontend)?;
+    let pkg_dir = init_path.parent().unwrap().to_path_buf();
     let init_src = fs::read_to_string(&init_path).map_err(|e| {
         CompileError::Io(format!(
             "Konnte Stdlib-Paket `{pkg_name}` ({}) nicht lesen: {e}",
@@ -563,8 +584,8 @@ fn namespace_is_not_an_importable_std_package() {
     let root = std::env::temp_dir().join(format!("phos-namespace-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     fs::create_dir_all(root.join("web/http")).unwrap();
-    fs::write(root.join("web/module.phos"), "").unwrap();
-    fs::write(root.join("web/http/module.phos"), "").unwrap();
+    fs::write(root.join("web/__init__.phos"), "").unwrap();
+    fs::write(root.join("web/http/__init__.phos"), "").unwrap();
     let names = available_std_packages(&root);
     fs::remove_dir_all(&root).unwrap();
     assert_eq!(names, HashSet::from(["web__http".to_owned()]));

@@ -61,11 +61,29 @@ gilt in Mustern, Verträgen und Typangaben. Bindungen in inaktiven
 
 ## Dateien und Ordner
 
-Für `.gruss` kommen `gruss.phos` und `gruss/module.phos` infrage.
-Beide gleichzeitig machen den Import mehrdeutig. Beim Umzug in einen Ordner
-bleibt der Importpfad gleich. Ein Ordnermodul kann Namen aus seinen
-Untermodulen mit `from .datei import name` bündeln. `module.phos` ist der
-Einstieg eines Moduls. `main.phos` ist die übliche Programmdatei.
+Eine Quelldatei bildet ein Modul. Für den Import `import .http` sind
+`http.phos` und `http/__init__.phos` gleichwertig. Wenn du die Datei in
+den Ordner verschiebst und in `__init__.phos` umbenennst, bleiben der
+Importpfad und die Aufrufe wie `http:status()` gleich. Existieren beide
+Einstiege gleichzeitig, ist der Import mehrdeutig und der Compiler meldet
+einen Fehler.
+
+Ein Verzeichnis allein bildet kein Modul. Phos führt die Dateien eines
+Ordners niemals automatisch zusammen. Ohne `http/__init__.phos` kannst du
+eine vorhandene Datei `http/response.phos` direkt über `import .http:response`
+ansprechen. Eine leere `__init__.phos` erlaubt den Import des Ordners und
+stellt zunächst keine Namen bereit. Das Ordnermodul stellt seine eigenen
+Definitionen und explizite Reexporte bereit.
+
+```phos
+# http/__init__.phos
+from .response import status
+```
+
+Damit ist `status` über `http:status()` erreichbar. Weitere Namen aus
+`response.phos` bleiben im Untermodul. Die Datei `main.phos` dient als
+Programmeinstieg. Sie ersetzt beim Import eines Paketordners keine
+`__init__.phos`.
 
 Mit `--file PFAD` akzeptieren `run`, `build`, `check`, `emit` und `bench`
 eine Einstiegsdatei mit beliebiger Endung oder ganz ohne Endung. Es gelten
@@ -79,8 +97,8 @@ fehlerhaftes Manifest bleibt ein Fehler.
 
 | Befehl | Ziel |
 | --- | --- |
-| `phos build` | `main.phos`, ersatzweise `module.phos` |
-| `phos build .` | `module.phos` im aktuellen Ordner |
+| `phos build` | `main.phos`, ersatzweise `__init__.phos` |
+| `phos build .` | `__init__.phos` im aktuellen Ordner |
 | `phos build shop:orders` | Modul `orders` im Projekt `shop` |
 | `phos run shop/orders` | Dasselbe Modul als Programm |
 | `phos run ./main.phos` | Die ausdrücklich genannte Datei |
@@ -118,10 +136,11 @@ Mehr zur Auswahl der Versionen liefert `phos skill packages`.
 ## Standardbibliothek
 
 Die erste Ebene heißt **Lib**. Eine Lib wie `web:` ist ein Namensraum
-ohne eigene API. `http` ist darin ein **Modul**. Mit dem Einstieg
-`web/http/module.phos` lautet sein Importpfad `web:http`.
+ohne eigene API. `http` ist darin ein **Modul**. Die Datei `web/http.phos`
+und der Ordnereinstieg `web/http/__init__.phos` haben beide den Importpfad
+`web:http`.
 `web` allein ist kein Modul, selbst wenn unter `web/` eine Datei
-`module.phos` liegt. Weitere Untergruppen dürfen als Ordner bestehen.
+`__init__.phos` liegt. Weitere Untergruppen dürfen als Ordner bestehen.
 Doppelte Unterstriche sind in den Segmenten eines Stdlib-Paketnamens
 unzulässig.
 

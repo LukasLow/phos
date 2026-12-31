@@ -144,7 +144,13 @@ fn skill_guide_and_all_topics_work_offline() {
             "{topic}: {out:?}"
         );
         let text = String::from_utf8(out.stdout).unwrap();
-        for old in ["main.hl", "__init__", "phos docs ", "phos find "] {
+        for old in [
+            "main.hl",
+            "__init__.hl",
+            "module.phos",
+            "phos docs ",
+            "phos find ",
+        ] {
             assert!(!text.contains(old), "{topic}: {old}");
         }
     }

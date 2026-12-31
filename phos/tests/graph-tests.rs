@@ -51,7 +51,7 @@ fn scoped_external_profiles_and_versions() {
     p.write("main.phos","import build\ncomptime if build:profile == \"prod\":\n    import \"http\" as client\n    from \"other\" import foo\nelse:\n    import core\n");
     for (name, version) in [("a", "v1"), ("b", "v2")] {
         p.write(&format!("{name}/phos.toml"),&format!("name=\"same\"\n[deps]\nhttp={{ repo=\"https://example.invalid/http\", version=\"{version}\" }}\n"));
-        p.write(&format!("{name}/module.phos"), "import \"same\":api\n");
+        p.write(&format!("{name}/__init__.phos"), "import \"same\":api\n");
         p.write(
             &format!("{name}/api.phos"),
             "import:\n    \"http\" as remote\n",
@@ -93,7 +93,7 @@ fn deep_external_cycle() {
             &format!("{dir}phos.toml"),
             &format!("name=\"pkg\"\n[deps]\nnext={{ path=\"{path}\" }}\n"),
         );
-        p.write(&format!("{dir}module.phos"), "import \"next\"\n");
+        p.write(&format!("{dir}__init__.phos"), "import \"next\"\n");
     }
     let data = graph(&p, &["pkg", "--json"]);
     let json = parse_json(&data).unwrap();
@@ -126,12 +126,12 @@ path = "../shared"
             ),
         );
         p.write(
-            &format!("{name}/module.phos"),
+            &format!("{name}/__init__.phos"),
             &format!("import \"{name}\" \"util\"\n"),
         );
     }
     p.write("shared/phos.toml", "name=\"common\"\n");
-    p.write("shared/module.phos", "import .leaf\n");
+    p.write("shared/__init__.phos", "import .leaf\n");
     p.write("shared/leaf.phos", "def answer() -> Int:\n    return 42\n");
     let data = graph(&p, &["main.phos", "--json"]);
     let json = parse_json(&data).unwrap();
@@ -140,7 +140,7 @@ path = "../shared"
     assert!(!p.0.join("cache").exists());
     p.write("shared/phos.toml", "invalid");
     let limited = graph(&p, &["main.phos", "--depth", "2"]);
-    assert!(limited.contains("shared/module.phos"));
+    assert!(limited.contains("shared/__init__.phos"));
     assert!(!p.invoke("mod graph", &["main.phos"]).status.success());
 }
 
@@ -194,8 +194,8 @@ fn import_origins_are_disjoint_in_graph_and_compiler() {
     let p = Project::new("import-origins");
     p.write("phos.toml", "name=\"math\"\n[deps]\nhttp={path=\"lib\"}\n");
     p.write("lib/phos.toml", "name=\"database\"\n");
-    p.write("lib/module.phos", "def answer() -> Int:\n    return 17\n");
-    p.write("lib/client/module.phos", "from ..common import answer\n");
+    p.write("lib/__init__.phos", "def answer() -> Int:\n    return 17\n");
+    p.write("lib/client/__init__.phos", "from ..common import answer\n");
     p.write("lib/common.phos", "def answer() -> Int:\n    return 23\n");
     p.write("math.phos", "def answer() -> Int:\n    return 31\n");
     p.write("api.phos", "def answer() -> Int:\n    return 47\n");
@@ -215,9 +215,9 @@ def main():
     for expected in [
         "math.phos",
         "api.phos",
-        "lib/client/module.phos",
+        "lib/client/__init__.phos",
         "lib/common.phos",
-        "lib/module.phos",
+        "lib/__init__.phos",
     ] {
         assert!(data.contains(expected), "{data}");
     }
@@ -265,7 +265,7 @@ fn import_origins_require_an_unambiguous_manifest_root() {
     let p = Project::new("ambiguous-import-root");
     p.write("phos.toml", "name=\"app\"\n[deps]\napp={path=\"lib\"}\n");
     p.write("lib/phos.toml", "name=\"other\"\n");
-    p.write("lib/module.phos", "");
+    p.write("lib/__init__.phos", "");
     p.write("api.phos", "");
     p.write("main.phos", "import \"app\":api\n");
     for command in ["mod graph", "check"] {
@@ -281,8 +281,8 @@ fn import_origins_require_an_unambiguous_manifest_root() {
 #[test]
 fn import_origins_dependency_self_entry_matches_compiler() {
     for (entry, target) in [
-        ("main.phos", "lib"),
-        ("module.phos", "lib"),
+        ("main.phos", "lib/main.phos"),
+        ("__init__.phos", "lib"),
         ("selected.phos", "lib/selected.phos"),
     ] {
         let p = Project::new(&format!("graph-self-{entry}"));
@@ -302,7 +302,7 @@ fn import_origins_dependency_self_entry_matches_compiler() {
         );
 
         if entry == "selected.phos" {
-            p.write("lib/module.phos", "def answer() -> Int:\n    return 99\n");
+            p.write("lib/__init__.phos", "def answer() -> Int:\n    return 99\n");
         }
         let offline = graph(&p, &["main.phos", "--json"]);
         assert!(!p.0.join("phos.lock").exists());
@@ -340,7 +340,10 @@ fn import_origins_dependency_self_entry_matches_compiler() {
             "name=\"library\"\n[deps]\nlibrary={path=\"../shadow\"}\n",
         );
         p.write("shadow/phos.toml", "name=\"shadow\"\n");
-        p.write("shadow/main.phos", "def answer() -> Int:\n    return 99\n");
+        p.write(
+            "shadow/__init__.phos",
+            "def answer() -> Int:\n    return 99\n",
+        );
         for command in ["mod graph", "check"] {
             let out = p.invoke(command, &["main.phos"]);
             assert!(
@@ -428,7 +431,7 @@ fn import_origins_suggest_only_confirmed_local_paths() {
         let out = p.invoke("check", &[file]);
         assert!(out.status.success(), "{out:?}");
     }
-    p.write("mylib/motion/module.phos", "");
+    p.write("mylib/motion/__init__.phos", "");
     for name in ["phos_motion:mylib:motion", "not_found", "main"] {
         p.write("main.phos", &format!("import {name}\n"));
         let out = p.invoke("check", &["main.phos"]);

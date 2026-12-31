@@ -425,7 +425,10 @@ fn std_names() -> Result<HashSet<String>, String> {
     Ok(crate::embedded_stdlib::bundled_files()
         .iter()
         .filter_map(|(path, _)| {
-            let base = path.strip_suffix("/module.phos")?;
+            if let Some(id) = crate::source::stdlib_file_id(Path::new(path)) {
+                return Some(id);
+            }
+            let base = path.strip_suffix("/__init__.phos")?;
             // A first-level folder is a namespace.
             (base.contains('/')).then(|| base.replace('/', "__"))
         })
@@ -784,7 +787,7 @@ mod tests {
         let plan = Plan::create(&main).unwrap();
         fs::create_dir(dir.join("local")).unwrap();
         fs::write(
-            dir.join("local/module.phos"),
+            dir.join("local/__init__.phos"),
             "def item() -> Int:\n    return 2\n",
         )
         .unwrap();

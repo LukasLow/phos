@@ -6,7 +6,7 @@ const MANIFEST: &str = r#"name = "meinproj"
 default_profile = "staging"
 
 [prod.server]
-main = "./server/module.phos"
+main = "./server/__init__.phos"
 output = "./release/server"
 
 [prod.app]
@@ -18,7 +18,7 @@ fn project(tag: &str) -> Project {
     p.write("phos.toml", MANIFEST);
     p.write("main.phos", APP);
     p.write(
-        "server/module.phos",
+        "server/__init__.phos",
         "import build\ndef main():\n    print(\"server\", build:profile)\n",
     );
     p
@@ -93,7 +93,7 @@ fn rejects_unsafe_outputs_invalid_options_and_invalid_programs() {
         ("prod", &["missing"][..]),
         ("prod", &["app", "server"]),
         ("prod", &["-p", "dev"]),
-        ("build", &["main.phos", "-o", "server/module.phos"]),
+        ("build", &["main.phos", "-o", "server/__init__.phos"]),
         ("build", &["main.phos", "-o", "phos.toml"]),
         ("build", &["main.phos", "-o"]),
         ("run", &["main.phos", "--prod"]),

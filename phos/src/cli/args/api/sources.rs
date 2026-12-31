@@ -118,7 +118,7 @@ pub fn exports(
 ) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
     let mut names = std::collections::BTreeMap::new();
     for line in phos::api::code_lines(index).filter(|line| line.starts_with("from ")) {
-        let file = "module.phos";
+        let file = "__init__.phos";
         let Ok(program) = lexer::lex(line, file).and_then(|tokens| parser::parse(tokens, file))
         else {
             continue;

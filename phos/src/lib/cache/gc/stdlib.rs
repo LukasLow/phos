@@ -137,7 +137,12 @@ impl Session<'_> {
 
 fn verified(root: &Path, expected: &str) -> Option<usize> {
     let files = crate::stdlib_files::snapshot(root, false).ok()?;
-    if !files.is_empty() && !files.iter().any(|(path, _)| path.ends_with("/module.phos")) {
+    if !files.is_empty()
+        && !files.iter().any(|(path, _)| {
+            path.ends_with("/__init__.phos")
+                || crate::source::stdlib_file_id(Path::new(path)).is_some()
+        })
+    {
         return None;
     }
     let parts: Vec<_> = files
@@ -154,16 +159,16 @@ mod tests {
 
     fn old_tree(cache: &Cache) -> (String, PathBuf) {
         let hash = hash_hex(&[
+            b"math/__init__.phos",
+            b"math",
             b"math/fixture.phos",
             b"fixture",
-            b"math/module.phos",
-            b"math",
         ]);
         let id = format!("0.0.1-{hash}");
         let dir = cache.0.join("stdlib").join(&id);
         fs::create_dir_all(dir.join("math")).unwrap();
         fs::write(dir.join("math/fixture.phos"), "fixture").unwrap();
-        fs::write(dir.join("math/module.phos"), "math").unwrap();
+        fs::write(dir.join("math/__init__.phos"), "math").unwrap();
         (id, dir)
     }
     #[test]

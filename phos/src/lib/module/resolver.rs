@@ -31,12 +31,12 @@ fn safe_path(s: &str) -> bool {
 
 pub(crate) fn package_entry(target: &Path) -> Result<(PathBuf, PathBuf)> {
     let (root, entry) = if target.is_dir() {
-        let entry = if let Some(init) = crate::source::named(target, "module")? {
-            init
-        } else {
-            crate::source::named(target, "main")?
-                .ok_or_else(|| format!("Kein Phos-Modul: {}", target.display()))?
-        };
+        let entry = crate::source::init_file(target).ok_or_else(|| {
+            format!(
+                "Kein Phos-Modul: {} benötigt __init__.phos",
+                target.display()
+            )
+        })?;
         (target.to_owned(), entry)
     } else {
         (
@@ -60,7 +60,7 @@ pub(crate) struct Package {
 }
 impl Package {
     fn local(manifest: PackageManifest) -> Self {
-        let entry = manifest.root_dir.join("module.phos");
+        let entry = manifest.root_dir.join(crate::source::INIT_FILE);
 
         Self {
             manifest,

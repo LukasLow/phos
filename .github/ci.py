@@ -60,16 +60,24 @@ def check_docs():
 def packages(root):
     sources = [p for p in root.rglob("*.phos")
                if not any(s.startswith(".") for s in p.relative_to(root).parts)]
-    modules = {p.parent for p in sources if p.name == "module.phos"}
-    for module in modules:
+    modules = {p.parent for p in sources if p.name == "__init__.phos"}
+    singles = {p.with_suffix(""): p for p in sources
+               if len(p.relative_to(root).parts) == 2 and p.name != "__init__.phos"}
+    conflict = modules.intersection(singles)
+    if conflict:
+        raise ValueError(f"{min(conflict)}: ambiguous file and folder module")
+    for module in modules.union(singles):
         parts = module.relative_to(root).parts
         if len(parts) < 2 or any("__" in s or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s) for s in parts):
-            raise ValueError(f"{module}: expected stdlib/<lib>/<module>/module.phos")
+            raise ValueError(f"{module}: expected stdlib/<lib>/<module>/__init__.phos")
     files = {m: [] for m in sorted(modules)}
+    files.update({stem: [path] for stem, path in singles.items()})
     for path in sorted(sources):
+        if path.with_suffix("") in singles:
+            continue
         owner = next((p for p in path.parents if p in modules), None)
         if owner is None:
-            raise ValueError(f"{path}: no owning module.phos")
+            raise ValueError(f"{path}: no owning __init__.phos")
         files[owner].append(path)
     return files
 
@@ -99,6 +107,9 @@ def selected(root, files, changes):
     affected = set()
     for path in changes:
         if not path.is_relative_to(root) or path.suffix.lower() == ".md":
+            continue
+        if path.suffix == ".phos" and path.with_suffix("") in files:
+            affected.add(path.with_suffix(""))
             continue
         module = next((p for p in path.parents if p in files), None)
         if module is None:  # removed module, shared metadata or layout change

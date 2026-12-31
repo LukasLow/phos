@@ -22,8 +22,8 @@ impl Project {
 #[test]
 fn explicit_file_module_and_package_entries() {
     let p = Project::new("entries");
-    p.write("module.phos", "def main():\n    print(\"root\")\n");
-    p.write("tools/module.phos", "def main():\n    print(\"tools\")\n");
+    p.write("__init__.phos", "def main():\n    print(\"root\")\n");
+    p.write("tools/__init__.phos", "def main():\n    print(\"tools\")\n");
     p.write(
         "tools/lib.phos",
         "def main():\n    print(\"lib\")\n\ndef _helper() -> Int:\n    return 42\n",
@@ -68,10 +68,10 @@ fn no_implicit_entry_or_path_fallback() {
     assert!(!nested.status.success());
     assert!(String::from_utf8_lossy(&nested.stderr).contains("phos.toml"));
     p.rejects(&["other/main"], "meinproj");
-    p.rejects(&["meinproj"], "module.phos");
-    p.rejects(&["meinproj/sub"], "module.phos");
+    p.rejects(&["meinproj"], "__init__.phos");
+    p.rejects(&["meinproj/sub"], "__init__.phos");
     p.write("sub.phos", "def main():\n    print(2)\n");
-    p.write("sub/module.phos", "def main():\n    print(3)\n");
+    p.write("sub/__init__.phos", "def main():\n    print(3)\n");
     p.rejects(&["meinproj/sub"], "Mehrdeutig");
     p.succeeds(&["./sub.phos"], "2\n");
 }
@@ -90,7 +90,10 @@ fn main_must_be_local_and_cannot_be_forwarded() {
     p.write("app.phos", "from .lib import main\n");
     p.rejects(&["meinproj/app"], "darf weder importiert");
     for symbol in ["main", "main as launch", "other as main"] {
-        p.write("sub/module.phos", &format!("from ..lib import {symbol}\n"));
+        p.write(
+            "sub/__init__.phos",
+            &format!("from ..lib import {symbol}\n"),
+        );
         p.write("app.phos", "import .sub\n\ndef main():\n    print(0)\n");
         p.rejects(&["app.phos"], "darf weder importiert");
     }
@@ -110,7 +113,7 @@ fn modules_and_tools() {
         "app.phos",
         "from .mail import answer\ndef main():\n    print(answer())\n",
     );
-    p.write("mail/module.phos", "from .model import answer\n");
+    p.write("mail/__init__.phos", "from .model import answer\n");
     p.write("mail/model.phos", "def answer() -> Int:\n    return 42\n");
     p.succeeds(&["./app.phos"], "42\n");
     p.succeeds(&["meinproj/app", "-p", "prod"], "42\n");
@@ -128,7 +131,7 @@ fn modules_and_tools() {
         (
             "mod graph",
             &["meinproj/app", "--json"][..],
-            "mail/module.phos",
+            "mail/__init__.phos",
         ),
         (
             "api search",
@@ -151,7 +154,7 @@ fn templates_and_local_dependencies() {
     let p = Project::new("long-deps");
     p.write("phos.toml", "name='meinproj'\n[deps]\nlib={path='./lib'}\n");
     p.write("lib/phos.toml", "name='lib'\n");
-    p.write("lib/module.phos", "def number() -> Int:\n    return 40\n");
+    p.write("lib/__init__.phos", "def number() -> Int:\n    return 40\n");
     p.write(
         "tools.phos",
         "templ const:\n    __output__(__body__.eval())\n",
@@ -258,7 +261,7 @@ fn manifestless_lint_preview_and_existing_target_boundaries() {
         assert!(fixed.status.success(), "{fixed:?}");
         p.succeeds(&["main.phos"], "42\n");
     }
-    p.write("module.phos", "def main():\n    print(1)\n");
+    p.write("__init__.phos", "def main():\n    print(1)\n");
     for (cmd, target) in [
         ("run", "."),
         ("build", "."),

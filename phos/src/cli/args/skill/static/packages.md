@@ -21,7 +21,7 @@ numbers = { path = "../library" }
 ```
 
 Der Pfad beginnt am Manifest. `numbers` ist der lokale Alias des Pakets.
-Schreibe in `library/module.phos` die Funktion für andere Projekte.
+Schreibe in `library/__init__.phos` die Funktion für andere Projekte.
 
 ```phos
 def double(value Int) -> Int:
@@ -38,8 +38,8 @@ def main():
 ```
 
 Wechsle nach `demo`. `phos mod list` zeigt den Alias und
-`phos run ./main.phos` gibt `42` aus. Ein Verzeichnispaket lädt zuerst
-`module.phos`, ersatzweise `main.phos`. Lokale Pakete benötigen eine eigene
+`phos run ./main.phos` gibt `42` aus. Ein Verzeichnispaket benötigt
+`__init__.phos` als Einstieg. `main.phos` ist für Programme vorgesehen. Lokale Pakete benötigen eine eigene
 `phos.toml`. Jedes Paket löst weitere Aliase in seinem eigenen Manifest auf.
 
 Für ein Untermodul wie `library/geometry.phos` lautet der Import

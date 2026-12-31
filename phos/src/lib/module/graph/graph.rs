@@ -202,11 +202,8 @@ impl Reader<'_> {
                 )? {
                     ResolvedPathResult::Core => Module::Core,
                     ResolvedPathResult::Std(name) => Module::Std(
-                        crate::source::named(&self.std_dir.join(name.replace("__", "/")), "module")
-                            .map_err(CompileError::Frontend)?
-                            .ok_or_else(|| {
-                                CompileError::Frontend(format!("Stdlib-Modul {name} fehlt"))
-                            })?,
+                        crate::stdlib_loader::package_source(&self.std_dir, &name)
+                            .map_err(CompileError::Frontend)?,
                     ),
                     ResolvedPathResult::Local { file_path, .. }
                         if matches!(module, Module::Std(_)) =>

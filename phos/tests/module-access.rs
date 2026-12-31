@@ -700,7 +700,7 @@ fn lowercase_reexport_is_a_value_beside_a_build_alias() {
     p.write("letters.phos", "ALPHABET := \"abc\"\n");
     p.write("middle.phos", "from .letters import ALPHABET as alphabet\n");
     p.write(
-        "lib/demo/letters/module.phos",
+        "lib/demo/letters/__init__.phos",
         "from .value import ALPHABET as alphabet\n",
     );
     p.write("lib/demo/letters/value.phos", "ALPHABET := \"abcdef\"\n");
@@ -1006,7 +1006,7 @@ fn direct_unit_import_and_implicit_scales_are_not_modules() {
 fn implicit_unit_scale_and_build_alias_keep_separate_meanings() {
     let p = Project::new("module-scale");
     p.write(
-        "lib/demo/units/module.phos",
+        "lib/demo/units/__init__.phos",
         "type Length unit F64:\n    base M \"m\"\n",
     );
     let source = r#"import demo:units

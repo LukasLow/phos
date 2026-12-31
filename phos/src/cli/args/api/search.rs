@@ -83,7 +83,7 @@ phos api search --source deps --dep ../socket --dep ../model
 project beginnt bei phos.toml oder der Git-Wurzel, sonst im Arbeitsordner.
 deps liest lokale und offline verfügbare Abhängigkeiten aus dem Manifest.
 --dep ist relativ zum Arbeitsordner. Zitierte Namen sind Projekt oder Paketalias.
-stdlib berücksichtigt PHOS_STDLIB. Bei module.phos entfällt der Dateiname.
+stdlib berücksichtigt PHOS_STDLIB. Bei __init__.phos entfällt der Dateiname.
 Das Limit beträgt 1 MiB pro Manifest und 4 MiB pro Quelldatei.
 
 --json liefert eine Liste mit source, kind, name, description, file und line.

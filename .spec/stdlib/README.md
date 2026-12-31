@@ -23,7 +23,7 @@ beschreiben den Übergang von der Planung zum ausführbaren Modul.
 
 Phos liefert einen kleinen stabilen Kern mit. Weitere Bibliotheken werden
 im eigenen Repository [phos_libs](https://github.com/LukasLow/phos_libs)
-entwickelt. Dort liegen die Pakete flach, zum Beispiel `bit/module.phos`.
+entwickelt. Dort liegen die Pakete flach, zum Beispiel `bit/__init__.phos`.
 Der Paketimport lautet `import "bit"`. Erst bei einer Aufnahme in den
 Kern wählen wir gemeinsam die Lib und damit den endgültigen Importpfad. Jedes Paket hat einen eigenen
 Einstieg, Tests und versionierte Git-Tags. Über `phos mod get` und

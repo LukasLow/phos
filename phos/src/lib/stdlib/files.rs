@@ -58,14 +58,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("phos-stdlib-files-{}", std::process::id()));
         let http = root.join("web/http");
         fs::create_dir_all(http.join(".dev/nested")).unwrap();
-        fs::write(http.join("module.phos"), "example").unwrap();
+        fs::write(http.join("__init__.phos"), "example").unwrap();
         fs::write(http.join(".dev/nested/fixture"), [0xff]).unwrap();
         fs::write(http.join(".dev/bench.phos"), "not a module").unwrap();
         let data = files(&root).unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(
             data,
-            vec![("web/http/module.phos".into(), "example".into())]
+            vec![("web/http/__init__.phos".into(), "example".into())]
         );
     }
 }

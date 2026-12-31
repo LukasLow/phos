@@ -98,7 +98,7 @@ impl<'a> Target<'a> {
         let target = match (target, cmd) {
             (Some(t), _) => t,
             (None, "build" | "graph") if Path::new("main.phos").is_file() => Path::new("main.phos"),
-            (None, "graph") => Path::new("module.phos"),
+            (None, "graph") => Path::new("__init__.phos"),
             (None, "build" | "check") => Path::new("."),
             _ => return Err(usage()),
         };

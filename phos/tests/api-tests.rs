@@ -325,7 +325,7 @@ fn offline_project_and_dependency_paths_are_distinct() {
     p.write("main.phos", SOURCE);
     p.write("vendor/math/phos.toml", "name='numbers'\n");
     p.write(
-        "vendor/math/module.phos",
+        "vendor/math/__init__.phos",
         &SOURCE.replace("Verdoppelt", "Rechnet"),
     );
     let deps = p.invoke("mod list", &[]);
@@ -438,7 +438,7 @@ fn docs_reject_ambiguous_fields_invalid_paths_and_malformed_examples() {
 fn template_docs_after_tests_preserve_the_multiline_end() {
     let p = Project::new("api-templ-docs");
     p.write(
-        "module.phos",
+        "__init__.phos",
         r#"api templ demo:
     version "1"
     input None
@@ -453,7 +453,7 @@ fn template_docs_after_tests_preserve_the_multiline_end() {
         """
 "#,
     );
-    let result = p.invoke("api docs", &[".module:demo"]);
+    let result = p.invoke("api docs", &[".__init__:demo"]);
     assert!(result.status.success(), "{result:?}");
     assert!(
         String::from_utf8(result.stdout)

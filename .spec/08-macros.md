@@ -52,7 +52,7 @@ Ohne Doppelpunkt übernimmt der Aufruf die direkt folgende Definition. `__body__
 
 ## Lokale Module
 
-`import .tools` erlaubt einen qualifizierten Aufruf wie `@tools:trace("A"):`. Mit `from .tools import const` kann man `@const: 4 * 5` direkt aufrufen. Der Pfad verweist relativ zur Quelldatei auf `tools.phos` oder `tools/module.phos`. Mehrdeutige Pfade, konkurrierende Template-Namen und zyklische Importe sind Fehler. Siehe [Module](09-modules-stdlib.md).
+`import .tools` erlaubt einen qualifizierten Aufruf wie `@tools:trace("A"):`. Mit `from .tools import const` kann man `@const: 4 * 5` direkt aufrufen. Der Pfad verweist relativ zur Quelldatei auf `tools.phos` oder `tools/__init__.phos`. Mehrdeutige Pfade, konkurrierende Template-Namen und zyklische Importe sind Fehler. Siehe [Module](09-modules-stdlib.md).
 
 ## Einträge beim Übersetzen sammeln
 

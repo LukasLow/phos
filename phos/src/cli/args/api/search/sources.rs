@@ -190,7 +190,9 @@ fn walk(
                 }
                 continue;
             }
-            if namespace || !ty.is_file() || !phos::source::is_source(&path) {
+            let single = source == Source::Stdlib
+                && phos::source::stdlib_file_id(path.strip_prefix(root).unwrap()).is_some();
+            if (namespace && !single) || !ty.is_file() || !phos::source::is_source(&path) {
                 continue;
             }
             let info = path.symlink_metadata().map_err(error)?;
@@ -200,7 +202,7 @@ fn walk(
             let data = read(&path, &info, 4 << 20)?;
             let rel = path.strip_prefix(root).unwrap();
             let mut module = rel.with_extension("");
-            if source == Source::Stdlib || module.ends_with("module") {
+            if (source == Source::Stdlib && !single) || phos::source::is_init(&path) {
                 module.pop();
             }
             let prefix = std::iter::once(alias)
@@ -225,7 +227,7 @@ fn walk(
                 .and_then(|stem| public.get(stem.to_string_lossy().as_ref()));
             for mut sym in symbols::scan(&data) {
                 let receiver = sym.name.split('.').next().unwrap_or_default();
-                if source == Source::Stdlib && !phos::source::is_init(&path) {
+                if source == Source::Stdlib && !single && !phos::source::is_init(&path) {
                     let Some(alias) = renames.and_then(|m| m.get(receiver)) else {
                         continue;
                     };
@@ -322,7 +324,7 @@ path = "../lib"
             "def double(value Int) -> Int:\n    return value * 2",
         )
         .unwrap();
-        fs::write(dependency.join("module.phos"), "def connect():").unwrap();
+        fs::write(dependency.join("__init__.phos"), "def connect():").unwrap();
         let mut names = Vec::new();
         let opts = Options {
             root: Some(&project),
@@ -340,11 +342,11 @@ path = "../lib"
         let stdlib = root.join("std");
         let http = stdlib.join("web/http");
         fs::create_dir_all(&http).unwrap();
-        fs::write(stdlib.join("web/module.phos"), "def unimportable():").unwrap();
+        fs::write(stdlib.join("web/__init__.phos"), "def unimportable():").unwrap();
         fs::write(stdlib.join("web.phos"), "def hidden():").unwrap();
         fs::write(stdlib.join("web/other.phos"), "def internal():").unwrap();
         fs::write(
-            http.join("module.phos"),
+            http.join("__init__.phos"),
             "from .requests import send as get\n",
         )
         .unwrap();
@@ -358,6 +360,7 @@ path = "../lib"
             hits.push(h.name)
         })
         .unwrap();
-        assert_eq!(hits, ["web:http:get"]);
+        hits.sort();
+        assert_eq!(hits, ["web:http:get", "web:other:internal"]);
     }
 }

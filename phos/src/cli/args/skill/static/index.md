@@ -40,7 +40,7 @@ Wert an einen Namen. `print` schreibt eine Zeile auf die Konsole.
 - Nach `import .gruss` rufst du `gruss:hallo()` auf. Nach
   `from .gruss import hallo` genügt `hallo()`. Felder, Methoden und
   Varianten behalten den Punkt, etwa `user.name`, `names.len()` und
-  `Color.Red`. Für Unterordner ist `module.phos` der Moduleinstieg.
+  `Color.Red`. Für Unterordner ist `__init__.phos` der Moduleinstieg.
 
 ## Änderungen prüfen
 
