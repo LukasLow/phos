@@ -45,8 +45,12 @@ führt im vollständigen Projektumfang zu null betroffenen verbleibenden
 Tests, wenn alle früheren und aktuellen Quellen isoliert und die
 verbleibenden Dateien unverändert sind. Eine einzelne identisch
 umbenannte isolierte Testdatei wird nur mit ihrer neuen Test-ID
-ausgewählt. Bei Unsicherheit bleibt
-der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
+ausgewählt. Bei genau einer entfernten gewöhnlichen Quelle und einer
+veränderten verbleibenden Quelle auf Projektebene bleiben möglicherweise
+frühere Import-Abhängigkeiten konservativ ausgewählt. Nur nachweislich
+unveränderte importfreie unabhängige Testdateien werden übersprungen;
+das ist keine vollständige Rekonstruktion des früheren Graphen.
+Bei Unsicherheit bleibt der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
 vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch. In
 GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen
 pull_request-/pull_request_target-Ereignis mit überprüften Basis- und
