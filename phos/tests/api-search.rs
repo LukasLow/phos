@@ -144,7 +144,13 @@ fn offline() {
 
 #[test]
 fn contracts_and_json() {
-    let tree = Tree::new();
+    // A manifestless fixture must be its own project even when the surrounding
+    // temporary directory is itself inside a Git worktree.
+    let ancestor = Tree::new();
+    fs::create_dir(ancestor.0.join(".git")).unwrap();
+    ancestor.write("outside.phos", "def outside():");
+    let tree = Tree(ancestor.0.join("fixture"));
+    fs::create_dir_all(tree.0.join(".git")).unwrap();
     tree.write(
         "a\"b.phos",
         r#"api def Box.open:
@@ -181,6 +187,7 @@ api templ gone:
 #[test]
 fn errors_and_limits() {
     let tree = Tree::new();
+    fs::create_dir(tree.0.join(".git")).unwrap();
     tree.write("main.phos", "def main():");
     for args in [
         &["--bad"][..],
@@ -269,6 +276,7 @@ fn safe_paths() {
 #[test]
 fn stdlib_aliases_and_unimported_files() {
     let tree = Tree::new();
+    fs::create_dir(tree.0.join(".git")).unwrap();
     tree.write(
         "stdlib/web/net/__init__.phos",
         "from .types import Raw as Socket, State as Status # public",
@@ -338,6 +346,7 @@ fn root_and_manifest_boundaries() {
 #[test]
 fn incomplete_contracts_keep_their_summary_without_indexing_examples() {
     let tree = Tree::new();
+    fs::create_dir(tree.0.join(".git")).unwrap();
     tree.write(
         "work.phos",
         r#"api def draft[T]:

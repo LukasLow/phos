@@ -17,6 +17,11 @@ an Go und beim Sicherheitsmodell an Rust.
 
 - Verwende für den Compiler und die Phos-Stdlib keine externen Rust-Crates.
   Nutze für Rust-Code ausschließlich die Rust-Standardbibliothek.
+- Nenne den Rust-Moduleinstieg eines Ordners `_rust.rs` statt `mod.rs`.
+  So bleiben Rust-Module und Phos-Module klar unterscheidbar. Binde den
+  Einstieg im übergeordneten Rust-Modul mit `#[path = "ordner/_rust.rs"]`
+  ein. Für die Bibliothekswurzel legt `Cargo.toml` den Pfad fest.
+  Fachdateien behalten ihre Namen. Für Phos gilt weiterhin `__init__.phos`.
 - Gib jeder Datei eine klar abgegrenzte Aufgabe und benenne sie danach.
   Vermeide Sammeldateien wie `utils.rs`.
 - Registriere jede neue Rust-Integrationstestdatei in
@@ -35,6 +40,13 @@ an Go und beim Sicherheitsmodell an Rust.
   Prüfe die öffentliche API, Fehlerfälle, abhängige Module und beide Profile.
   Lege Vergleichsprogramme und Messhilfen ausschließlich im jeweiligen
   `.dev/` ab. Halte die Ergebnisse im PR fest.
+- Öffne neue PRs als Draft (`gh pr create --draft`). Wähle **Ready for review**
+  (`gh pr ready`), sobald die Änderung geprüft ist und Lukas über den Merge
+  entscheiden kann. Bei weiterer Arbeit setze den PR zurück auf Draft.
+- Öffne vor jedem Merge mit `code-show pr <Nummer>` den vollständigen
+  PR-Diff in VS Code und warte auf das ausdrückliche Okay von Lukas.
+  Ändert sich der PR danach, zeige den aktuellen Diff erneut und hole
+  vor dem Merge die Freigabe für diesen Stand ein.
 - Die Sprachhilfe liegt unter `phos/src/cli/args/skill/static/`. Befehlshilfe
   gehört zum jeweiligen `SKILL`. API-Dokumentation steht im Phos-Quelltext.
 - Führe in `phos/` gezielt `cargo soft -- FILTER` aus. Bei Compileränderungen
