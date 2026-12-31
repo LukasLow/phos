@@ -252,7 +252,15 @@ fn graph_session_frames_with_caps(
         caps.get("positionEncoding").unwrap().as_str(),
         Some("utf-16")
     );
-    assert!(caps.get("definitionProvider").is_none());
+    // The test roots are either virtual POSIX paths or real project
+    // paths. Windows drive-letter paths are intentionally unsupported.
+    let has_root = roots
+        .iter()
+        .any(|root| root.starts_with("file:///virtual/") || cfg!(unix));
+    assert_eq!(
+        caps.get("definitionProvider").and_then(JsonValue::as_bool),
+        has_root.then_some(true)
+    );
     assert!(matches!(
         received.last().unwrap().get("result"),
         Some(JsonValue::Null)
@@ -671,7 +679,11 @@ fn lsp_document_outline_uses_only_exact_coherent_buffer_syntax() {
     check(16, &uri, &[("recover", 12, 0, 4, 11, None)]);
     check(19, &uri, &[("next_name", 12, 0, 4, 13, None)]);
     check(21, &uri, &[("final_name", 12, 0, 4, 14, None)]);
-    for (id, code) in [(24, -32602.0), (25, -32602.0), (26, -32601.0)] {
+    for (id, code) in [
+        (24, -32602.0),
+        (25, -32602.0),
+        (26, if cfg!(unix) { -32602.0 } else { -32601.0 }),
+    ] {
         assert!(
             matches!(reply(id).get("error").unwrap().get("code"), Some(JsonValue::Number(n)) if *n == code)
         );
@@ -919,7 +931,7 @@ fn lsp_hover_is_exact_typed_declaration_syntax_in_coherent_buffer_only() {
         (45, -32602.0),
         (46, -32602.0),
         (47, -32602.0),
-        (48, -32601.0),
+        (48, if cfg!(unix) { -32602.0 } else { -32601.0 }),
     ] {
         assert!(
             matches!(reply(id).get("error").unwrap().get("code"), Some(JsonValue::Number(n)) if *n == code),
@@ -1000,4 +1012,223 @@ fn lsp_hover_negotiates_plaintext_without_guessing_other_formats() {
             assert!(matches!(reply, JsonValue::Null));
         }
     }
+}
+
+fn definition_request(id: u32, uri: &str, line: u32, character: u32) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/definition","params":{{"textDocument":{{"uri":{}}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+        quoted(uri)
+    )
+}
+
+#[test]
+fn lsp_definition_uses_checker_scope_and_coherent_rooted_buffer() {
+    let project = Project::new("lsp-local-definition");
+    project.write("main.phos", "def disk_only() -> Int:\n    return 99\n");
+    let root = "file:///virtual/work";
+    let uri = "file:///virtual/work/main.phos";
+    let alias = "file:///virtual/work/%6dain.phos";
+    let outside = "file:///virtual/work2/main.phos";
+    let source = concat!(
+        "# value other word decoy\r\n",
+        "def choose(item Int) -> Int:\r\n",
+        "    value := item\r\n",
+        "    other := value + 1\r\n",
+        "    return other\r\n",
+        "def sibling() -> Int:\r\n",
+        "    value Int := 7\r\n",
+        "    return value\r\n",
+        "def label() -> Bool:\r\n",
+        "    word Str := \"😀\"\r\n",
+        "    return \"😀\" == word\r\n",
+        "def unresolved() -> Int:\r\n",
+        "    return missing_name\r\n",
+    );
+    let newer = "def choose() -> Int:\n\n    next_value := 7\n    return next_value\n";
+    let messages = vec![
+        definition_request(10, uri, 3, 13), // not open
+        opened(uri, 1, source),
+        definition_request(11, uri, 3, 13), // value in first function
+        definition_request(12, uri, 3, 17), // last character
+        definition_request(13, uri, 3, 18), // half-open end
+        definition_request(14, uri, 4, 11), // other
+        definition_request(15, uri, 7, 11), // sibling's value
+        definition_request(16, uri, 10, 19), // after astral character
+        definition_request(17, uri, 10, 13), // half-surrogate
+        definition_request(18, uri, 2, 13), // parameter read
+        definition_request(19, uri, 2, 4), // declaration not read
+        definition_request(20, uri, 0, 2), // comment
+        definition_request(21, uri, 10, 100), // past end
+        definition_request(22, uri, 12, 11), // unknown identifier
+        opened(outside, 1, source),
+        definition_request(23, outside, 3, 13),
+        opened(alias, 1, "def broken(\n"),
+        definition_request(24, uri, 3, 13), // ambiguous logical path
+        changed(alias, "\"malformed\"", "[]"),
+        definition_request(25, uri, 3, 13), // unavailable alias still ambiguous
+        closed(alias),
+        definition_request(26, uri, 3, 13),
+        replaced(uri, 2, newer),
+        definition_request(27, uri, 3, 11),
+        replaced(uri, 1, source), // stale ignored
+        definition_request(28, uri, 3, 11),
+        changed(uri, "3", r#"[{"range":{"start":{"line":99,"character":0},"end":{"line":99,"character":0}},"text":"x"}]"#),
+        definition_request(29, uri, 3, 11),
+        replaced(uri, 4, newer),
+        definition_request(30, uri, 3, 11),
+        changed(uri, "\"bad\"", "[]"),
+        definition_request(31, uri, 3, 11),
+        replaced(uri, 5, "def choose() -> Int:\n    value := 1\n    other := value\n    value := 2\n    return other\n"),
+        definition_request(32, uri, 2, 13), // earlier read discarded on checker error
+        replaced(uri, 6, "def choose() -> Int:\n    value := 1\n    return call(value)\n"),
+        definition_request(33, uri, 2, 16), // unsupported call
+        replaced(uri, 7, "import .leaf\ndef choose() -> Int:\n    value := 1\n    return value\n"),
+        definition_request(34, uri, 3, 11), // imports unsupported
+        replaced(uri, 8, "def choose() -> Int:\n    value := 1\n    if true:\n        return value\n    return value\n"),
+        definition_request(35, uri, 4, 11), // branches unsupported
+        replaced(uri, 9, newer),
+        definition_request(36, uri, 3, 11),
+        closed(uri),
+        definition_request(37, uri, 3, 11),
+        r#"{"jsonrpc":"2.0","id":38,"method":"textDocument/definition","params":{"textDocument":{"uri":"file:///virtual/work/main.phos"},"position":{"line":0,"character":-1}}}"#.into(),
+        r#"{"jsonrpc":"2.0","id":39,"method":"textDocument/definition","params":{}}"#.into(),
+    ];
+    let frames = graph_session_frames(&project, &[root], messages);
+    let reply = |id| {
+        let matches: Vec<_> = frames
+            .iter()
+            .filter(|message| message.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matches.len(), 1, "{id}: {matches:?}");
+        matches[0]
+    };
+    for (id, line, start, end) in [
+        (11, 2, 4, 9),
+        (12, 2, 4, 9),
+        (14, 3, 4, 9),
+        (15, 6, 4, 9),
+        (16, 9, 4, 8),
+        (26, 2, 4, 9),
+        (27, 2, 4, 14),
+        (28, 2, 4, 14),
+        (30, 2, 4, 14),
+        (36, 2, 4, 14),
+    ] {
+        let result = reply(id).get("result").unwrap();
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(uri),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for (key, character) in [("start", start), ("end", end)] {
+            let position = range.get(key).unwrap();
+            assert_eq!(
+                position.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                position.get("character").and_then(JsonValue::as_u64),
+                Some(character),
+                "{id}"
+            );
+        }
+    }
+    for id in [
+        10, 13, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 31, 32, 33, 34, 35, 37,
+    ] {
+        assert!(
+            matches!(reply(id).get("result"), Some(JsonValue::Null)),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    for id in [38, 39] {
+        assert!(
+            matches!(reply(id).get("error").unwrap().get("code"), Some(JsonValue::Number(n)) if *n == -32602.0)
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("main.phos")).unwrap(),
+        "def disk_only() -> Int:\n    return 99\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn lsp_definition_never_substitutes_disk_or_unopened_sources() {
+    let project = Project::new("lsp-definition-disk");
+    project.write(
+        "main.phos",
+        "def choose() -> Int:\n    disk_value := 1\n    return disk_value\n",
+    );
+    project.write(
+        "other.phos",
+        "def choose() -> Int:\n    disk_value := 1\n    return disk_value\n",
+    );
+    let root = file_uri(&project.0);
+    let uri = format!("{root}/main.phos");
+    let other = format!("{root}/other.phos");
+    let frames = graph_session_frames(
+        &project,
+        &[&root],
+        vec![
+            definition_request(10, &uri, 2, 11),
+            opened(
+                &uri,
+                1,
+                "def choose() -> Int:\n    memory_value := 2\n    return memory_value\n",
+            ),
+            definition_request(11, &uri, 2, 11),
+            definition_request(12, &other, 2, 11),
+            closed(&uri),
+            definition_request(13, &uri, 2, 11),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for id in [10, 12, 13] {
+        assert!(matches!(reply(id), JsonValue::Null));
+    }
+    let result = reply(11);
+    assert_eq!(
+        result.get("uri").and_then(JsonValue::as_str),
+        Some(uri.as_str())
+    );
+    let range = result.get("range").unwrap();
+    assert_eq!(
+        range
+            .get("start")
+            .unwrap()
+            .get("line")
+            .and_then(JsonValue::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        range
+            .get("start")
+            .unwrap()
+            .get("character")
+            .and_then(JsonValue::as_u64),
+        Some(4)
+    );
+    assert_eq!(
+        range
+            .get("end")
+            .unwrap()
+            .get("character")
+            .and_then(JsonValue::as_u64),
+        Some(16)
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("main.phos")).unwrap(),
+        "def choose() -> Int:\n    disk_value := 1\n    return disk_value\n"
+    );
 }

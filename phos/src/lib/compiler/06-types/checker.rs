@@ -119,12 +119,109 @@ pub struct CheckOutput {
 #[derive(Debug, Clone)]
 struct VarInfo {
     span: Span,
+    explicit_binding: bool,
     is_const: bool,
     is_read_borrowed: bool,
     is_mut_borrow: bool,
     is_param: bool,
     used: bool,
     suppress_unused: bool,
+}
+
+/// A positive ordinary local read, resolved in the same checker scope as
+/// compilation. The ranges belong to the same original parsed program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalDefinition {
+    pub name: String,
+    pub read_span: Span,
+    pub declaration_span: Span,
+}
+
+const MAX_LOCAL_DEFINITIONS: usize = 128;
+
+fn ordinary_definition_type(ty: &TypeExpr) -> bool {
+    matches!(ty, TypeExpr::Named { path, args, .. }
+        if args.is_empty() && matches!(path.as_slice(), [name]
+            if matches!(name.as_str(), "Int" | "Str" | "Bool" | "F32" | "F64"
+                | "I8" | "I16" | "I32" | "I64" | "I128"
+                | "U8" | "U16" | "U32" | "U64" | "U128")))
+}
+
+fn ordinary_definition_expr(expr: &Expr) -> bool {
+    match expr {
+        Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Ident(..) => true,
+        Expr::Unary { expr, .. } => ordinary_definition_expr(expr),
+        Expr::Binary { left, right, .. } => {
+            ordinary_definition_expr(left) && ordinary_definition_expr(right)
+        }
+        _ => false,
+    }
+}
+
+fn ordinary_definition_program(program: &Program) -> bool {
+    if !program.contracts.is_empty()
+        || !program.requirements.is_empty()
+        || program.module_docs.is_some()
+        || !program.apis.is_empty()
+        || !program.tests.is_empty()
+        || !program.origins.is_empty()
+        || !program.constants.is_empty()
+        || !program.comptime_ifs.is_empty()
+        || !program.build_modules.is_empty()
+        || !program.imports.is_empty()
+        || !program.from_imports.is_empty()
+        || !program.symbol_origins.is_empty()
+    {
+        return false;
+    }
+    let mut functions = HashSet::new();
+    for item in &program.items {
+        let Item::Fn(f) = item else { return false };
+        if !functions.insert(f.name.as_str()) {
+            return false;
+        }
+    }
+    program.items.iter().all(|item| {
+        let Item::Fn(f) = item else { return false };
+        f.receiver.is_none()
+            && f.foreign.is_none()
+            && f.generics.is_empty()
+            && !f.name.starts_with("__")
+            && f.params.iter().all(|p| {
+                !p.is_self
+                    && p.attach.is_none()
+                    && p.ty.as_ref().is_some_and(ordinary_definition_type)
+            })
+            && f.ret
+                .as_ref()
+                .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
+            && f.body.iter().all(|stmt| match stmt {
+                Stmt::Bind {
+                    name, ty, value, ..
+                } => {
+                    is_lower_name(name)
+                        && !name.starts_with("__")
+                        && !functions.contains(name.as_str())
+                        && ty.as_ref().is_none_or(ordinary_definition_type)
+                        && ordinary_definition_expr(value)
+                }
+                Stmt::Return { value, .. } => value.as_ref().is_none_or(ordinary_definition_expr),
+                _ => false,
+            })
+    })
+}
+
+/// Opt-in, bounded evidence for ordinary explicit local binding reads.
+/// Unsupported syntax, a binding-check error or overflow yields no evidence.
+/// This is not a full type check, reference index or general name resolver.
+pub fn local_definitions(program: &Program, file: &str) -> Option<Vec<LocalDefinition>> {
+    if !ordinary_definition_program(program) {
+        return None;
+    }
+    let mut checker = Checker::new(file);
+    checker.local_definitions = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    (!checker.local_definition_overflow).then_some(checker.local_definitions?)
 }
 
 pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosError> {
@@ -196,6 +293,8 @@ pub(crate) fn module_dots(
 
 struct Checker<'a> {
     fixes: Option<Vec<ModuleDot>>,
+    local_definitions: Option<Vec<LocalDefinition>>,
+    local_definition_overflow: bool,
     file: &'a str,
     imported_modules: HashSet<String>,
     build_modules: HashSet<String>,
@@ -209,6 +308,8 @@ impl<'a> Checker<'a> {
     fn new(file: &'a str) -> Self {
         Self {
             fixes: None,
+            local_definitions: None,
+            local_definition_overflow: false,
             file,
             imported_modules: HashSet::new(),
             build_modules: HashSet::new(),
@@ -306,6 +407,7 @@ impl<'a> Checker<'a> {
                     c.name.clone(),
                     VarInfo {
                         span: c.name_span,
+                        explicit_binding: false,
                         is_const: true,
                         is_read_borrowed: false,
                         is_mut_borrow: false,
@@ -719,6 +821,7 @@ impl<'a> Checker<'a> {
                     "self".to_string(),
                     VarInfo {
                         span: p.span,
+                        explicit_binding: false,
                         is_const: false,
                         is_read_borrowed,
                         is_mut_borrow: p.attach == Some(AttachKind::Mut),
@@ -736,6 +839,7 @@ impl<'a> Checker<'a> {
                         p.name.clone(),
                         VarInfo {
                             span: p.span,
+                            explicit_binding: false,
                             is_const: false,
                             is_read_borrowed,
                             is_mut_borrow: p.attach == Some(AttachKind::Mut),
@@ -761,6 +865,7 @@ impl<'a> Checker<'a> {
             name.to_owned(),
             VarInfo {
                 span,
+                explicit_binding: false,
                 is_const: false,
                 is_read_borrowed: false,
                 is_mut_borrow: false,
@@ -878,6 +983,7 @@ impl<'a> Checker<'a> {
                     name.clone(),
                     VarInfo {
                         span: *name_span,
+                        explicit_binding: true,
                         is_const,
                         is_read_borrowed: false,
                         is_mut_borrow: false,
@@ -974,6 +1080,7 @@ impl<'a> Checker<'a> {
                             var.clone(),
                             VarInfo {
                                 span: *var_span,
+                                explicit_binding: false,
                                 is_const: false,
                                 is_read_borrowed: false,
                                 is_mut_borrow: false,
@@ -1045,6 +1152,7 @@ impl<'a> Checker<'a> {
                     name.clone(),
                     VarInfo {
                         span: *span,
+                        explicit_binding: false,
                         is_const: false,
                         is_read_borrowed: false,
                         is_mut_borrow,
@@ -1244,7 +1352,24 @@ impl<'a> Checker<'a> {
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
-            Expr::Ident(name, _) => {
+            Expr::Ident(name, span) => {
+                if self.local_definitions.is_some()
+                    && let Some(declaration_span) = self
+                        .lookup(name)
+                        .filter(|binding| binding.explicit_binding)
+                        .map(|binding| binding.span)
+                    && let Some(facts) = self.local_definitions.as_mut()
+                {
+                    if facts.len() == MAX_LOCAL_DEFINITIONS {
+                        self.local_definition_overflow = true;
+                    } else {
+                        facts.push(LocalDefinition {
+                            name: name.clone(),
+                            read_span: *span,
+                            declaration_span,
+                        });
+                    }
+                }
                 self.mark_used(name);
                 Ok(())
             }

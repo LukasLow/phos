@@ -104,6 +104,27 @@ impl Roots {
     pub(super) fn root_for_uri(&self, uri: &str) -> Option<usize> {
         self.document_path(uri).map(|(root, _)| root)
     }
+
+    pub(super) fn has_roots(&self) -> bool {
+        !self.paths.is_empty()
+    }
+
+    /// Only one observed buffer may represent this decoded logical file.
+    /// Even an unavailable alias occupies its identity.
+    pub(super) fn unique_document(&self, docs: &Documents, uri: &str) -> bool {
+        let Some(identity) = self.document_path(uri) else {
+            return false;
+        };
+        docs.view(uri).is_some()
+            && docs
+                .iter()
+                .filter(|(candidate, _, _)| {
+                    self.document_path(candidate).as_ref() == Some(&identity)
+                })
+                .take(2)
+                .count()
+                == 1
+    }
 }
 
 struct Node<'a> {
