@@ -133,6 +133,22 @@ Importe des ausgewählten Ziels und Profils. `phos mod vendor` legt fixierte
 Git-Pakete unter `vendor/phos/` ab. Lokale Pfade bleiben bestehen.
 Mehr zur Auswahl der Versionen liefert `phos skill packages`.
 
+## Deklarierte Compilerversion anzeigen
+
+Optional kann ein Projekt in `[package]` zusätzlich `phos = "0.0.2"`
+als exakte Basisversion angeben. `phos toolchain version [PFAD]` gibt
+nur diesen Hinweis aus der nächsten `phos.toml` aus, beispielsweise `0.0.2`.
+Er akzeptiert drei numerische Komponenten ohne führende Nullen sowie
+einfache einzeilige Manifest-Schreibweise. Ein fehlender oder ungültiger
+Hinweis ist bei dieser ausdrücklichen Abfrage ein Fehler. Die Abfrage
+benötigt eine reguläre Manifestdatei von höchstens 1 MiB.
+
+Der Hinweis ist keine Paketversion und ändert weder normale Builds noch
+bisherige Projekte ohne Versionshinweis. Er gibt keine Auskunft über
+installierte Compiler. `phos --version` zeigt weiterhin die Version des
+laufenden Compilers. Es findet keine automatische Auswahl, Prüfung,
+Ausführung oder Installation eines anderen Compilers statt.
+
 ## Standardbibliothek
 
 Die erste Ebene heißt **Lib**. Eine Lib wie `web:` ist ein Namensraum
