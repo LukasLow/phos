@@ -3474,7 +3474,9 @@ impl Codegen {
                         "U32" => "u32".to_string(),
                         "U64" => "u64".to_string(),
                         "U128" => "u128".to_string(),
-                        "I256" | "U256" => format!("{}::{}", self.prelude_path(), path[0]),
+                        name if WideIntKind::from_name(name).is_some() => {
+                            format!("{}::{name}", self.prelude_path())
+                        }
                         "Usize" => "usize".to_string(),
                         "F32" => "f32".to_string(),
                         "List" | "list" => "Vec".to_string(),

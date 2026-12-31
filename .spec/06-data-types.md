@@ -29,9 +29,10 @@ Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auc
 
 Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
 
-### Erste lokale 256-Bit-Werte
+### Lokale breite Ganzzahlwerte mit fester Bitbreite
 
-`I256` und `U256` sind eigenständige, nicht automatisch kopierende Werte. Der
+`I256`, `U256`, `I512`, `U512`, `I1024`, `U1024`, `I2048`, `U2048`,
+`I4096` und `U4096` sind eigenständige, nicht automatisch kopierende Werte. Der
 erste begrenzte Umfang erlaubt explizit typisierte lokale Dezimalliterale
 und direkte Ausgabe, einschließlich lokaler unveränderlicher `!read`-Aliase,
 in gewöhnlichen freien parameterlosen Funktionen ohne
@@ -47,13 +48,14 @@ def main():
     print(view, wide!read)
 ```
 
-Der vorzeichenbehaftete Bereich ist −2²⁵⁵ bis 2²⁵⁵−1, der vorzeichenlose
-Bereich 0 bis 2²⁵⁶−1. Die Dezimaldarstellung ist exakt; negative U256-Literale
+Bei Bitbreite N ist der vorzeichenbehaftete Bereich −2^(N−1) bis
+2^(N−1)−1, der vorzeichenlose Bereich 0 bis 2^N−1. Die Dezimaldarstellung
+ist exakt; negative vorzeichenlose Literale
 (auch −0) und Werte außerhalb des Bereichs sind Übersetzungsfehler. Ein
 vorzeichenbehaftetes −0 ergibt 0. Ungetypte Literale oberhalb U128 sind nicht
 zulässig. Ein `!read`-Alias darf nur direkt ausgegeben oder erneut unveränderlich
 gelesen werden. Signaturen, weitere Besitz- und Zuweisungskontexte, Container,
-Kontrollfluss, Umwandlungen, Arithmetik, Bitoperationen, weitere Breiten und
+Kontrollfluss, Umwandlungen, Arithmetik, Bitoperationen, variable Breiten und
 Fremd-ABI sind für diese Werte noch nicht verfügbar. Es gibt keine Zusage
 über Speicherlayout oder automatische Skalarkonvertierung.
 

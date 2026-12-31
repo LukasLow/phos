@@ -295,6 +295,209 @@ def main():
     );
 }
 
+// Golden vectors generated independently with Python integer arithmetic,
+// never with Phos's decimal implementation. Keep the fixture reproducible
+// with seed 138256 and each width's exact powers-of-two bounds.
+const WIDE_FIXED_VECTORS: &str = include_str!("wide-fixed-decimal-vectors.tsv");
+
+#[test]
+fn wider_fixed_decimal_bounds_and_immutable_aliases_roundtrip() {
+    let p = Project::new();
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [
+            bits,
+            min,
+            max,
+            unsigned_max,
+            _,
+            _,
+            _,
+            high,
+            random_signed,
+            random_unsigned,
+        ] = fields.as_slice()
+        else {
+            panic!("Invalid golden fixture")
+        };
+        let leading_zeros = "0_".repeat(1300);
+        let source = format!(
+            r#"def main():
+    minimum I{bits} := {min}
+    maximum I{bits} := {max}
+    unsigned_max U{bits} := {unsigned_max}
+    high U{bits} := {leading_zeros}{high}
+    random_signed I{bits} := {random_signed}
+    random_unsigned U{bits} := {random_unsigned}
+    signed_zero I{bits} := -0
+    unsigned_zero U{bits} := 0
+    signed_one I{bits} := -1
+    unsigned_one U{bits} := 1
+    source_view := minimum!read
+    unsigned_view := unsigned_max!read
+    nested := unsigned_view!read
+    scalar U8 := 7
+    print(minimum, maximum, unsigned_max)
+    print(high, random_signed, random_unsigned)
+    print(signed_zero, unsigned_zero, signed_one, unsigned_one, scalar + 1)
+    print(source_view, nested, unsigned_view!read)
+    print(minimum, unsigned_max)
+"#
+        );
+        let expected = format!(
+            "{min} {max} {unsigned_max}\n{high} {random_signed} {random_unsigned}\n0 0 -1 1 8\n{min} {unsigned_max} {unsigned_max}\n{min} {unsigned_max}\n"
+        );
+        p.both(&source, &expected);
+        // Both compiler profiles lower exactly to the chosen concrete type.
+        for prod in [false, true] {
+            let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+            assert!(generated.contains(&format!(
+                "phos_runtime::prelude::I{bits}::from_decimal(\"{min}\")"
+            )));
+            assert!(generated.contains(&format!(
+                "phos_runtime::prelude::U{bits}::from_decimal(\"{unsigned_max}\")"
+            )));
+            assert!(
+                generated.contains(&format!(
+                    "phos_runtime::prelude::U{bits}::from_decimal(\"{high}\")"
+                )),
+                "leading zero canonicalization ({bits})"
+            );
+            assert!(
+                generated.contains("let mut source_view = &minimum;")
+                    && generated.contains("let mut nested = &*unsigned_view;")
+            );
+        }
+        // Same project/cache and literal value, distinct concrete wide kind.
+        p.both(
+            &format!("def main():\n    value U{bits} := 1\n    print(value)\n"),
+            "1\n",
+        );
+        for prod in [false, true] {
+            let emitted = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+            assert!(emitted.contains(&format!(
+                "phos_runtime::prelude::U{bits}::from_decimal(\"1\")"
+            )));
+        }
+    }
+    p.both(
+        "def main():\n    value U256 := 1\n    print(value)\n",
+        "1\n",
+    );
+    p.both("def main():\n    value U128 := 340282366920938463463374607431768211455\n    small U8 := 7\n    print(value, small + 1)\n", "340282366920938463463374607431768211455 8\n");
+}
+
+#[test]
+fn wider_fixed_decimal_adjacent_invalid_and_unsupported_contexts_reject_before_lowering() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let reject = |source: &str, diagnostic: &str| {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            let check = p.driver.check_with_context(&path, &ctx).unwrap_err();
+            let build = p.driver.build_with_context(&path, None, &ctx).unwrap_err();
+            for error in [check, build] {
+                let CompileError::Frontend(text) = error else {
+                    panic!("expected frontend failure: {profile} {source}")
+                };
+                assert!(
+                    text.contains(diagnostic) && text.contains("main.phos:"),
+                    "{profile}: {source}\n{text}"
+                );
+            }
+        }
+    };
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [bits, _, _, _, below, above, above_unsigned, _, _, _] = fields.as_slice() else {
+            panic!("Invalid golden fixture")
+        };
+        for (sign, literal) in [
+            ("I", *below),
+            ("I", *above),
+            ("U", *above_unsigned),
+            ("U", "-1"),
+            ("U", "-0"),
+        ] {
+            reject(
+                &format!("def main():\n    value {sign}{bits} := {literal}\n    print(value)\n"),
+                &format!("{sign}{bits}-Bereich"),
+            );
+        }
+        for source in [
+            format!(
+                "def unused(value I{bits}!read):\n    print(value)\n\ndef main():\n    print(0)\n"
+            ),
+            format!("def unused() -> U{bits}:\n    return 1\n\ndef main():\n    print(0)\n"),
+            format!("def main():\n    value u{bits} := 1\n    print(value)\n"),
+            format!("def main():\n    value U{bits} := 1 + 1\n    print(value)\n"),
+            format!("def main():\n    value I{bits} := 1\n    print(value + 1)\n"),
+            format!(
+                "def main():\n    value U{bits} := 1\n    view := value!read\n    print(view!mut)\n"
+            ),
+            format!(
+                "def main():\n    value U{bits} := 1\n    view := value!read\n    print([view])\n"
+            ),
+        ] {
+            reject(&source, "I256/U256");
+        }
+    }
+    reject(
+        &format!(
+            "def main():\n    value U4096 := {}\n    print(value)\n",
+            "9".repeat(1235)
+        ),
+        "4096-Bit",
+    );
+    reject(
+        &format!(
+            "def main():\n    value := {}\n    print(value)\n",
+            "9".repeat(1234)
+        ),
+        "I256/U256",
+    );
+}
+
+#[test]
+fn wider_fixed_type_spellings_preserve_scalar_constants_and_qualified_aliases() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("signed_packet.phos"),
+        "type Packet all:\n    payload U8\n",
+    )
+    .unwrap();
+    fs::write(
+        p.dir.join("unsigned_packet.phos"),
+        "type Packet all:\n    payload U8\n",
+    )
+    .unwrap();
+    for bits in [512, 1024, 2048, 4096] {
+        p.both(
+            &format!(
+                r#"import .signed_packet as i{bits}
+import .unsigned_packet as u{bits}
+I{bits} := 17
+U{bits} := 23
+
+def main():
+    first i{bits}:Packet := i{bits}:Packet(payload=7)
+    second u{bits}:Packet := u{bits}:Packet(payload=9)
+    print(I{bits}, U{bits}, first.payload, second.payload)
+"#
+            ),
+            "17 23 7 9\n",
+        );
+    }
+}
+
 #[test]
 fn wide256_explicit_literals_roundtrip_without_scalar_narrowing() {
     let p = Project::new();

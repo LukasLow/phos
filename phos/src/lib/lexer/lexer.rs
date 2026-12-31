@@ -359,7 +359,8 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                         Ok(val) => TokenKind::Int(val),
                         Err(_)
                             if text.bytes().all(|b| b.is_ascii_digit())
-                                && text.trim_start_matches('0').len() <= 78 =>
+                                && text.trim_start_matches('0').len()
+                                    <= crate::ast::WideIntKind::MAX_DECIMAL_DIGITS =>
                         {
                             TokenKind::WideDecimal(text.trim_start_matches('0').to_owned())
                         }
@@ -367,7 +368,7 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                             return Err(PhosError::new(
                                 file,
                                 span,
-                                "Ungültige Ganzzahl außerhalb des unterstützten 256-Bit-Bereichs.",
+                                "Ungültige Ganzzahl außerhalb des unterstützten 4096-Bit-Bereichs.",
                             ));
                         }
                     };

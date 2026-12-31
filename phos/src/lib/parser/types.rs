@@ -124,12 +124,12 @@ impl Parser<'_> {
         let (path, mut end, first_dot) = self.qualified_path(first, start, false)?;
         // A wide kind is special only as an unqualified type annotation.
         // Module aliases with the same spelling retain ordinary path lookup.
-        if matches!(path.as_slice(), [name] if matches!(name.as_str(), "I256" | "U256" | "i256" | "u256"))
+        if matches!(path.as_slice(), [name] if WideIntKind::from_name(name).is_some() || WideIntKind::is_lowercase_name(name))
         {
             return Err(PhosError::new(
                 self.file,
                 start.merge(end),
-                "I256 und U256 sind nur als explizite lokale Literalbindung verfügbar.",
+                "I256/U256 bis I4096/U4096 sind nur als explizite lokale Literalbindung verfügbar.",
             ));
         }
         if let Some(span) = first_dot {

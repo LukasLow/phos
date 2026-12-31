@@ -1,4 +1,4 @@
-//! Explicit local decimal I/U256 values and read-only aliases only.
+//! Explicit local fixed wide decimal values and read-only aliases only.
 use super::*;
 use std::collections::HashSet;
 
@@ -11,7 +11,7 @@ impl Parser<'_> {
         let ty = kind.ty(self.bump().span);
         self.expect(
             &TokenKind::ColonEq,
-            "`:=` für lokale I256/U256-Literalbindung",
+            "`:=` für lokale breite Ganzzahl-Literalbindung",
         )?;
         let start = self.peek().span;
         let negative = self.eat(&TokenKind::Minus);
@@ -49,7 +49,7 @@ impl Parser<'_> {
         PhosError::new(
             self.file,
             span,
-            "I256/U256 unterstützen zunächst nur direkte Dezimalliterale in flachen lokalen Bindungen und lokale !read-Aliase und direkte Ausgabe in gewöhnlichen freien parameterlosen Funktionen.",
+            "I256/U256 bis I4096/U4096 unterstützen zunächst nur direkte Dezimalliterale in flachen lokalen Bindungen und lokale !read-Aliase und direkte Ausgabe in gewöhnlichen freien parameterlosen Funktionen.",
         )
     }
     pub(super) fn validate_wide_body(

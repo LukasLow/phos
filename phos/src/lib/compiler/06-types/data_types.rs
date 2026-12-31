@@ -439,18 +439,19 @@ impl State<'_> {
                         if !matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path == &[kind.name()] && args.is_empty())
                             || kind.literal(digits, negative).as_ref() != Some(decimal)
                         {
-                            return Err(
-                                self.error(*span, "Ungültige lokale I256/U256-Literalbindung.")
-                            );
+                            return Err(self.error(
+                                *span,
+                                "Ungültige lokale I256/U256- bis I4096/U4096-Literalbindung.",
+                            ));
                         }
                         self.bind(name, None, value);
                         continue;
                     }
-                    if matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path.len() == 1 && args.is_empty() && matches!(path[0].as_str(), "I256" | "U256"))
+                    if matches!(ty, Some(TypeExpr::Named {path, args, ..}) if path.len() == 1 && args.is_empty() && WideIntKind::from_name(&path[0]).is_some())
                     {
                         return Err(self.error(
                             value.span(),
-                            "I256/U256 benötigen ein direktes Dezimalliteral.",
+                            "I256/U256 bis I4096/U4096 benötigen ein direktes Dezimalliteral.",
                         ));
                     }
                     let expected = ty.as_ref().and_then(numeric);
@@ -669,7 +670,7 @@ impl State<'_> {
         if matches!(e, Expr::WideInt(..)) {
             return Err(self.error(
                 span,
-                "I256/U256 sind nur für direkte lokale Literalbindungen verfügbar.",
+                "I256/U256 bis I4096/U4096 sind nur für direkte lokale Literalbindungen verfügbar.",
             ));
         }
         if let Expr::Ident(n, _) = e

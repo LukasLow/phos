@@ -81,14 +81,14 @@ pub mod prelude {
     // Compiler-owned fixed-width values. Deliberately separate from the
     // primitive Copy arithmetic traits; no public layout or ABI contract.
     #[derive(Debug, Clone, PartialEq, Eq)]
-    struct Magnitude256([u64; 4]);
+    struct Magnitude<const N: usize>([u64; N]);
 
-    impl Magnitude256 {
+    impl<const N: usize> Magnitude<N> {
         fn parse(digits: &str) -> Option<Self> {
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
-            let mut limbs = [0_u64; 4];
+            let mut limbs = [0_u64; N];
             for digit in digits.bytes() {
                 let mut carry = u128::from(digit - b'0');
                 for limb in &mut limbs {
@@ -108,8 +108,9 @@ pub mod prelude {
         }
 
         fn fits_signed(&self, negative: bool) -> bool {
-            self.0[3] < (1_u64 << 63)
-                || (negative && self.0[3] == (1_u64 << 63) && self.0[..3] == [0, 0, 0])
+            let Some((&high, rest)) = self.0.split_last() else { return false };
+            high < (1_u64 << 63)
+                || (negative && high == (1_u64 << 63) && rest.iter().all(|&limb| limb == 0))
         }
 
         fn decimal(&self) -> String {
@@ -131,65 +132,66 @@ pub mod prelude {
         }
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct I256 {
-        magnitude: Magnitude256,
-        negative: bool,
-    }
-
-    impl I256 {
-        pub fn from_decimal(decimal: &str) -> Self {
-            let (negative, digits) = decimal
-                .strip_prefix('-')
-                .map_or((false, decimal), |s| (true, s));
-            let magnitude = Magnitude256::parse(digits)
-                .filter(|m| m.fits_signed(negative))
-                .unwrap_or_else(|| fail("Ganzzahl außerhalb des I256-Bereichs"));
-            let negative = negative && !magnitude.is_zero();
-            Self {
-                magnitude,
-                negative,
+    // Distinct public concrete types, private shared magnitude implementation.
+    // No Copy or primitive arithmetic implementation is introduced.
+    macro_rules! wide_pair {
+        ($signed:ident, $unsigned:ident, $limbs:literal) => {
+            #[derive(Debug, Clone, PartialEq, Eq)]
+            pub struct $signed {
+                magnitude: Magnitude<$limbs>,
+                negative: bool,
             }
-        }
-    }
 
-    impl fmt::Display for I256 {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            if self.negative {
-                f.write_str("-")?;
+            impl $signed {
+                pub fn from_decimal(decimal: &str) -> Self {
+                    let (negative, digits) = decimal
+                        .strip_prefix('-')
+                        .map_or((false, decimal), |s| (true, s));
+                    let magnitude = Magnitude::parse(digits)
+                        .filter(|m| m.fits_signed(negative))
+                        .unwrap_or_else(|| fail(concat!("Ganzzahl außerhalb des ", stringify!($signed), "-Bereichs")));
+                    let negative = negative && !magnitude.is_zero();
+                    Self { magnitude, negative }
+                }
             }
-            f.write_str(&self.magnitude.decimal())
-        }
-    }
 
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct U256(Magnitude256);
+            impl fmt::Display for $signed {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    if self.negative {
+                        f.write_str("-")?;
+                    }
+                    f.write_str(&self.magnitude.decimal())
+                }
+            }
 
-    impl U256 {
-        pub fn from_decimal(decimal: &str) -> Self {
-            Self(
-                Magnitude256::parse(decimal)
-                    .unwrap_or_else(|| fail("Ganzzahl außerhalb des U256-Bereichs")),
-            )
-        }
-    }
+            #[derive(Debug, Clone, PartialEq, Eq)]
+            pub struct $unsigned(Magnitude<$limbs>);
 
-    impl fmt::Display for U256 {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str(&self.0.decimal())
-        }
-    }
+            impl $unsigned {
+                pub fn from_decimal(decimal: &str) -> Self {
+                    Self(Magnitude::parse(decimal).unwrap_or_else(|| fail(concat!("Ganzzahl außerhalb des ", stringify!($unsigned), "-Bereichs"))))
+                }
+            }
 
-    impl PhosShow for I256 {
-        fn phos_show(&self) -> String {
-            self.to_string()
-        }
+            impl fmt::Display for $unsigned {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str(&self.0.decimal())
+                }
+            }
+
+            impl PhosShow for $signed {
+                fn phos_show(&self) -> String { self.to_string() }
+            }
+            impl PhosShow for $unsigned {
+                fn phos_show(&self) -> String { self.to_string() }
+            }
+        };
     }
-    impl PhosShow for U256 {
-        fn phos_show(&self) -> String {
-            self.to_string()
-        }
-    }
+    wide_pair!(I256, U256, 4);
+    wide_pair!(I512, U512, 8);
+    wide_pair!(I1024, U1024, 16);
+    wide_pair!(I2048, U2048, 32);
+    wide_pair!(I4096, U4096, 64);
 
     pub trait PhosShow {
         fn phos_show(&self) -> String;

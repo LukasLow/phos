@@ -191,7 +191,7 @@ impl Parser<'_> {
             TokenKind::WideDecimal(_) => Err(PhosError::new(
                 self.file,
                 tok.span,
-                "Ungültige Ganzzahl oberhalb U128: benötigt eine explizite lokale I256- oder U256-Literalbindung.",
+                "Ungültige Ganzzahl oberhalb U128: benötigt eine explizite lokale Literalbindung I256/U256 bis I4096/U4096.",
             )),
             TokenKind::Int(v) => {
                 self.bump();
