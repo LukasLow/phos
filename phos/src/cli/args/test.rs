@@ -45,7 +45,11 @@ führt im vollständigen Projektumfang zu null betroffenen verbleibenden
 Tests, wenn alle früheren und aktuellen Quellen isoliert und die
 verbleibenden Dateien unverändert sind. Eine einzelne identisch
 umbenannte isolierte Testdatei wird nur mit ihrer neuen Test-ID
-ausgewählt. Bei genau einer entfernten gewöhnlichen Quelle und einer
+ausgewählt. Eine identische versionierte Umbenennung auf Projektebene
+mit genau einer ebenfalls versionierten direkten relativen Importänderung
+von altem zu neuem Namen nutzt die nachgewiesenen alten und neuen
+Importkanten; andere Kanten und Dateien bleiben unverändert. Bei genau
+einer entfernten gewöhnlichen Quelle und einer
 veränderten verbleibenden Quelle auf Projektebene bleiben möglicherweise
 frühere Import-Abhängigkeiten konservativ ausgewählt. Nur nachweislich
 unveränderte importfreie unabhängige Testdateien oder vollständig

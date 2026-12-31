@@ -1126,6 +1126,8 @@ fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
         "edited dependent with historical external import",
         "unresolved dependent",
         "rename edited dependent",
+        "rename edited dependent extra edge",
+        "rename edited dependent raw edit",
         "rename unresolved dependent",
         "rename newly resolved consumer",
         "rename edited source",
@@ -1184,6 +1186,9 @@ fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
                 "import \"not_local\"\ntest \"consumer\":\n    assert false\n",
             );
         }
+        if case == "rename edited dependent extra edge" {
+            p.write("extra.phos", "NUMBER Int := 5\n");
+        }
         if case == "rename newly resolved consumer" {
             p.write(
                 "consumer.phos",
@@ -1214,12 +1219,22 @@ fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
         } else {
             git(&["rm", "removed_root.phos"]);
         }
-        if case == "rename edited dependent" {
+        if case.starts_with("rename edited dependent") {
             p.write(
                 "consumer.phos",
-                "import .renamed_root\ntest \"consumer\":\n    assert false\n",
+                if case == "rename edited dependent extra edge" {
+                    "import .renamed_root\nimport .extra\ntest \"consumer\":\n    assert false\n"
+                } else {
+                    "import .renamed_root\ntest \"consumer\":\n    assert false\n"
+                },
             );
             git(&["add", "consumer.phos"]);
+            if case == "rename edited dependent raw edit" {
+                p.write(
+                    "consumer.phos",
+                    "import .renamed_root\ntest \"consumer\":\n    assert 1 == 2\n",
+                );
+            }
         }
         if case.starts_with("edited dependent") {
             p.write("consumer.phos", "test \"consumer\":\n    assert false\n");
@@ -1233,6 +1248,30 @@ fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
         }
         for profile in ["dev", "prod"] {
             let listing = invoke(&["-p", profile, "--since", &base, "--list", "--explain"]);
+            if case == "rename edited dependent" {
+                assert!(listing.status.success(), "{listing:?}");
+                let stdout = String::from_utf8_lossy(&listing.stdout);
+                assert!(
+                    stdout.contains("consumer.phos::consumer#1")
+                        && stdout.contains("renamed_root.phos::removed#1")
+                        && !stdout.contains("old_failed.phos::")
+                        && !stdout.contains("removed_root.phos::"),
+                    "{listing:?}"
+                );
+                assert!(
+                    String::from_utf8_lossy(&listing.stderr)
+                        .contains("3 geänderte Pfade; 2 von 3 Tests ausgewählt"),
+                    "{listing:?}"
+                );
+                let ran = invoke(&["-p", profile, "--since", &base]);
+                assert!(
+                    !ran.status.success()
+                        && String::from_utf8_lossy(&ran.stdout)
+                            .contains("2 Tests, 1 fehlgeschlagen"),
+                    "{ran:?}"
+                );
+                continue;
+            }
             if case == "edited dependent" {
                 assert!(listing.status.success(), "{listing:?}");
                 let stdout = String::from_utf8_lossy(&listing.stdout);
@@ -1278,7 +1317,7 @@ fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
                 );
             }
             if case.starts_with("edited dependent")
-                || case == "rename edited dependent"
+                || case.starts_with("rename edited dependent")
                 || case == "rename newly resolved consumer"
             {
                 assert!(stdout.contains("consumer.phos::consumer#1"), "{listing:?}");
@@ -1291,7 +1330,9 @@ fn affected_test_deletion_falls_back_for_old_dependencies_and_renames() {
                     "{ran:?}"
                 );
             }
-            if case == "rename edited dependent" || case == "rename newly resolved consumer" {
+            if case.starts_with("rename edited dependent")
+                || case == "rename newly resolved consumer"
+            {
                 assert!(
                     String::from_utf8_lossy(&ran.stdout).contains("3 Tests, 2 fehlgeschlagen"),
                     "{ran:?}"
@@ -1591,5 +1632,177 @@ fn affected_tests_dependency_deletion_keeps_transitive_consumers_and_skips_prove
     };
     verify();
     commit("removed edge");
+    verify();
+}
+
+#[cfg(unix)]
+#[test]
+fn affected_tests_dependent_identical_rename_keeps_consumer_and_proves_new_leaf() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+    let p = Project::new("test-since-dependent-rename");
+    let local = Project::new("test-since-dependent-rename-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let commit = |message: &str| {
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ]);
+        String::from_utf8(git(&["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    let invoke = |args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .arg("test")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    p.write("old_leaf.phos", "NUMBER Int := 1\n");
+    p.write(
+        "mid.phos",
+        "import .old_leaf\ndef value() -> Int:\n    return old_leaf:NUMBER\n",
+    );
+    p.write(
+        "consumer.phos",
+        "import .mid\ntest \"consumer\":\n    assert mid:value() == 99\n",
+    );
+    p.write("stable_leaf.phos", "NUMBER Int := 3\n");
+    p.write(
+        "stable.phos",
+        "from .stable_leaf import NUMBER\ndef value() -> Int:\n    return NUMBER\n",
+    );
+    p.write(
+        "unrelated.phos",
+        "import .stable\ntest \"unrelated failure\":\n    assert stable:value() == 99\n",
+    );
+    p.write(
+        "independent.phos",
+        "test \"independent failure\":\n    assert false\n",
+    );
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    let base = commit("base");
+    git(&["mv", "old_leaf.phos", "new_leaf.phos"]);
+    p.write(
+        "mid.phos",
+        "import .new_leaf\ndef value() -> Int:\n    return new_leaf:NUMBER\n",
+    );
+    git(&["add", "mid.phos"]);
+    let verify = || {
+        let before = (
+            git(&["status", "--porcelain"]),
+            git(&["ls-files", "--stage", "-z"]),
+            git(&["show-ref"]),
+        );
+        for profile in ["dev", "prod"] {
+            let listed = invoke(&["-p", profile, "--since", &base, "--list", "--explain"]);
+            assert!(listed.status.success(), "{listed:?}");
+            let stdout = String::from_utf8_lossy(&listed.stdout);
+            assert!(
+                stdout.contains("consumer.phos::consumer#1")
+                    && !stdout.contains("unrelated.phos::")
+                    && !stdout.contains("independent.phos::")
+                    && !stdout.contains("old_leaf.phos::")
+                    && !stdout.contains("new_leaf.phos::"),
+                "{listed:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&listed.stderr)
+                    .contains("3 geänderte Pfade; 1 von 3 Tests ausgewählt"),
+                "{listed:?}"
+            );
+            let ran = invoke(&["-p", profile, "--since", &base, "--slowest", "3"]);
+            assert!(!ran.status.success(), "{ran:?}");
+            assert!(
+                String::from_utf8_lossy(&ran.stdout).contains("1 Tests, 1 fehlgeschlagen"),
+                "{ran:?}"
+            );
+            let stderr = String::from_utf8_lossy(&ran.stderr);
+            assert!(
+                stderr.contains("consumer.phos::consumer#1")
+                    && !stderr.contains("unrelated.phos::")
+                    && !stderr.contains("independent.phos::"),
+                "{ran:?}"
+            );
+            let filtered = invoke(&[
+                "-p",
+                profile,
+                "--since",
+                &base,
+                "--filter",
+                "unrelated failure",
+                "--exact",
+            ]);
+            assert!(
+                filtered.status.success()
+                    && String::from_utf8_lossy(&filtered.stdout)
+                        .contains("0 Tests, 0 fehlgeschlagen"),
+                "{filtered:?}"
+            );
+            assert!(
+                !invoke(&[
+                    "-p",
+                    profile,
+                    "--since",
+                    &base,
+                    "--filter",
+                    "missing name",
+                    "--exact"
+                ])
+                .status
+                .success()
+            );
+            let narrow = invoke(&[
+                "consumer.phos",
+                "-p",
+                profile,
+                "--since",
+                &base,
+                "--list",
+                "--explain",
+            ]);
+            assert!(
+                narrow.status.success()
+                    && String::from_utf8_lossy(&narrow.stderr)
+                        .contains("alle Tests im gewählten Umfang"),
+                "{narrow:?}"
+            );
+        }
+        assert_eq!(
+            before,
+            (
+                git(&["status", "--porcelain"]),
+                git(&["ls-files", "--stage", "-z"]),
+                git(&["show-ref"])
+            )
+        );
+    };
+    verify();
+    commit("dependent rename");
     verify();
 }

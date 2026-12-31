@@ -69,7 +69,8 @@ struct Snapshot {
     changed: BTreeSet<PathBuf>,
     added: Option<PathBuf>,
     deleted: Option<(PathBuf, Entry)>,
-    dependency_deletion: bool,
+    dependency_change: bool,
+    dependent_rename: bool,
     simple_predecessor_topology: bool,
 }
 
@@ -696,7 +697,9 @@ fn single_dependency_deletion(
 
 // A single identical-blob rename is an old removal plus a new test
 // identity, never an old test ID carried over by a similarity heuristic.
-fn single_rename(base: &Tree, head: &Tree, index: &Tree) -> Result<(PathBuf, (PathBuf, Entry))> {
+type RenameWitness = (PathBuf, (PathBuf, Entry));
+
+fn identical_rename_entries(base: &Tree, head: &Tree, index: &Tree) -> Result<RenameWitness> {
     if base.len() != index.len() || !(head.keys().eq(base.keys()) || head.keys().eq(index.keys())) {
         return Err(FALLBACK);
     }
@@ -712,14 +715,46 @@ fn single_rename(base: &Tree, head: &Tree, index: &Tree) -> Result<(PathBuf, (Pa
         || old_entry != new_entry
         || head.get(old_path).is_some_and(|entry| entry != old_entry)
         || head.get(new_path).is_some_and(|entry| entry != new_entry)
-        || index
-            .iter()
-            .filter(|(path, _)| *path != new_path)
-            .any(|(path, entry)| base.get(path) != Some(entry) || head.get(path) != Some(entry))
     {
         return Err(FALLBACK);
     }
     Ok((new_path.clone(), (old_path.clone(), old_entry.clone())))
+}
+
+fn single_rename(base: &Tree, head: &Tree, index: &Tree) -> Result<RenameWitness> {
+    let witness = identical_rename_entries(base, head, index)?;
+    if index
+        .iter()
+        .filter(|(path, _)| *path != &witness.0)
+        .any(|(path, entry)| base.get(path) != Some(entry) || head.get(path) != Some(entry))
+    {
+        return Err(FALLBACK);
+    }
+    Ok(witness)
+}
+
+fn single_dependency_rename(
+    base: &Tree,
+    head: &Tree,
+    index: &Tree,
+) -> Result<(RenameWitness, PathBuf)> {
+    let witness = identical_rename_entries(base, head, index)?;
+    let mut survivor = None;
+    for (path, current) in index.iter().filter(|(path, _)| *path != &witness.0) {
+        let old = base.get(path).ok_or(FALLBACK)?;
+        let committed = head.get(path).ok_or(FALLBACK)?;
+        if current.mode != old.mode || current.mode != committed.mode {
+            return Err(FALLBACK);
+        }
+        if (old != committed || committed != current)
+            && (current.mode != "100644"
+                || !isolated_root(path)
+                || survivor.replace(path.clone()).is_some())
+        {
+            return Err(FALLBACK);
+        }
+    }
+    Ok((witness, survivor.ok_or(FALLBACK)?))
 }
 
 // Inspect only the immutable removed blob by its validated object ID.
@@ -732,7 +767,7 @@ fn deleted_source(root: &Path, path: &Path, entry: &Entry) -> Result<u64> {
     historical_source(root, path, entry, true)
 }
 
-fn historical_source(root: &Path, path: &Path, entry: &Entry, isolated: bool) -> Result<u64> {
+fn historical_blob(root: &Path, entry: &Entry) -> Result<Vec<u8>> {
     let object = oid(&entry.oid)?;
     if one_line(&git(root, &["cat-file", "-t", object], &[])?)? != "blob" {
         return Err(FALLBACK);
@@ -743,16 +778,68 @@ fn historical_source(root: &Path, path: &Path, entry: &Entry, isolated: bool) ->
         return Err(FALLBACK);
     }
     let content = git(root, &["cat-file", "blob", object], &[])?;
-    if content.len() as u64 != size
-        || if isolated {
-            !ordinary_source(text(&content)?, path, true)
-        } else {
-            !relative_source(text(&content)?, path)
+    if content.len() as u64 != size {
+        return Err(FALLBACK);
+    }
+    Ok(content)
+}
+
+fn historical_source(root: &Path, path: &Path, entry: &Entry, isolated: bool) -> Result<u64> {
+    let content = historical_blob(root, entry)?;
+    if if isolated {
+        !ordinary_source(text(&content)?, path, true)
+    } else {
+        !relative_source(text(&content)?, path)
+    } {
+        return Err(FALLBACK);
+    }
+    Ok(content.len() as u64)
+}
+
+// A dependent rename must substitute exactly the old direct relative edge
+// for the new one. Check bounded immutable source bytes with both actual
+// parser and loader grammar; no checkout, provider, or historical execution.
+fn verify_rename_edge(
+    root: &Path,
+    edited: &Path,
+    old: &Path,
+    new: &Path,
+    base: &Tree,
+    head: &Tree,
+    index: &Tree,
+) -> Result<u64> {
+    let mut bytes = 0u64;
+    let mut parsed = BTreeMap::<String, BTreeSet<PathBuf>>::new();
+    let mut graph_for = |tree: &Tree| -> Result<BTreeSet<PathBuf>> {
+        let entry = tree.get(edited).ok_or(FALLBACK)?;
+        if !parsed.contains_key(&entry.oid) {
+            let content = historical_blob(root, entry)?;
+            bytes = bytes.checked_add(content.len() as u64).ok_or(FALLBACK)?;
+            let edges = unchanged_relative_edges(text(&content)?, edited).ok_or(FALLBACK)?;
+            parsed.insert(entry.oid.clone(), edges);
         }
+        let edges = parsed.get(&entry.oid).ok_or(FALLBACK)?;
+        if !edges
+            .iter()
+            .all(|path| tree.get(path).is_some_and(|entry| entry.mode == "100644"))
+        {
+            return Err(FALLBACK);
+        }
+        Ok(edges.clone())
+    };
+    let old_edges = graph_for(base)?;
+    let head_edges = graph_for(head)?;
+    let new_edges = graph_for(index)?;
+    let mut expected = old_edges.clone();
+    if !expected.remove(old)
+        || !expected.insert(new.to_path_buf())
+        || expected != new_edges
+        || (head.contains_key(old) && head_edges != old_edges)
+        || (head.contains_key(new) && head_edges != new_edges)
     {
         return Err(FALLBACK);
     }
-    Ok(size)
+    Ok(bytes)
 }
 
 #[cfg(unix)]
@@ -864,8 +951,13 @@ impl Snapshot {
                 if !target.is_dir() || target.canonicalize().map_err(|_| FALLBACK)? != root {
                     return Err(FALLBACK);
                 }
-                let (new, old) = single_rename(&base_tree, &head_tree, &index)?;
-                (Some(new), Some(old), None)
+                if let Ok((new, old)) = single_rename(&base_tree, &head_tree, &index) {
+                    (Some(new), Some(old), None)
+                } else {
+                    let ((new, old), edited) =
+                        single_dependency_rename(&base_tree, &head_tree, &index)?;
+                    (Some(new), Some(old), Some(edited))
+                }
             } else {
                 (
                     Some(single_addition(&base_tree, &head_tree, &index)?),
@@ -873,12 +965,16 @@ impl Snapshot {
                     None,
                 )
             };
-        let dependency_deletion = edited_dependency.is_some();
-        let simple_predecessor_topology = dependency_deletion
+        let dependency_change = edited_dependency.is_some();
+        let dependent_rename = dependency_change && added.is_some();
+        let simple_predecessor_topology = dependency_change
             && [&base_tree, &head_tree, &index]
                 .into_iter()
                 .all(simple_dependency_topology);
-        let isolated = added.is_some() || (deleted.is_some() && !dependency_deletion);
+        if dependent_rename && !simple_predecessor_topology {
+            return Err(FALLBACK);
+        }
+        let isolated = (added.is_some() || deleted.is_some()) && !dependency_change;
         let flags = git(&root, &["ls-files", "-v", "-z"], &[])?;
         if records(&flags)?.len() != index.len()
             || !records(&flags)?.iter().all(|line| line.starts_with("H "))
@@ -912,17 +1008,26 @@ impl Snapshot {
             (0_u64, 0_usize)
         };
         if let Some(edited) = &edited_dependency {
-            let mut historical_objects = BTreeSet::new();
-            for entry in [&base_tree[edited], &head_tree[edited], &index[edited]] {
-                if historical_objects.insert(&entry.oid) {
-                    bytes = bytes
-                        .checked_add(historical_source(&root, edited, entry, false)?)
-                        .ok_or(FALLBACK)?;
+            if let (Some(new), Some((old, _))) = (&added, &deleted) {
+                bytes = bytes
+                    .checked_add(verify_rename_edge(
+                        &root, edited, old, new, &base_tree, &head_tree, &index,
+                    )?)
+                    .ok_or(FALLBACK)?;
+            } else {
+                let mut historical_objects = BTreeSet::new();
+                for entry in [&base_tree[edited], &head_tree[edited], &index[edited]] {
+                    if historical_objects.insert(&entry.oid) {
+                        bytes = bytes
+                            .checked_add(historical_source(&root, edited, entry, false)?)
+                            .ok_or(FALLBACK)?;
+                    }
                 }
             }
         }
         for (path, entry) in &index {
             if !isolated
+                && added.as_ref() != Some(path)
                 && (base_tree[path].mode != entry.mode || head_tree[path].mode != entry.mode)
             {
                 return Err(FALLBACK);
@@ -938,10 +1043,10 @@ impl Snapshot {
             }
             if phos::source::is_source(path) {
                 let content = fs::read_to_string(root.join(path)).map_err(|_| FALLBACK)?;
-                if ((isolated || dependency_deletion)
+                if ((isolated || dependency_change)
                     && (!isolated_root(path) || entry.mode != "100644"))
                     || !ordinary_source(&content, path, isolated)
-                    || (dependency_deletion && !relative_source(&content, path))
+                    || (dependency_change && !relative_source(&content, path))
                 {
                     return Err(FALLBACK);
                 }
@@ -980,6 +1085,15 @@ impl Snapshot {
                 }
                 continue;
             }
+            if dependent_rename {
+                if &entry.oid != current {
+                    return Err(FALLBACK);
+                }
+                if added.as_ref() == Some(path) {
+                    changed.insert(path.clone());
+                    continue;
+                }
+            }
             if base_tree[path].oid != head_tree[path].oid
                 || head_tree[path].oid != entry.oid
                 || &entry.oid != current
@@ -991,7 +1105,7 @@ impl Snapshot {
             }
         }
         if let Some(edited) = &edited_dependency
-            && (changed.len() != 2 || !changed.contains(edited))
+            && (changed.len() != if dependent_rename { 3 } else { 2 } || !changed.contains(edited))
         {
             return Err(FALLBACK);
         }
@@ -1009,7 +1123,8 @@ impl Snapshot {
             changed,
             added,
             deleted,
-            dependency_deletion,
+            dependency_change,
+            dependent_rename,
             simple_predecessor_topology,
         })
     }
@@ -1069,8 +1184,8 @@ pub(super) fn select(
         let mut independent_source = false;
         let mut graph_proof = snapshot.simple_predecessor_topology;
         let mut unchanged_graph = BTreeMap::new();
-        let isolated = snapshot.added.is_some()
-            || (snapshot.deleted.is_some() && !snapshot.dependency_deletion);
+        let isolated =
+            (snapshot.added.is_some() || snapshot.deleted.is_some()) && !snapshot.dependency_change;
         for (input, content) in inputs {
             input_count += 1;
             if isolated && (input_count != 1 || input != absolute) {
@@ -1085,7 +1200,10 @@ pub(super) fn select(
             {
                 return Err(FALLBACK);
             }
-            if snapshot.dependency_deletion && input == absolute {
+            if snapshot.dependent_rename && snapshot.added.as_deref() == Some(relative) {
+                added_verified = true;
+            }
+            if snapshot.dependency_change && input == absolute {
                 independent_source = ordinary_source(content, relative, true);
             }
             if graph_proof {
@@ -1108,7 +1226,7 @@ pub(super) fn select(
         if isolated && input_count != 1 {
             return Err(FALLBACK);
         }
-        if snapshot.dependency_deletion {
+        if snapshot.dependency_change {
             // With a removed edge the current graph alone cannot prove
             // predecessor independence. A byte-identical ordinary import-
             // free singleton or a fully proven unchanged acyclic relative

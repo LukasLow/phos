@@ -132,7 +132,13 @@ verbleibenden Tests; auch der unveränderliche entfernte Blob muss
 importfrei sein, alle verbleibenden Dateien unverändert und ihre
 Testgraphen isoliert. Eine einzelne isolierte Umbenennung mit identischem
 Blob wählt ausschließlich die neuen Test-IDs, unter denselben
-Voraussetzungen und nur im vollständigen Projektumfang. Wenn genau eine
+Voraussetzungen und nur im vollständigen Projektumfang. Eine einzelne
+versionierte Umbenennung einer identischen importfreien Quelle zusammen
+mit genau einer versionierten Importänderung in einer direkten relativen
+Quelle kann auch abhängige Tests berücksichtigen: die begrenzt gelesenen
+alten und neuen Blobs müssen exakt die Ersetzung dieser einen Importkante
+belegen, alle anderen Kanten und Dateien unverändert sein, und die neue
+Datei muss im tatsächlichen aktuellen Testgraphen vorkommen. Wenn genau eine
 gewöhnliche importfreie Quelle auf Projektebene entfernt und genau eine
 verbleibende gewöhnliche Quelle versioniert geändert wurde, können
 potenzielle frühere Abhängigkeiten konservativ ausgewählt werden.
