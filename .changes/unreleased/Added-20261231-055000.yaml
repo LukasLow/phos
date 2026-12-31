@@ -1,0 +1,3 @@
+kind: Added
+body: Add native compiler-emitted assembly view for an ordinary local free function on Linux x86_64.
+time: 2026-12-31T04:50:00Z

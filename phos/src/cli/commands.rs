@@ -3,6 +3,9 @@ use super::args::{
     api, bench, build, cache, check, editor, emit, fmt, init, lint, module, prod, run, skill, test,
     toolchain,
 };
+#[path = "args/assembly_view.rs"]
+mod assembly_view;
+
 use phos::driver::CompileError;
 use std::process::ExitCode;
 
@@ -39,6 +42,7 @@ pub const COMMANDS: &[Command] = &[
     command!("fmt", Check, fmt),
     command!("lint", Simple, lint),
     command!("prod", Compile, prod),
+    command!("asm", Compile, assembly_view),
     command!("emit", Compile, emit),
     Command {
         name: "bench",
