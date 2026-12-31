@@ -2319,6 +2319,7 @@ fn fixed_wide_shifts_check_literal_and_runtime_distances_without_narrowing() {
 
 #[test]
 fn fixed_wide_shifts_require_proven_native_count_and_direct_typed_scope() {
+    use phos::comptime::BuildContext;
     let p = Project::new();
     let mut source =
         "def main():\n    input U256 := 1\n    zero U256 := input << -0\n    print(zero)\n"
