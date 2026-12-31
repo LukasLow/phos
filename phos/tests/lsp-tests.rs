@@ -2057,3 +2057,163 @@ fn lsp_direct_ordinary_named_call_definition_uses_actual_same_document_scope() {
     }
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_direct_imported_call_definition_uses_exact_use_site_and_observed_arity() {
+    let project = Project::new("lsp-direct-imported-call");
+    let root = "file:///virtual/project";
+    let source = "file:///virtual/project/main.phos";
+    let target = "file:///virtual/project/leaf.phos";
+    let target_alias = "file:///virtual/project/%6ceaf.phos";
+    let provider = "file:///virtual/project/provider.phos";
+    let original = concat!(
+        "import .leaf as local\r\n",
+        "from .leaf import helper as alias\r\n",
+        "# local:helper alias 😀\r\n",
+        "def use_it(item Int) -> Int:\r\n",
+        "    value := local:helper(item)\r\n",
+        "    return alias(value)\r\n"
+    );
+    let declaration = "# helper decoy\r\ndef helper(item Int) -> Int:\r\n    return item\r\n";
+    let mut requests = vec![
+        opened(source, 1, original),
+        definition_request(10, source, 4, 19), // provider unopened
+        opened(target, 1, declaration),
+        definition_request(11, source, 4, 19), // exact qualified member
+        definition_request(12, source, 4, 24),
+        definition_request(13, source, 5, 11), // exact from-import local name
+        definition_request(14, source, 4, 13), // qualifier
+        definition_request(15, source, 4, 18), // colon
+        definition_request(16, source, 4, 25), // half-open end
+        definition_request(17, source, 4, 27), // argument
+        definition_request(18, source, 2, 8),  // comment
+        opened(target_alias, 1, declaration),
+        definition_request(19, source, 4, 19),
+        changed(target_alias, "2", "[]"),
+        definition_request(20, source, 4, 19),
+        closed(target_alias),
+        definition_request(21, source, 4, 19),
+        replaced(source, 2, &format!("import .missing\r\n{original}")),
+        definition_request(22, source, 5, 19),
+        definition_request(23, source, 1, 8), // module path still ready
+        replaced(source, 3, original),
+        replaced(target, 2, "def helper() -> Int:\n    return 17\n"),
+        definition_request(24, source, 4, 19), // arity mismatch
+        replaced(
+            target,
+            3,
+            "from .provider import helper\ndef other() -> Int:\n    return 1\n",
+        ),
+        opened(provider, 1, declaration),
+        definition_request(25, source, 4, 19), // no re-export traversal
+        replaced(
+            target,
+            4,
+            "def helper(item Int!read) -> Int:\n    return item\n",
+        ),
+        definition_request(26, source, 4, 19),
+        replaced(
+            target,
+            5,
+            "def helper[Item](item Item) -> Item:\n    return item\n",
+        ),
+        definition_request(27, source, 4, 19),
+        replaced(
+            target,
+            6,
+            "import .main\ndef helper(item Int) -> Int:\n    return item\n",
+        ),
+        definition_request(28, source, 4, 19),
+        replaced(target, 7, declaration),
+        definition_request(29, source, 4, 19),
+        changed(target, "8", "[]"),
+        definition_request(30, source, 4, 19),
+        replaced(target, 7, declaration),
+        definition_request(31, source, 4, 19),
+        replaced(target, 9, declaration),
+        definition_request(32, source, 4, 19),
+    ];
+    // Reject unsupported expressions, lexical collisions and unrelated
+    // invalid/unsupported siblings instead of guessing provider precedence.
+    let mut id = 40;
+    for text in [
+        "import .leaf as local\ndef use_it(local Int) -> Int:\n    return local:helper(1)\n",
+        "import .leaf as local\ndef use_it() -> Int:\n    local := 1\n    return local:helper(1)\n",
+        "from .leaf import helper as alias\ndef use_it(alias Int) -> Int:\n    return alias(1)\n",
+        "import .leaf as local\nimport .provider as local\ndef use_it() -> Int:\n    return local:helper(1)\n",
+        "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(local:helper(1))\n",
+        "import .leaf as local\ndef use_it() -> Int:\n    return local.helper(1)\n",
+        "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(1!read)\n",
+        "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(item=1)\n",
+        "import .leaf as local\ndef use_it() -> Int:\n    return local:helper(1)\ndef sibling() -> Int:\n    return unknown(1)\n",
+    ] {
+        requests.push(replaced(source, id - 30, text));
+        let (row, line) = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| {
+                line.contains("return ") && (line.contains("helper") || line.contains("alias("))
+            })
+            .unwrap();
+        let col = line.find("helper").or_else(|| line.find("alias(")).unwrap();
+        requests.push(definition_request(id, source, row as u32, col as u32));
+        id += 1;
+    }
+    requests.extend([
+        replaced(source, 30, original),
+        definition_request(60, source, 4, 19),
+        closed(target),
+        definition_request(61, source, 4, 19),
+    ]);
+    let frames = graph_session_frames(&project, &[root], requests);
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for (id, line, start, end) in [
+        (11, 1, 4, 10),
+        (12, 1, 4, 10),
+        (13, 1, 4, 10),
+        (21, 1, 4, 10),
+        (23, 0, 0, 0),
+        (29, 1, 4, 10),
+        (32, 1, 4, 10),
+        (60, 1, 4, 10),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(target),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for (key, col) in [("start", start), ("end", end)] {
+            let point = range.get(key).unwrap();
+            assert_eq!(
+                point.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                point.get("character").and_then(JsonValue::as_u64),
+                Some(col),
+                "{id}"
+            );
+        }
+    }
+    for id in [
+        10, 14, 15, 16, 17, 18, 19, 20, 22, 24, 25, 26, 27, 28, 30, 31, 40, 41, 42, 43, 44, 45, 46,
+        47, 48, 61,
+    ] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert!(!project.0.join("no-cache").exists());
+}

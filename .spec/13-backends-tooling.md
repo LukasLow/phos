@@ -138,9 +138,20 @@ Bindungen, einfachen Zuweisungen, Rückgaben und gewöhnlichen `if`-/`elseif`-/`
 Jeder Zweig besitzt seinen eigenen lexikalischen Bereich; daraus folgt
 keine Aussage über die Erreichbarkeit oder vollständige Datenflussanalyse. Nicht unterstützte Syntax, Prüfungsfehler,
 fehlende exakte Namensbereiche und Überschreitung der Grenze ergeben keinen
-Treffer. Dies ist keine vollständige Typprüfung. Aufruf-, Feld- und
-dokumentübergreifende Navigation, Paketauflösung und weitergehende projektweite
-Analyse sind noch offen.
+Treffer. Dies ist keine vollständige Typprüfung. Direkte gewöhnliche
+freie Aufrufe mit passender positionaler Stelligkeit werden in diesem
+importfreien Modus berücksichtigt, auch vor der Funktionsdeklaration.
+Relative Importpfade führen zu eindeutig beobachteten bereiten Modulen;
+originale from-Importnamen zu eindeutigen gewöhnlichen Funktions-,
+expliziten Konstanten- und einfachen Typdeklarationen. Direkte gewöhnliche
+Aufrufe über einfache relative Modulalias- oder from-Importnamen werden
+mit getrennten, höchstens 128 Bindungsnachweisen und vollständigem
+beobachteten Quell- und Zielgraphen am exakten Member- oder Aliasnamen zu
+einer direkt deklarierten freien Funktion mit einfacher skalarer Signatur
+und passender positionaler Stelligkeit aufgelöst. Nicht unterstützte
+Namenskollisionen, verschachtelte Aufrufargumente, Reexports, Feldnavigation,
+Paketauflösung und allgemeine Typ- oder projektweite Referenzanalyse sind
+weiterhin ausgeschlossen; ungeöffnete Dateien werden nicht gelesen.
 
 ## Weitere Entwicklung
 

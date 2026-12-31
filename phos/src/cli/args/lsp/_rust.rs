@@ -51,7 +51,12 @@ keine vollständige Typprüfung. Relative Importpfade öffnen nur eindeutig
 beobachtete, vorläufig analysierbare Zielmodule, ohne Dateizugriff.
 Direkte from-Importnamen navigieren zudem zu eindeutigen gewöhnlichen
 Funktions-, expliziten Konstanten- und einfachen Typdeklarationen, wenn der
-gesamte beobachtete Quellgraph bereit ist. Keine Reexportverfolgung.
+gesamte beobachtete Quellgraph bereit ist. Direkte gewöhnliche Aufrufe
+über einfache relative Modulnamen oder from-Importaliase navigieren am
+exakten Member- oder Aliasnamen zu einer eindeutigen gewöhnlichen freien
+Funktion mit einfacher skalarer Signatur und passender positionaler
+Stelligkeit. Keine verschachtelten Aufrufargumente, Namenskollisionen,
+allgemeine Typprüfung oder Reexportverfolgung.
 Keine Paketauflösung und keine dynamischen Projektwurzeln."#;
 
 pub fn run(args: &[String]) -> Result<(), String> {

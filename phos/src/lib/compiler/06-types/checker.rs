@@ -145,6 +145,63 @@ pub struct LocalDefinition {
     pub kind: DefinitionKind,
 }
 
+/// Direct imported call evidence only; the observed workspace graph must
+/// separately prove the exact provider and target declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedCallSite {
+    pub module: Option<String>,
+    pub name: String,
+    pub span: Span,
+    pub arity: usize,
+}
+
+#[derive(Default)]
+struct DefinitionImports {
+    modules: HashSet<String>,
+    symbols: HashSet<String>,
+}
+
+impl DefinitionImports {
+    fn contains(&self, name: &str) -> bool {
+        self.modules.contains(name) || self.symbols.contains(name)
+    }
+
+    fn from_program(program: &Program) -> Option<Self> {
+        let mut result = Self::default();
+        let relative = |p: &ModulePath| {
+            p.root.is_none()
+                && p.relative_dots == 1
+                && matches!(p.segments.as_slice(), [name] if direct_definition_function_name(name))
+        };
+        for import in &program.imports {
+            let name = import.local_name();
+            if !relative(&import.path)
+                || !direct_definition_function_name(name)
+                || result.contains(name)
+            {
+                return None;
+            }
+            result.modules.insert(name.to_owned());
+        }
+        for import in &program.from_imports {
+            if !relative(&import.path) {
+                return None;
+            }
+            for symbol in &import.symbols {
+                let name = symbol.local_name();
+                if !direct_definition_function_name(name)
+                    || !direct_definition_function_name(&symbol.name)
+                    || result.contains(name)
+                {
+                    return None;
+                }
+                result.symbols.insert(name.to_owned());
+            }
+        }
+        (!result.modules.is_empty() || !result.symbols.is_empty()).then_some(result)
+    }
+}
+
 const MAX_LOCAL_DEFINITIONS: usize = 128;
 
 fn ordinary_definition_type(ty: &TypeExpr) -> bool {
@@ -164,28 +221,46 @@ fn direct_definition_function_name(name: &str) -> bool {
 fn ordinary_definition_expr(
     expr: &Expr,
     functions: &DefinitionFunctions,
+    imports: Option<&DefinitionImports>,
     allow_call: bool,
 ) -> bool {
     match expr {
         Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Ident(..) => true,
-        Expr::Unary { expr, .. } => ordinary_definition_expr(expr, functions, allow_call),
+        Expr::Unary { expr, .. } => ordinary_definition_expr(expr, functions, imports, allow_call),
         Expr::Binary { left, right, .. } => {
-            ordinary_definition_expr(left, functions, allow_call)
-                && ordinary_definition_expr(right, functions, allow_call)
+            ordinary_definition_expr(left, functions, imports, allow_call)
+                && ordinary_definition_expr(right, functions, imports, allow_call)
         }
         Expr::Call { callee, args, .. } if allow_call => {
-            matches!(callee.as_ref(), Expr::Ident(name, _)
-                if direct_definition_function_name(name)
-                && functions.get(name).is_some_and(|(_, arity)| *arity == args.len()))
+            let known = match callee.as_ref() {
+                Expr::Ident(name, _) => {
+                    direct_definition_function_name(name)
+                        && (functions
+                            .get(name)
+                            .is_some_and(|(_, arity)| *arity == args.len())
+                            || imports.is_some_and(|i| i.symbols.contains(name)))
+                }
+                Expr::ModuleAccess { module, member, .. } => imports.is_some_and(|i| {
+                    i.modules.contains(module) && direct_definition_function_name(member)
+                }),
+                _ => false,
+            };
+            known
                 && args.iter().all(|arg| {
-                    arg.name.is_none() && ordinary_definition_expr(&arg.value, functions, false)
+                    arg.name.is_none()
+                        && ordinary_definition_expr(&arg.value, functions, imports, false)
                 })
         }
         _ => false,
     }
 }
 
-fn ordinary_definition_stmts(body: &[Stmt], functions: &DefinitionFunctions, depth: usize) -> bool {
+fn ordinary_definition_stmts(
+    body: &[Stmt],
+    functions: &DefinitionFunctions,
+    imports: Option<&DefinitionImports>,
+    depth: usize,
+) -> bool {
     if depth > 32 {
         return false;
     }
@@ -196,8 +271,9 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &DefinitionFunctions, dep
             is_lower_name(name)
                 && !name.starts_with("__")
                 && !functions.contains_key(name.as_str())
+                && !imports.is_some_and(|i| i.contains(name))
                 && ty.as_ref().is_none_or(ordinary_definition_type)
-                && ordinary_definition_expr(value, functions, true)
+                && ordinary_definition_expr(value, functions, imports, true)
         }
         Stmt::Assign {
             target: Expr::Ident(name, _),
@@ -208,11 +284,12 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &DefinitionFunctions, dep
             is_lower_name(name)
                 && !name.starts_with("__")
                 && !functions.contains_key(name.as_str())
-                && ordinary_definition_expr(value, functions, true)
+                && !imports.is_some_and(|i| i.contains(name))
+                && ordinary_definition_expr(value, functions, imports, true)
         }
         Stmt::Return { value, .. } => value
             .as_ref()
-            .is_none_or(|value| ordinary_definition_expr(value, functions, true)),
+            .is_none_or(|value| ordinary_definition_expr(value, functions, imports, true)),
         // The checker already evaluates each ordinary condition in the
         // enclosing lexical scope and pushes/pops each branch separately.
         // No compile-time or expression-valued branches are admitted.
@@ -223,18 +300,21 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &DefinitionFunctions, dep
         } => {
             !branches.is_empty()
                 && branches.iter().all(|(condition, statements)| {
-                    ordinary_definition_expr(condition, functions, true)
-                        && ordinary_definition_stmts(statements, functions, depth + 1)
+                    ordinary_definition_expr(condition, functions, imports, true)
+                        && ordinary_definition_stmts(statements, functions, imports, depth + 1)
                 })
                 && else_body.as_ref().is_none_or(|statements| {
-                    ordinary_definition_stmts(statements, functions, depth + 1)
+                    ordinary_definition_stmts(statements, functions, imports, depth + 1)
                 })
         }
         _ => false,
     })
 }
 
-fn ordinary_definition_functions(program: &Program) -> Option<DefinitionFunctions> {
+fn ordinary_definition_functions(
+    program: &Program,
+    imports: Option<&DefinitionImports>,
+) -> Option<DefinitionFunctions> {
     if !program.contracts.is_empty()
         || !program.requirements.is_empty()
         || program.module_docs.is_some()
@@ -244,8 +324,7 @@ fn ordinary_definition_functions(program: &Program) -> Option<DefinitionFunction
         || !program.constants.is_empty()
         || !program.comptime_ifs.is_empty()
         || !program.build_modules.is_empty()
-        || !program.imports.is_empty()
-        || !program.from_imports.is_empty()
+        || (imports.is_none() && (!program.imports.is_empty() || !program.from_imports.is_empty()))
         || !program.symbol_origins.is_empty()
     {
         return None;
@@ -256,6 +335,7 @@ fn ordinary_definition_functions(program: &Program) -> Option<DefinitionFunction
         if f.name_span.line == 0
             || f.name_span.col_start == 0
             || f.name_span.col_end.checked_sub(f.name_span.col_start) != Some(f.name.len())
+            || imports.is_some_and(|i| i.contains(&f.name))
             || functions
                 .insert(f.name.clone(), (f.name_span, f.params.len()))
                 .is_some()
@@ -276,12 +356,13 @@ fn ordinary_definition_functions(program: &Program) -> Option<DefinitionFunction
                     !p.is_self
                         && p.attach.is_none()
                         && !functions.contains_key(p.name.as_str())
+                        && !imports.is_some_and(|i| i.contains(&p.name))
                         && p.ty.as_ref().is_some_and(ordinary_definition_type)
                 })
                 && f.ret
                     .as_ref()
                     .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
-                && ordinary_definition_stmts(&f.body, &functions, 0)
+                && ordinary_definition_stmts(&f.body, &functions, imports, 0)
         })
         .then_some(functions)
 }
@@ -291,12 +372,42 @@ fn ordinary_definition_functions(program: &Program) -> Option<DefinitionFunction
 /// Unsupported syntax, a binding-check error or overflow yields no evidence.
 /// This is not a full type check, reference index or general name resolver.
 pub fn local_definitions(program: &Program, file: &str) -> Option<Vec<LocalDefinition>> {
-    let functions = ordinary_definition_functions(program)?;
+    let functions = ordinary_definition_functions(program, None)?;
     let mut checker = Checker::new(file);
     checker.local_definitions = Some(Vec::new());
     checker.definition_functions = Some(functions);
     checker.run(program, std::iter::empty()).ok()?;
     (!checker.local_definition_overflow).then_some(checker.local_definitions?)
+}
+
+/// Bounded direct call evidence for a program with only simple relative
+/// imports and ordinary scalar signatures. This does not resolve providers.
+pub fn imported_call_sites(program: &Program, file: &str) -> Option<Vec<ImportedCallSite>> {
+    let imports = DefinitionImports::from_program(program)?;
+    let functions = ordinary_definition_functions(program, Some(&imports))?;
+    let mut checker = Checker::new(file);
+    checker.definition_functions = Some(functions);
+    checker.definition_imports = Some(imports);
+    checker.imported_calls = Some(Vec::new());
+    checker.run(program, std::iter::empty()).ok()?;
+    (!checker.imported_call_overflow).then_some(checker.imported_calls?)
+}
+
+/// Only an ordinary scalar, receiverless, unattached exact-arity target
+/// can satisfy an imported direct-call fact. This is signature evidence,
+/// not a full argument type check or a general reference index.
+pub fn ordinary_imported_call_target(f: &FnDecl, arity: usize) -> bool {
+    direct_definition_function_name(&f.name)
+        && f.receiver.is_none()
+        && f.foreign.is_none()
+        && f.generics.is_empty()
+        && f.params.len() == arity
+        && f.params.iter().all(|p| {
+            !p.is_self && p.attach.is_none() && p.ty.as_ref().is_some_and(ordinary_definition_type)
+        })
+        && f.ret
+            .as_ref()
+            .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
 }
 
 pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosError> {
@@ -371,6 +482,9 @@ struct Checker<'a> {
     local_definitions: Option<Vec<LocalDefinition>>,
     local_definition_overflow: bool,
     definition_functions: Option<DefinitionFunctions>,
+    definition_imports: Option<DefinitionImports>,
+    imported_calls: Option<Vec<ImportedCallSite>>,
+    imported_call_overflow: bool,
     file: &'a str,
     imported_modules: HashSet<String>,
     build_modules: HashSet<String>,
@@ -387,6 +501,9 @@ impl<'a> Checker<'a> {
             local_definitions: None,
             local_definition_overflow: false,
             definition_functions: None,
+            definition_imports: None,
+            imported_calls: None,
+            imported_call_overflow: false,
             file,
             imported_modules: HashSet::new(),
             build_modules: HashSet::new(),
@@ -1497,6 +1614,68 @@ impl<'a> Checker<'a> {
         self.push_definition(name, *span, declaration_span, DefinitionKind::Function);
     }
 
+    fn record_imported_call(&mut self, callee: &Expr, args: &[CallArg]) {
+        if self.imported_calls.is_none() {
+            return;
+        }
+        let Some(imports) = self.definition_imports.as_ref() else {
+            self.imported_calls = None;
+            return;
+        };
+        let fact = match callee {
+            Expr::Ident(name, span)
+                if self.lookup(name).is_none() && direct_definition_function_name(name) =>
+            {
+                if imports.symbols.contains(name) {
+                    Some(ImportedCallSite {
+                        module: None,
+                        name: name.clone(),
+                        span: *span,
+                        arity: args.len(),
+                    })
+                } else if self
+                    .definition_functions
+                    .as_ref()
+                    .and_then(|f| f.get(name))
+                    .is_some_and(|(_, arity)| *arity == args.len())
+                    && args.iter().all(|arg| arg.name.is_none())
+                {
+                    // Local calls in an importing document do not establish
+                    // imported provider evidence.
+                    return;
+                } else {
+                    None
+                }
+            }
+            Expr::ModuleAccess {
+                module,
+                member,
+                span,
+            } if imports.modules.contains(module)
+                && self.lookup(module).is_none()
+                && direct_definition_function_name(member) =>
+            {
+                Some(ImportedCallSite {
+                    module: Some(module.clone()),
+                    name: member.clone(),
+                    span: *span,
+                    arity: args.len(),
+                })
+            }
+            _ => None,
+        };
+        let Some(fact) = fact.filter(|_| args.iter().all(|arg| arg.name.is_none())) else {
+            self.imported_calls = None;
+            return;
+        };
+        let facts = self.imported_calls.as_mut().expect("checked above");
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.imported_call_overflow = true;
+        } else {
+            facts.push(fact);
+        }
+    }
+
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
@@ -1567,6 +1746,7 @@ impl<'a> Checker<'a> {
             }
             Expr::Call { callee, args, .. } => {
                 self.record_direct_call(callee, args);
+                self.record_imported_call(callee, args);
                 self.check_expr(callee)?;
                 for arg in args {
                     self.check_expr(&arg.value)?;

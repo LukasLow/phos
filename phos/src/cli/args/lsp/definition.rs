@@ -45,6 +45,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn imported_call_facts_are_separate_exact_and_bounded() {
+        let source = concat!(
+            "import .leaf as local\n",
+            "from .leaf import helper as alias\n",
+            "def use_it(item Int) -> Int:\n",
+            "    value := local:helper(item)\n",
+            "    return alias(value)\n"
+        );
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+        let facts = phos::checker::imported_call_sites(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 2);
+        assert_eq!(facts[0].module.as_deref(), Some("local"));
+        assert_eq!(facts[0].name, "helper");
+        assert_eq!(facts[0].span, phos::span::Span::new(4, 14, 26));
+        assert_eq!(facts[0].arity, 1);
+        assert_eq!(facts[1].module, None);
+        assert_eq!(facts[1].name, "alias");
+        assert_eq!(facts[1].span, phos::span::Span::new(5, 12, 17));
+        for count in [128, 129] {
+            let calls = std::iter::repeat_n("alias(1)", count)
+                .collect::<Vec<_>>()
+                .join(" + ");
+            let text = format!(
+                "from .leaf import helper as alias\ndef use_it() -> Int:\n    return {calls}\n"
+            );
+            let program = analysis::bounded_syntax(&text).ok().unwrap();
+            let facts = phos::checker::imported_call_sites(&program, "buffer.phos");
+            if count == 128 {
+                assert_eq!(facts.unwrap().len(), count);
+            } else {
+                assert!(facts.is_none());
+            }
+        }
+        let source = "from .leaf import helper as alias\ndef use_it(alias Int) -> Int:\n    return alias(1)\n";
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        assert!(phos::checker::imported_call_sites(&program, "buffer.phos").is_none());
+    }
+
+    #[test]
     fn ordinary_facts_bind_actual_scope_and_discard_errors() {
         let text = concat!(
             "def choose(item Int) -> Int:\n",

@@ -469,9 +469,93 @@ fn imported_symbol_request(
     selected
 }
 
-fn direct_symbol_range(text: &str, name: &str) -> Option<(usize, usize, usize)> {
+// Exact callee use sites from the same pure checker scopes, not text
+// scanning or a generalized reference/type index. The graph still decides
+// which observed module provides the imported declaration.
+fn imported_call_request(
+    text: &str,
+    position: (usize, usize),
+) -> Option<(usize, ModulePath, String, usize)> {
     let program = analysis::bounded_syntax(text).ok()?;
-    if !symbol_navigation_allowed(&program) || binding_count(&program, name) != 1 {
+    if !symbol_navigation_allowed(&program) {
+        return None;
+    }
+    let facts = phos::checker::imported_call_sites(&program, "buffer.phos")?;
+    let mut selected = None;
+    for fact in facts {
+        let spelling = fact.module.as_ref().map_or_else(
+            || fact.name.clone(),
+            |module| format!("{module}:{}", fact.name),
+        );
+        super::outline::name_range(text, &spelling, fact.span)?;
+        let name_span = Span::new(
+            fact.span.line,
+            fact.span.col_end.checked_sub(fact.name.len())?,
+            fact.span.col_end,
+        );
+        let (row, start, end) = super::outline::name_range(text, &fact.name, name_span)?;
+        if row != position.0 || !(start..end).contains(&position.1) {
+            continue;
+        }
+        let (index, path, original) = if let Some(module) = &fact.module {
+            if binding_count(&program, module) != 1 {
+                return None;
+            }
+            let mut candidates = program
+                .imports
+                .iter()
+                .enumerate()
+                .filter(|(_, import)| import.local_name() == module);
+            let (index, import) = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
+            (index, import.path.clone(), fact.name.clone())
+        } else {
+            if binding_count(&program, &fact.name) != 1 {
+                return None;
+            }
+            let mut candidates = program
+                .from_imports
+                .iter()
+                .enumerate()
+                .flat_map(|(index, import)| {
+                    import
+                        .symbols
+                        .iter()
+                        .map(move |symbol| (index, import, symbol))
+                })
+                .filter(|(_, _, symbol)| symbol.local_name() == fact.name);
+            let (index, import, symbol) = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
+            (
+                program.imports.len() + index,
+                import.path.clone(),
+                symbol.name.clone(),
+            )
+        };
+        if selected
+            .replace((index, path, original, fact.arity))
+            .is_some()
+        {
+            return None;
+        }
+    }
+    selected
+}
+
+fn direct_symbol_range(
+    text: &str,
+    name: &str,
+    arity: Option<usize>,
+) -> Option<(usize, usize, usize)> {
+    let program = analysis::bounded_syntax(text).ok()?;
+    if !symbol_navigation_allowed(&program)
+        || binding_count(&program, name) != 1
+        || (arity.is_some() && !program.tests.is_empty())
+    {
         return None;
     }
     phos::checker::check_program(&program, "buffer.phos").ok()?;
@@ -480,22 +564,29 @@ fn direct_symbol_range(text: &str, name: &str) -> Option<(usize, usize, usize)> 
             Item::Fn(f)
                 if f.receiver.is_none()
                     && f.foreign.is_none()
-                    && ordinary_function_name(&f.name) =>
+                    && ordinary_function_name(&f.name)
+                    && arity.is_none_or(|arity| {
+                        phos::checker::ordinary_imported_call_target(f, arity)
+                    }) =>
             {
                 (&f.name, f.name_span)
             }
-            Item::Const(c) if c.ty.is_some() && ordinary_constant_name(&c.name) => {
+            Item::Const(c)
+                if arity.is_none() && c.ty.is_some() && ordinary_constant_name(&c.name) =>
+            {
                 (&c.name, c.name_span)
             }
             Item::TypeAll(t)
-                if ordinary_type_name(&t.name)
+                if arity.is_none()
+                    && ordinary_type_name(&t.name)
                     && t.generics.is_empty()
                     && t.where_clauses.is_empty() =>
             {
                 (&t.name, t.name_span)
             }
             Item::TypeOne(t)
-                if ordinary_type_name(&t.name)
+                if arity.is_none()
+                    && ordinary_type_name(&t.name)
                     && t.generics.is_empty()
                     && t.from_errors.is_empty() =>
             {
@@ -602,10 +693,18 @@ impl Roots {
         let (index, member) = if let Some(index) = selected {
             (index, None)
         } else {
-            let (index, path, name) = std::thread::scope(|scope| {
+            let (index, path, name, arity) = std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(32 * 1024 * 1024)
-                    .spawn_scoped(scope, || imported_symbol_request(text, position))
+                    .spawn_scoped(scope, || {
+                        imported_symbol_request(text, position)
+                            .map(|(index, path, name)| (index, path, name, None))
+                            .or_else(|| {
+                                imported_call_request(text, position).map(
+                                    |(index, path, name, arity)| (index, path, name, Some(arity)),
+                                )
+                            })
+                    })
                     .ok()
                     .and_then(|thread| thread.join().ok())
                     .flatten()
@@ -618,7 +717,7 @@ impl Roots {
             {
                 return None;
             }
-            (index, Some(name))
+            (index, Some((name, arity)))
         };
         let edges = self.graph_edges(root, &nodes)?;
         let Destination::Open(target) = edges[source].get(index)?.destination else {
@@ -635,7 +734,7 @@ impl Roots {
             return None;
         }
         let (target_uri, _) = nodes[target].editor?;
-        if let Some(name) = member {
+        if let Some((name, arity)) = member {
             // Direct symbol selection needs the entire observed source
             // dependency graph, not just the selected module edge.
             if statuses[source] != DependencyStatus::Parsed {
@@ -645,7 +744,7 @@ impl Roots {
             let (row, start, end) = std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(32 * 1024 * 1024)
-                    .spawn_scoped(scope, || direct_symbol_range(target_text, &name))
+                    .spawn_scoped(scope, || direct_symbol_range(target_text, &name, arity))
                     .ok()
                     .and_then(|thread| thread.join().ok())
                     .flatten()
