@@ -1,4 +1,6 @@
+import functools
 import hashlib
+import operator
 from pathlib import Path
 import tempfile
 import unittest
@@ -26,13 +28,29 @@ class RuntimeMeasurementTests(unittest.TestCase):
             sum((v % 16) * 16 + v // 16 for v in values),
             sum((v * 257) // 37 for v in values),
             sum(a ^ b for a, b in zip(values, values[1:])),
+            sum(v ** 3 for v in values), functools.reduce(operator.or_, values, 0),
+            sum(v % 16 for v in values), sum(v * v + 19 * v for v in values),
+            sum(128 <= v < 192 for v in values), sum(min(200, max(32, v)) for v in values),
+            sum(v for v in values if v % 2), sum(v ** 2 for v in values if v % 32 == 0),
+            sum(int(f"{v:08b}"[::-1], 2) for v in values),
+            sum(v.bit_count() for v in values), sum(v * 2 ** (v % 8) for v in values),
+            sum(v ^ (v // 2) for v in values),
         ]
-        self.assertEqual(independent, [4512, 796928, 255, 24, 24, 4872, 31312, 6285])
+        self.assertEqual(independent, [
+            4512, 796928, 255, 24, 24, 4872, 31312, 6285,
+            166801104, 255, 288, 882656, 16, 5008, 2128, 262144, 7080, 152, 271888, 4656,
+        ])
+        self.assertEqual([name for name, _ in measure.EXPECTED], [
+            "sum", "squares", "maximum", "threshold", "threshold_shift", "nibbles",
+            "division", "adjacent_xor", "cubes", "bit_union", "low_bits", "weighted",
+            "continuation", "clamp", "odd_sum", "sparse_mask", "reverse_bits",
+            "popcount", "variable_shift", "gray_code",
+        ])
         self.assertEqual(list(measure.VALUES), values)
         self.assertEqual([v for _, v in measure.EXPECTED], independent)
         self.assertEqual(measure.INPUT_SHA256, hashlib.sha256(bytes(values)).hexdigest())
-        self.assertEqual(len(measure.EXPECTED), 8)
-        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 8)
+        self.assertEqual(len(measure.EXPECTED), 20)
+        self.assertEqual(len(set(name for name, _ in measure.EXPECTED)), 20)
 
     def test_fixture_hash_is_independent_and_same_source_not_rewritten(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -58,6 +76,10 @@ class RuntimeMeasurementTests(unittest.TestCase):
             expected.replace("squares 796928", "squares 796929"),
             expected.replace("threshold_shift 24\n", "threshold 24\n"),
             expected.replace("sum 4512\n", ""),
+            expected.replace("gray_code 4656", "gray_code 4657"),
+            expected.replace("gray_code 4656\n", ""),
+            expected.replace("variable_shift 271888\ngray_code 4656\n",
+                             "gray_code 4656\nvariable_shift 271888\n"),
             expected + "sum 4512\n", expected.replace("4512", "04512"),
         ]:
             self.assertFalse(measure.expected_program(sample(malformed)))

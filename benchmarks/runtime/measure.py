@@ -19,6 +19,18 @@ EXPECTED = (
     ("nibbles", 4872),
     ("division", 31312),
     ("adjacent_xor", 6285),
+    ("cubes", 166801104),
+    ("bit_union", 255),
+    ("low_bits", 288),
+    ("weighted", 882656),
+    ("continuation", 16),
+    ("clamp", 5008),
+    ("odd_sum", 2128),
+    ("sparse_mask", 262144),
+    ("reverse_bits", 7080),
+    ("popcount", 152),
+    ("variable_shift", 271888),
+    ("gray_code", 4656),
 )
 EXPECTED_OUTPUT = "".join(f"{name} {value}\n" for name, value in EXPECTED)
 INPUT_SHA256 = hashlib.sha256(bytes(VALUES)).hexdigest()
@@ -78,6 +90,90 @@ def adjacent_xor(values List[Int]) -> Int:
         previous = value
     return total
 
+def cubes(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value * value * value
+    return total
+
+def bit_union(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total = total | value
+    return total
+
+def low_bits(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value & 15
+    return total
+
+def weighted(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value * (value + 19)
+    return total
+
+def continuation(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if (value & 192) == 128:
+            total += 1
+    return total
+
+def clamp(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if value > 200:
+            total += 200
+        elif value < 32:
+            total += 32
+        else:
+            total += value
+    return total
+
+def odd_sum(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if (value & 1) == 1:
+            total += value
+    return total
+
+def sparse_mask(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        if (value & 31) == 0:
+            total += value * value
+    return total
+
+def reverse_bits(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        swapped := ((value >> 1) & 85) | ((value & 85) << 1)
+        swapped = ((swapped >> 2) & 51) | ((swapped & 51) << 2)
+        total += ((swapped & 15) << 4) | (swapped >> 4)
+    return total
+
+def popcount(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        packed := value - ((value >> 1) & 85)
+        packed = (packed & 51) + ((packed >> 2) & 51)
+        total += (packed + (packed >> 4)) & 15
+    return total
+
+def variable_shift(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value << (value & 7)
+    return total
+
+def gray_code(values List[Int]) -> Int:
+    total := 0
+    for value in values:
+        total += value ^ (value >> 1)
+    return total
+
 def main():
     values List[Int] := [""" + ", ".join(map(str, VALUES)) + """]
     print("sum", sum_values(values))
@@ -88,6 +184,18 @@ def main():
     print("nibbles", nibbles(values))
     print("division", division(values))
     print("adjacent_xor", adjacent_xor(values))
+    print("cubes", cubes(values))
+    print("bit_union", bit_union(values))
+    print("low_bits", low_bits(values))
+    print("weighted", weighted(values))
+    print("continuation", continuation(values))
+    print("clamp", clamp(values))
+    print("odd_sum", odd_sum(values))
+    print("sparse_mask", sparse_mask(values))
+    print("reverse_bits", reverse_bits(values))
+    print("popcount", popcount(values))
+    print("variable_shift", variable_shift(values))
+    print("gray_code", gray_code(values))
 """
 FILES = {"main.phos": SOURCE.encode("utf-8"),
          "phos.toml": b'name = "runtime_measurement"\n'}
@@ -225,11 +333,11 @@ def main(argv=None):
     with options.report.open("x", encoding="utf-8") as destination:
         report = {
             "schema": 1,
-            "workload": "scalar-list-int-eight-formulas",
+            "workload": "scalar-list-int-twenty-formulas",
             "input_count": len(VALUES), "input_sha256": INPUT_SHA256,
             "fixture_sha256": source_digest(), "expected_results": list(EXPECTED),
             "cold_means": "empty Phos cache, not cold OS page cache",
-            "program_timing_scope": "direct process wall time including startup, all eight formulas and output",
+            "program_timing_scope": "direct process wall time including startup, all twenty formulas and output",
             "samples": [], "complete": False,
         }
         try:
