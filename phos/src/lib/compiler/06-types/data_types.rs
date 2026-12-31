@@ -151,6 +151,7 @@ struct State<'a> {
     length_aliases: HashMap<String, String>,
     changed: HashSet<String>,
     ret: Option<String>,
+    wide_ret: Option<WideIntKind>,
     loops: usize,
     trial: bool,
     wide_signature_module: bool,
@@ -198,6 +199,11 @@ pub fn check<'a>(
                 file,
                 functions: &functions,
                 ret: f.ret.as_ref().and_then(|r| numeric(&r.ty)),
+                wide_ret: f
+                    .ret
+                    .as_ref()
+                    .filter(|r| r.attach.is_none())
+                    .and_then(|r| WideIntKind::from_type(&r.ty)),
                 types: HashMap::new(),
                 constants: program.constants.clone(),
                 trial: false,
@@ -507,7 +513,22 @@ impl State<'_> {
                     }
                 }
                 Stmt::Return { value: Some(e), .. } => {
-                    self.expr(e, self.ret.clone().as_deref())?;
+                    if let Expr::WideInt(kind, decimal, span) = e {
+                        let (negative, digits) = decimal
+                            .strip_prefix('-')
+                            .map_or((false, decimal.as_str()), |s| (true, s));
+                        if !self.wide_signature_module
+                            || self.wide_ret != Some(*kind)
+                            || kind.literal(digits, negative).as_ref() != Some(decimal)
+                        {
+                            return Err(self.error(
+                                *span,
+                                "Ungültige I256/U256- bis I4096/U4096-Literalrückgabe.",
+                            ));
+                        }
+                    } else {
+                        self.expr(e, self.ret.clone().as_deref())?;
+                    }
                 }
                 Stmt::ComptimeIf {
                     branches,

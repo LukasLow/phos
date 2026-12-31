@@ -2563,7 +2563,7 @@ impl Codegen {
         };
 
         // The standalone wide-signature validator proves an exact same-kind
-        // terminal identifier. Only a read-borrowed result needs an explicit
+        // terminal identifier or direct owned decimal literal. Only a read-borrowed result needs an explicit
         // independent owned materialization; no language-wide Copy/Clone rule.
         if r.attach.is_none()
             && WideIntKind::from_type(&r.ty).is_some()

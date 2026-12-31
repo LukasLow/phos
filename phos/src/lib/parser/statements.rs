@@ -165,6 +165,42 @@ impl Parser<'_> {
                 span: start,
             });
         }
+        let negative = self.check(&TokenKind::Minus);
+        let offset = usize::from(negative);
+        if let Some(kind) = self.wide_return
+            && matches!(
+                self.peek_n(offset).kind,
+                TokenKind::Int(_) | TokenKind::WideDecimal(_)
+            )
+            && matches!(
+                self.peek_n(offset + 1).kind,
+                TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
+            )
+        {
+            let value_start = self.peek().span;
+            if negative {
+                self.bump();
+            }
+            let token = self.bump();
+            let digits = match token.kind {
+                TokenKind::Int(value) => value.to_string(),
+                TokenKind::WideDecimal(value) => value,
+                _ => unreachable!("checked above"),
+            };
+            let span = value_start.merge(token.span);
+            let decimal = kind.literal(&digits, negative).ok_or_else(|| {
+                PhosError::new(
+                    self.file,
+                    span,
+                    format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
+                )
+            })?;
+            self.eat(&TokenKind::Newline);
+            return Ok(Stmt::Return {
+                value: Some(Expr::WideInt(kind, decimal, span)),
+                span: start.merge(span),
+            });
+        }
         let value = self.parse_stmt_expr()?;
         let end = value.span();
         let _ = self.eat(&TokenKind::Newline);

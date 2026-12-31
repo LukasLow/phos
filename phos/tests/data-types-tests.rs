@@ -434,7 +434,10 @@ fn standalone_wide_signatures_reject_unproven_callers_and_unsupported_contexts()
         "def show(value U256, second U8):\n    print(value, second)",
         "def show(value U256) -> U512:\n    return value",
         "def show(value U256) -> U256!read:\n    return value",
-        "def show(value U256) -> U256:\n    return 1",
+        "def show(value U256) -> U256:\n    return 1 + 2",
+        "def show(value U256) -> U256:\n    return (1)",
+        "def show(value U256) -> U256:\n    if true:\n        return 1",
+        "def show() -> U256:\n    return 1",
         "def show(value U256) -> U256:\n    other U512 := 1\n    return other",
         "def show(value U256) -> U256:\n    print(value)",
         "def show(value U256):\n    value = 1",
@@ -1105,4 +1108,126 @@ def main():
         );
         p.rejects(&source, "Indexgrenze");
     }
+}
+
+#[test]
+fn standalone_wide_signatures_return_canonical_owned_literals_for_all_widths() {
+    let p = Project::new();
+    let mut cases = vec![(
+        "256",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    )];
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [bits, min, max, unsigned_max, ..] = fields.as_slice() else {
+            panic!("Invalid golden fixture")
+        };
+        cases.push((bits, min, max, unsigned_max));
+    }
+    for (bits, minimum, maximum, unsigned_max) in cases {
+        let mut source = String::new();
+        let mut body = String::from("def main():\n");
+        let mut expected = String::new();
+        let mut returns = Vec::new();
+        for (name, ty, literal, canonical, attach) in [
+            ("minimum", format!("I{bits}"), minimum, minimum, "!read"),
+            ("maximum", format!("I{bits}"), maximum, maximum, ""),
+            (
+                "unsigned_max",
+                format!("U{bits}"),
+                unsigned_max,
+                unsigned_max,
+                "!read",
+            ),
+            ("signed_zero", format!("I{bits}"), "-0", "0", ""),
+            ("signed_one", format!("I{bits}"), "-1", "-1", "!read"),
+            ("unsigned_zero", format!("U{bits}"), "0", "0", ""),
+            ("leading_zeros", format!("U{bits}"), "00001", "1", "!read"),
+        ] {
+            source.push_str(&format!(
+                "def return_{name}(value {ty}{attach}) -> {ty}:\n    print(value)\n    return {literal}\n\n"
+            ));
+            body.push_str(&format!(
+                "    original_{name} {ty} := 7\n    saved_{name} {ty} := return_{name}(original_{name})\n    print(original_{name}, saved_{name})\n"
+            ));
+            expected.push_str(&format!("7\n7 {canonical}\n"));
+            returns.push((ty, canonical));
+        }
+        source.push_str(&body);
+        p.both(&source, &expected);
+        for prod in [false, true] {
+            let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+            for (ty, canonical) in &returns {
+                assert!(
+                    generated.contains(&format!(
+                        "return phos_runtime::prelude::{ty}::from_decimal(\"{canonical}\");"
+                    )),
+                    "{ty} {generated}"
+                );
+            }
+            assert!(!generated.contains("return (*value).clone();"));
+        }
+    }
+}
+
+#[test]
+fn standalone_wide_literal_returns_reject_adjacent_bounds_before_lowering() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    let mut cases = vec![(
+        "256",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819969",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+    )];
+    for line in WIDE_FIXED_VECTORS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        let [bits, _, _, _, below, above, above_unsigned, ..] = fields.as_slice() else {
+            panic!("Invalid golden fixture")
+        };
+        cases.push((bits, below, above, above_unsigned));
+    }
+    for (bits, below, above, above_unsigned) in cases {
+        for (ty, literal) in [
+            (format!("I{bits}"), below),
+            (format!("I{bits}"), above),
+            (format!("U{bits}"), above_unsigned),
+            (format!("U{bits}"), "-0"),
+            (format!("U{bits}"), "-1"),
+        ] {
+            let source = format!(
+                "def unused(value {ty}) -> {ty}:\n    return {literal}\n\ndef main():\n    print(0)\n"
+            );
+            fs::write(&path, &source).unwrap();
+            for profile in ["dev", "prod"] {
+                let ctx = BuildContext::for_host(profile);
+                for error in [
+                    p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                    p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+                ] {
+                    let CompileError::Frontend(text) = error else {
+                        panic!("expected frontend error: {profile} {source}")
+                    };
+                    assert!(
+                        text.contains(&format!("Ganzzahl außerhalb des {ty}-Bereichs."))
+                            && text.contains("main.phos:2:"),
+                        "{profile}: {text}"
+                    );
+                }
+            }
+        }
+    }
+    p.both(
+        "def small() -> I8:\n    return -1\n\ndef main():\n    print(small())\n",
+        "-1\n",
+    );
 }

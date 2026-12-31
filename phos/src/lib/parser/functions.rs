@@ -132,11 +132,20 @@ impl Parser<'_> {
         let prev_foreign = self.current_foreign;
         self.current_foreign = foreign;
         let previous_wide = self.wide_locals;
+        let previous_return = self.wide_return;
+        self.wide_return = if ordinary && !params.is_empty() {
+            ret.as_ref()
+                .filter(|r| r.attach.is_none())
+                .and_then(|r| WideIntKind::from_type(&r.ty))
+        } else {
+            None
+        };
         self.wide_locals =
             (ordinary && ((params.is_empty() && ret.is_none()) || wide_signature)).then_some(0);
         let body = self.parse_block()?;
         let wide_count = self.wide_locals.unwrap_or(0);
         self.wide_locals = previous_wide;
+        self.wide_return = previous_return;
         self.current_foreign = prev_foreign;
         // Preserve the established literal-only count validation per actual
         // function, without trying to recover parser identity from remapped

@@ -58,7 +58,8 @@ freien Funktionen sind direkte positionale Aufrufe mit exakt gleichem breitem
 Typ verfügbar. Sowohl `value U256` als auch `value U256!read` sind unveränderliche
 Ausleihen. Alle Parameter einer solchen Signatur haben denselben breiten Typ;
 weitere Funktionen im Modul sind parameterlos und ohne Rückgabewert. Eine
-Rückgabe eines bekannten Bezeichners desselben Typs ist ein eigenständiger
+Rückgabe eines bekannten Bezeichners desselben Typs oder eines unmittelbar
+typisierten Dezimalliterals als letzte Anweisung ist ein eigenständiger
 Wert, der direkt in einer explizit typisierten lokalen Bindung aufgenommen wird. Das Modul darf
 zunächst weder Importe enthalten noch selbst importiert werden, und enthält
 keine weiteren Deklarations-, API-, Test- oder Kompilierzeitblöcke. Der Aufruf

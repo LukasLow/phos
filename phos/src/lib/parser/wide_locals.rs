@@ -464,6 +464,21 @@ fn validate_signature_body(
                 }
                 returned = true;
             }
+            Stmt::Return {
+                value: Some(Expr::WideInt(kind, decimal, span)),
+                ..
+            } if result.is_some() => {
+                let (negative, digits) = decimal
+                    .strip_prefix('-')
+                    .map_or((false, decimal.as_str()), |s| (true, s));
+                if Some(*kind) != result
+                    || kind.literal(digits, negative).as_ref() != Some(decimal)
+                    || index + 1 != f.body.len()
+                {
+                    return Err(error(*span));
+                }
+                returned = true;
+            }
             _ => return Err(error(statement_span(statement))),
         }
     }
