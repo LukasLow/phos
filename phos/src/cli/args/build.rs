@@ -1,10 +1,11 @@
 use super::target::Target;
+use super::target_selection;
 use phos::cache::format_bytes;
 use phos::comptime::NativeLto;
 use phos::driver::{BuildStats, CompileError, Driver};
 use std::path::Path;
 
-pub const SKILL: &str = r##"phos build [datei.phos|--file PFAD|projekt[:modul]|.] [-p profil] [--lto off|thin] [-o pfad] [--timings]
+pub const SKILL: &str = r##"phos build [datei.phos|--file PFAD|projekt[:modul]|.] [-p profil] [Zielauswahl] [--lto off|thin] [-o pfad] [--timings] | phos build --list-targets
 Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
 Importierte Module behalten die Endung .phos.
 
@@ -26,9 +27,19 @@ Prod-Zielen verwenden build und run standardmäßig ThinLTO. --lto thin wählt
 denselben Cacheeintrag wie der Standard. --lto off deaktiviert die Optimierung
 zur Linkzeit. Optimierungsstufe 3 und Überlaufprüfungen bleiben aktiv.
 Bibliotheksziele und andere Profile akzeptieren keine explizite --lto-Option.
+Zielauswahl: --target TRIPLE oder --linux/--darwin/--macos/--windows,
+--amd64/--x86_64/--arm64/--aarch64 und optional --musl; --wasm bezeichnet
+WASI Preview 1. Nur der übereinstimmende native Host ist nutzbar.
+Andere Ziele einschließlich WASM werden ohne Host-Fallback abgelehnt.
+Mit phos build --list-targets siehst du die lokale Zielübersicht.
+
 Zu den Phasenzeiten siehe phos skill check."##;
 
 pub fn run(args: &[String]) -> Result<(), CompileError> {
+    if args == ["--list-targets"] {
+        target_selection::list();
+        return Ok(());
+    }
     let target = Target::parse("build", args)?;
     let ctx = target.context("build")?;
     let (artifact, stats) = Driver::new()?

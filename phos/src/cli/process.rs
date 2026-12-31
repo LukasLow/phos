@@ -7,10 +7,12 @@ pub fn run() -> ExitCode {
     let mut timings_index = None;
     if let Some(cmd) = args.first()
         && matches!(cmd.as_str(), "check" | "build" | "test")
+        && !(matches!(cmd.as_str(), "check" | "build")
+            && args.iter().any(|arg| arg == "--list-targets"))
     {
         let mut tokens = args.iter().enumerate().skip(1);
         while let Some((index, arg)) = tokens.next() {
-            if (cmd != "test" && matches!(arg.as_str(), "-p" | "--file"))
+            if (cmd != "test" && matches!(arg.as_str(), "-p" | "--file" | "--target"))
                 || (cmd == "build" && matches!(arg.as_str(), "-o" | "--lto"))
                 || (cmd == "test" && args::test::takes_filter_value(arg))
             {
