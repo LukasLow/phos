@@ -119,7 +119,7 @@ pub struct CheckOutput {
 #[derive(Debug, Clone)]
 struct VarInfo {
     span: Span,
-    explicit_binding: bool,
+    definition_span: Option<Span>,
     is_const: bool,
     is_read_borrowed: bool,
     is_mut_borrow: bool,
@@ -190,6 +190,7 @@ fn ordinary_definition_program(program: &Program) -> bool {
             && f.params.iter().all(|p| {
                 !p.is_self
                     && p.attach.is_none()
+                    && !functions.contains(p.name.as_str())
                     && p.ty.as_ref().is_some_and(ordinary_definition_type)
             })
             && f.ret
@@ -211,7 +212,7 @@ fn ordinary_definition_program(program: &Program) -> bool {
     })
 }
 
-/// Opt-in, bounded evidence for ordinary explicit local binding reads.
+/// Opt-in, bounded evidence for ordinary explicit local and parameter reads.
 /// Unsupported syntax, a binding-check error or overflow yields no evidence.
 /// This is not a full type check, reference index or general name resolver.
 pub fn local_definitions(program: &Program, file: &str) -> Option<Vec<LocalDefinition>> {
@@ -407,7 +408,7 @@ impl<'a> Checker<'a> {
                     c.name.clone(),
                     VarInfo {
                         span: c.name_span,
-                        explicit_binding: false,
+                        definition_span: None,
                         is_const: true,
                         is_read_borrowed: false,
                         is_mut_borrow: false,
@@ -821,7 +822,7 @@ impl<'a> Checker<'a> {
                     "self".to_string(),
                     VarInfo {
                         span: p.span,
-                        explicit_binding: false,
+                        definition_span: None,
                         is_const: false,
                         is_read_borrowed,
                         is_mut_borrow: p.attach == Some(AttachKind::Mut),
@@ -839,7 +840,9 @@ impl<'a> Checker<'a> {
                         p.name.clone(),
                         VarInfo {
                             span: p.span,
-                            explicit_binding: false,
+                            definition_span: p
+                                .name_span
+                                .filter(|_| is_lower_name(&p.name) && !p.name.starts_with("__")),
                             is_const: false,
                             is_read_borrowed,
                             is_mut_borrow: p.attach == Some(AttachKind::Mut),
@@ -865,7 +868,7 @@ impl<'a> Checker<'a> {
             name.to_owned(),
             VarInfo {
                 span,
-                explicit_binding: false,
+                definition_span: None,
                 is_const: false,
                 is_read_borrowed: false,
                 is_mut_borrow: false,
@@ -983,7 +986,7 @@ impl<'a> Checker<'a> {
                     name.clone(),
                     VarInfo {
                         span: *name_span,
-                        explicit_binding: true,
+                        definition_span: Some(*name_span),
                         is_const,
                         is_read_borrowed: false,
                         is_mut_borrow: false,
@@ -1080,7 +1083,7 @@ impl<'a> Checker<'a> {
                             var.clone(),
                             VarInfo {
                                 span: *var_span,
-                                explicit_binding: false,
+                                definition_span: None,
                                 is_const: false,
                                 is_read_borrowed: false,
                                 is_mut_borrow: false,
@@ -1152,7 +1155,7 @@ impl<'a> Checker<'a> {
                     name.clone(),
                     VarInfo {
                         span: *span,
-                        explicit_binding: false,
+                        definition_span: None,
                         is_const: false,
                         is_read_borrowed: false,
                         is_mut_borrow,
@@ -1356,8 +1359,7 @@ impl<'a> Checker<'a> {
                 if self.local_definitions.is_some()
                     && let Some(declaration_span) = self
                         .lookup(name)
-                        .filter(|binding| binding.explicit_binding)
-                        .map(|binding| binding.span)
+                        .and_then(|binding| binding.definition_span)
                     && let Some(facts) = self.local_definitions.as_mut()
                 {
                     if facts.len() == MAX_LOCAL_DEFINITIONS {

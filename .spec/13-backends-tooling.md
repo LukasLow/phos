@@ -124,9 +124,18 @@ typisierten Konstanten liegt. Das ist Syntaxinformation, keine Typprüfung
 oder Auflösung von Benutzungsstellen. Ungültige, nicht kohärente oder
 nicht eindeutig auflösbare Positionen sowie mehrzeilige oder über 4 KiB lange
 Deklarationen erhalten keine Antwortinformation. Nur Clients, die ausdrücklich
-Klartextformat angeben, erhalten eine Hover-Fähigkeit und Inhalte. Paketauflösung, semantische und
-dokumentübergreifende Navigation sowie weitergehende projektweite Analyse
-sind noch offen.
+Klartextformat angeben, erhalten eine Hover-Fähigkeit und Inhalte.
+Bei ausdrücklich angegebener logischer Wurzel liefert `definition` die exakte
+Namensposition einer gelesenen gewöhnlichen lokalen `:=`-Bindung oder
+formal deklarierten Parameterbindung im selben kohärenten geöffneten Puffer.
+Dazu muss dessen logische Datei unter den beobachteten Puffern eindeutig sein.
+Der Bindungsprüfer sammelt höchstens 128 positive Nachweise für gewöhnliche
+importfreie Module mit geradlinigen freien Funktionen, einfachen skalaren
+Typen, Bindungen und Rückgaben. Nicht unterstützte Syntax, Prüfungsfehler,
+fehlende exakte Namensbereiche und Überschreitung der Grenze ergeben keinen
+Treffer. Dies ist keine vollständige Typprüfung. Aufruf-, Feld-, Zuweisungs-,
+dokumentübergreifende Navigation, Paketauflösung und weitergehende projektweite
+Analyse sind noch offen.
 
 ## Weitere Entwicklung
 

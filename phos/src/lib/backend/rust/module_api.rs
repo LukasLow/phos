@@ -613,6 +613,7 @@ mod tests {
         );
         let param = Param {
             name: "button".into(),
+            name_span: None,
             is_self: false,
             ty: Some(TypeExpr::Named {
                 path: vec!["Button".into()],

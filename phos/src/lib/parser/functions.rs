@@ -49,6 +49,7 @@ impl Parser<'_> {
                 let span = attach_opt.map(|(_, s)| sspan.merge(s)).unwrap_or(sspan);
                 params.push(Param {
                     name: "self".to_string(),
+                    name_span: Some(sspan),
                     is_self: true,
                     ty: None,
                     attach: attach_opt.map(|(k, _)| k),
@@ -61,6 +62,7 @@ impl Parser<'_> {
                 let end = attach_opt.map(|(_, s)| s).unwrap_or_else(|| ty.span());
                 params.push(Param {
                     name: pname,
+                    name_span: Some(pspan),
                     is_self: false,
                     ty: Some(ty),
                     attach: attach_opt.map(|(k, _)| k),

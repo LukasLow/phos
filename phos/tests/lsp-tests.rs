@@ -1108,6 +1108,7 @@ fn lsp_definition_uses_checker_scope_and_coherent_rooted_buffer() {
         (14, 3, 4, 9),
         (15, 6, 4, 9),
         (16, 9, 4, 8),
+        (18, 1, 11, 15),
         (26, 2, 4, 9),
         (27, 2, 4, 14),
         (28, 2, 4, 14),
@@ -1136,7 +1137,7 @@ fn lsp_definition_uses_checker_scope_and_coherent_rooted_buffer() {
         }
     }
     for id in [
-        10, 13, 17, 18, 19, 20, 21, 22, 23, 24, 25, 29, 31, 32, 33, 34, 35, 37,
+        10, 13, 17, 19, 20, 21, 22, 23, 24, 25, 29, 31, 32, 33, 34, 35, 37,
     ] {
         assert!(
             matches!(reply(id).get("result"), Some(JsonValue::Null)),
@@ -1231,4 +1232,83 @@ fn lsp_definition_never_substitutes_disk_or_unopened_sources() {
         std::fs::read_to_string(project.0.join("main.phos")).unwrap(),
         "def choose() -> Int:\n    disk_value := 1\n    return disk_value\n"
     );
+}
+
+#[test]
+fn lsp_parameter_definition_returns_exact_distinct_name_ranges() {
+    let project = Project::new("lsp-parameter-definition");
+    let root = "file:///virtual/work";
+    let uri = "file:///virtual/work/params.phos";
+    let source = concat!(
+        "# item decoy\r\n",
+        "def choose(item Str) -> Bool:\r\n",
+        "    return \"😀\" == item\r\n",
+        "def sibling(item Int) -> Int:\r\n",
+        "    return item\r\n",
+    );
+    let newer = "def choose(other Int) -> Int:\n    return other\n";
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            definition_request(10, uri, 2, 19),
+            definition_request(11, uri, 2, 22),
+            definition_request(12, uri, 2, 23),
+            definition_request(13, uri, 2, 13),
+            definition_request(14, uri, 4, 11),
+            definition_request(15, uri, 1, 11),
+            definition_request(16, uri, 0, 2),
+            changed(
+                uri,
+                "2",
+                r#"[{"range":{"start":{"line":2,"character":13},"end":{"line":2,"character":13}},"text":"x"}]"#,
+            ),
+            definition_request(17, uri, 2, 19),
+            replaced(uri, 1, source),
+            definition_request(18, uri, 2, 19),
+            replaced(uri, 3, newer),
+            definition_request(19, uri, 1, 11),
+            closed(uri),
+            definition_request(20, uri, 1, 11),
+        ],
+    );
+    let reply = |id| {
+        let matches: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        matches[0].get("result").unwrap()
+    };
+    for (id, line, start, end) in [
+        (10, 1, 11, 15),
+        (11, 1, 11, 15),
+        (14, 3, 12, 16),
+        (19, 0, 11, 16),
+    ] {
+        let result = reply(id);
+        assert_eq!(result.get("uri").and_then(JsonValue::as_str), Some(uri));
+        let range = result.get("range").unwrap();
+        for (key, character) in [("start", start), ("end", end)] {
+            let position = range.get(key).unwrap();
+            assert_eq!(
+                position.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                position.get("character").and_then(JsonValue::as_u64),
+                Some(character),
+                "{id}"
+            );
+        }
+    }
+    for id in [12, 13, 15, 16, 17, 18, 20] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
 }

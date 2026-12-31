@@ -37,6 +37,9 @@ impl FnDecl {
 #[derive(Debug, Clone)]
 pub struct Param {
     pub name: String,
+    /// Exact declaration-name token, present only for parsed parameters.
+    /// Synthetic signatures have no source declaration.
+    pub name_span: Option<Span>,
     pub is_self: bool,
     pub ty: Option<TypeExpr>,
     pub attach: Option<AttachKind>,
