@@ -1120,3 +1120,132 @@ fn collection_return_context_does_not_leak_into_other_return_shapes() {
         }
     }
 }
+
+#[test]
+fn literal_shifts_respect_explicit_direct_local_collection_parameters() {
+    let p = Project::new();
+    for (ty, value, token) in [
+        ("List[U8]", "[1 << 8]", "8"),
+        ("List[U8]", "[1 >> 8]", "8"),
+        ("List[U8]", "[1 >> -1]", "-1"),
+        ("List[U8]", "[(1 << 8) | 1]", "8"),
+        ("List[List[U8]]", "[[1 << 8]]", "8"),
+        ("List[U128]", "[1 << 128]", "128"),
+        ("Map[U8,U128]", "{1 << 8: 1}", "8"),
+        ("Map[U128,U8]", "{1: 1 >> 8}", "8"),
+        ("Map[U128,U8]", "{1 << 128: 1}", "128"),
+        ("Map[Str,List[U8]]", "{\"key\": [1 << 8]}", "8"),
+        ("List[Map[U8,U128]]", "[{1 << 8: 1}]", "8"),
+        ("Map[Str,Map[U128,U8]]", "{\"key\": {1: 1 << 8}}", "8"),
+    ] {
+        for caller in ["unused", "main"] {
+            let suffix = if caller == "main" {
+                ""
+            } else {
+                "\ndef main():\n    print(0)\n"
+            };
+            rejects_literal_shift(
+                &p,
+                &format!(
+                    "def accept(values {ty}):\n    print(len(values))\n\ndef {caller}():\n    accept({value})\n{suffix}"
+                ),
+                5,
+                token,
+            );
+        }
+    }
+    rejects_literal_shift(
+        &p,
+        "def accept(wide List[U128], narrow Map[U8,U8]):\n    print(len(wide), len(narrow))\n\ndef main():\n    accept([1 << 127], {1 << 8: 1})\n",
+        5,
+        "8",
+    );
+    p.both(r#"def narrow(values List[U8]):
+    print(values)
+
+def wide(values List[U128]):
+    print(values)
+
+def nested(values List[List[U8]]):
+    print(values)
+
+def pairs(values Map[U8,U128]):
+    for key, value in values:
+        print(key, value)
+
+def wide_pairs(values Map[U128,U8]):
+    for key, value in values:
+        print(key, value)
+
+def mixed(values Map[Str,List[U8]]):
+    for key, value in values:
+        print(key, value)
+
+def both(first List[U8], second List[U128]):
+    print(first, second)
+
+def main():
+    narrow([1 << 7, 128 >> 7])
+    wide([1 << 127, 170141183460469231731687303715884105728 >> 127])
+    nested([[1 << 7], [128 >> 7]])
+    pairs({1 << 7: 1 << 127})
+    wide_pairs({1 << 127: 128 >> 7})
+    mixed({"key":[1 << 7]})
+    both([1 << 7], [1 << 127])
+    narrow([])
+"#,
+"[128, 1]\n[170141183460469231731687303715884105728, 1]\n[[128], [1]]\n128 170141183460469231731687303715884105728\n170141183460469231731687303715884105728 1\nkey [128]\n[128] [170141183460469231731687303715884105728]\n[]\n");
+}
+
+#[test]
+fn collection_parameter_width_does_not_leak_into_indirect_or_generic_calls() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("helper.phos"),
+        "def accept(values List[U128]) -> Int:\n    print(values)\n    return len(values)\n",
+    )
+    .unwrap();
+    p.both(r#"import .helper
+
+def accept(values List[U8]) -> Int:
+    return len(values)
+
+def wide(values List[U128]) -> Int:
+    print(values)
+    return len(values)
+
+def invoke(accept def(List[U128]) -> Int) -> Int:
+    return accept([1 << 127])
+
+def len(values List[U8]) -> Int:
+    return 17
+
+def generic[Item](values List[Item]) -> Int:
+    return len(values)
+
+def main():
+    print(invoke(wide))
+    print(helper:accept([1 << 127]))
+    print(len([1 << 8]), generic([1 << 8]))
+"#, "[170141183460469231731687303715884105728]\n1\n[170141183460469231731687303715884105728]\n1\n1 1\n");
+}
+
+#[test]
+fn opaque_collection_argument_operands_keep_runtime_shift_guard() {
+    let p = Project::new();
+    for (ty, value) in [
+        ("List[U8]", "[small_value() << 128]"),
+        ("Map[U8,U8]", "{small_value() << 128: 1}"),
+        ("Map[U8,U8]", "{1: small_value() << 128}"),
+    ] {
+        let source = format!(
+            "def small_value() -> U8:\n    print(\"left\")\n    return 1\n\ndef accept(values {ty}):\n    print(len(values))\n\ndef main():\n    accept({value})\n    print(\"after\")\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "left\n");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Ungültiger Shift-Abstand"));
+        }
+    }
+}

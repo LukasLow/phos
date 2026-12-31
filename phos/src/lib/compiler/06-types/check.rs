@@ -416,8 +416,7 @@ pub fn check_module(
                         if p.is_self || p.attach.is_some() {
                             None
                         } else {
-                            p.ty.as_ref()
-                                .and_then(crate::data_types_check::declared_integer_width)
+                            p.ty.as_ref().and_then(DirectShiftParameter::from_type)
                         }
                     })
                     .collect::<Vec<_>>()
@@ -1211,6 +1210,30 @@ enum IfBranchType {
     Unknown,
 }
 
+fn explicit_native_collection(ty: &TypeExpr) -> bool {
+    matches!(ty, TypeExpr::Named { path, args, .. }
+        if matches!(path.as_slice(), [name]
+            if (matches!(name.as_str(), "List" | "list") && args.len() == 1)
+            || (matches!(name.as_str(), "Map" | "map") && args.len() == 2)))
+}
+
+enum DirectShiftParameter {
+    Scalar(u32),
+    Collection(TypeExpr),
+}
+
+impl DirectShiftParameter {
+    fn from_type(ty: &TypeExpr) -> Option<Self> {
+        if let Some(width) = crate::data_types_check::declared_integer_width(ty) {
+            Some(Self::Scalar(width))
+        } else if explicit_native_collection(ty) {
+            Some(Self::Collection(ty.clone()))
+        } else {
+            None
+        }
+    }
+}
+
 struct BodyChecker<'a> {
     mod_name: &'a str,
     hl_file: &'a str,
@@ -1222,7 +1245,7 @@ struct BodyChecker<'a> {
     // Track explicit integer declarations separately, including unknown
     // shadowing bindings that must hide outer widths.
     declared_shift_widths: Vec<HashMap<String, Option<u32>>>,
-    direct_shift_signatures: &'a HashMap<String, Option<Vec<Option<u32>>>>,
+    direct_shift_signatures: &'a HashMap<String, Option<Vec<Option<DirectShiftParameter>>>>,
     // Object-field assignment targets are not lexical identifiers.
     in_object_entries: bool,
     in_with_entries: bool,
@@ -1442,19 +1465,25 @@ impl<'a> BodyChecker<'a> {
         {
             return Ok(());
         }
-        let Some(Some(widths)) = self.direct_shift_signatures.get(name) else {
+        let Some(Some(parameters)) = self.direct_shift_signatures.get(name) else {
             return Ok(());
         };
         // Ordinary free-function lowering supports only positional arguments;
         // named constructor fields, unknown arity and callbacks are excluded.
-        if widths.len() != args.len() || args.iter().any(|arg| arg.name.is_some()) {
+        if parameters.len() != args.len() || args.iter().any(|arg| arg.name.is_some()) {
             return Ok(());
         }
-        for (arg, width) in args.iter().zip(widths) {
-            if let Some(width) = width
-                && crate::data_types_check::integer_literal_tree(&arg.value)
-            {
-                self.check_shift_context(&arg.value, *width)?;
+        for (arg, parameter) in args.iter().zip(parameters) {
+            match parameter {
+                Some(DirectShiftParameter::Scalar(width))
+                    if crate::data_types_check::integer_literal_tree(&arg.value) =>
+                {
+                    self.check_shift_context(&arg.value, *width)?;
+                }
+                Some(DirectShiftParameter::Collection(ty)) => {
+                    self.check_explicit_collection_literal_shift_context(&arg.value, ty)?;
+                }
+                _ => {}
             }
         }
         Ok(())
@@ -1589,10 +1618,7 @@ impl<'a> BodyChecker<'a> {
                     && f.foreign.is_none()
                     && f.generics.is_empty()
                     && ret.attach.is_none()
-                    && matches!(&ret.ty, TypeExpr::Named { path, args, .. }
-                    if matches!(path.as_slice(), [name]
-                        if (matches!(name.as_str(), "List" | "list") && args.len() == 1)
-                        || (matches!(name.as_str(), "Map" | "map") && args.len() == 2)))
+                    && explicit_native_collection(&ret.ty)
             })
             .map(|ret| &ret.ty);
         for stmt in &mut f.body {
