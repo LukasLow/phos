@@ -40,62 +40,37 @@ fn manifest(version: &str) -> String {
     format!("[package]\nname='app'\nversion='1.2.3'\nphos='{version}'\n")
 }
 
-fn bin_name() -> &'static str {
-    if cfg!(windows) { "phos.exe" } else { "phos" }
-}
-
-fn write_candidate(path: &Path) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    // Deliberately inert bytes, not a compiler or script. A version probe
-    // or execution would fail; successful lookup is only path inspection.
-    fs::write(path, b"not an executable program\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    }
-}
-
 #[test]
-fn toolchain_resolves_current_and_local_candidate_without_side_effects() {
-    let p = Project::new("toolchain-local");
+fn toolchain_displays_only_the_declared_version_without_side_effects() {
+    let p = Project::new("toolchain-version");
     let store = p.0.join("versions");
-    let candidate = store.join(OTHER).join("bin").join(bin_name());
     p.write("a/phos.toml", &manifest(BASE));
     p.write("a/sub/main.phos", "def main():\n    print(1)\n");
     p.write("b/phos.toml", &manifest(OTHER));
     p.write("b/main.phos", "def main():\n    print(2)\n");
     let before = success(command(&p, &["--version"], Some(&store)));
-    let current = success(command(
-        &p,
-        &["toolchain", "resolve", "a/sub/main.phos"],
-        Some(&store),
-    ));
+    // Neither a matching nor a different declared version is a compiler path.
     assert_eq!(
-        Path::new(current.trim_end()).canonicalize().unwrap(),
-        Path::new(env!("CARGO_BIN_EXE_phos"))
-            .canonicalize()
-            .unwrap()
+        success(command(
+            &p,
+            &["toolchain", "version", "a/sub/main.phos"],
+            Some(&store)
+        )),
+        format!("{BASE}\n")
     );
-    let missing = failure(command(
-        &p,
-        &["toolchain", "resolve", "b/main.phos"],
-        Some(&store),
-    ));
-    assert!(missing.contains(OTHER) && missing.contains("phos.toml"));
-    assert!(!store.exists());
-    write_candidate(&candidate);
-    let found = success(command(
-        &p,
-        &["toolchain", "resolve", "b/main.phos"],
-        Some(&store),
-    ));
-    assert_eq!(Path::new(found.trim_end()), candidate);
     assert_eq!(
-        success(command(&p, &["toolchain", "resolve", "a"], Some(&store))),
-        current
+        success(command(
+            &p,
+            &["toolchain", "version", "b/main.phos"],
+            Some(&store)
+        )),
+        format!("{OTHER}\n")
     );
-    assert_eq!(success(command(&p, &["--version"], Some(&store))), before);
+    assert_eq!(
+        success(command(&p, &["toolchain", "version", "a"], None)),
+        format!("{BASE}\n")
+    );
+    assert_eq!(success(command(&p, &["--version"], None)), before);
     assert_eq!(
         fs::read_to_string(p.0.join("a/phos.toml")).unwrap(),
         manifest(BASE)
@@ -104,10 +79,16 @@ fn toolchain_resolves_current_and_local_candidate_without_side_effects() {
         fs::read_to_string(p.0.join("b/phos.toml")).unwrap(),
         manifest(OTHER)
     );
+    // The obsolete environment setting has no effect, even if not a directory.
     assert_eq!(
-        fs::read(&candidate).unwrap(),
-        b"not an executable program\n"
+        success(command(
+            &p,
+            &["toolchain", "version", "b"],
+            Some(Path::new("invalid/../versions"))
+        )),
+        format!("{OTHER}\n")
     );
+    assert!(!store.exists());
     assert!(!p.0.join("home").exists());
 }
 
@@ -115,23 +96,16 @@ fn toolchain_resolves_current_and_local_candidate_without_side_effects() {
 fn toolchain_hint_is_optional_and_does_not_change_builds() {
     let p = Project::new("toolchain-compatible");
     p.write("main.phos", "def main():\n    print(7)\n");
-    let unpinned = failure(command(&p, &["toolchain", "resolve"], None));
+    let unpinned = failure(command(&p, &["toolchain", "version"], None));
     assert!(unpinned.contains("[package].phos"));
     assert!(!p.0.join("home").exists());
     assert_eq!(success(command(&p, &["run", "main.phos"], None)), "7\n");
     p.write("phos.toml", &manifest(OTHER));
-    let candidate =
-        p.0.join("home/versions")
-            .join(OTHER)
-            .join("bin")
-            .join(bin_name());
-    write_candidate(&candidate);
     assert_eq!(
-        Path::new(success(command(&p, &["toolchain", "resolve"], None)).trim_end()),
-        candidate
+        success(command(&p, &["toolchain", "version"], None)),
+        format!("{OTHER}\n")
     );
-    // An ordinary run keeps the running compiler; the inert file is never
-    // dispatched to, even though its declared version differs.
+    // An ordinary run keeps the running compiler even with a different hint.
     assert_eq!(success(command(&p, &["run", "main.phos"], None)), "7\n");
     fs::remove_file(p.0.join("phos.toml")).unwrap();
     assert_eq!(success(command(&p, &["run", "main.phos"], None)), "7\n");
@@ -164,7 +138,7 @@ fn toolchain_rejects_missing_ambiguous_or_malformed_nearest_hint() {
         p.write("nested/phos.toml", &body);
         let error = failure(command(
             &p,
-            &["toolchain", "resolve", "nested/main.phos"],
+            &["toolchain", "version", "nested/main.phos"],
             Some(&store),
         ));
         assert!(
@@ -174,22 +148,16 @@ fn toolchain_rejects_missing_ambiguous_or_malformed_nearest_hint() {
         assert_eq!(fs::read_to_string(&nested).unwrap(), body);
     }
     p.write("nested/phos.toml", &manifest(OTHER));
-    for invalid in [Path::new("relative"), &p.0.join("a/../versions")] {
-        assert!(
-            failure(command(
-                &p,
-                &["toolchain", "resolve", "nested"],
-                Some(invalid)
-            ))
-            .contains("PHOS_VERSIONS")
-        );
-    }
+    assert_eq!(
+        success(command(&p, &["toolchain", "version", "nested"], None)),
+        format!("{OTHER}\n")
+    );
     p.write(
         "nested/phos.toml",
         &format!("{}[deps]\nphos={{ path = '../unused' }}\n", manifest(BASE)),
     );
     assert!(
-        command(&p, &["toolchain", "resolve", "nested"], Some(&store))
+        command(&p, &["toolchain", "version", "nested"], Some(&store))
             .status
             .success()
     );
@@ -199,61 +167,16 @@ fn toolchain_rejects_missing_ambiguous_or_malformed_nearest_hint() {
 
 #[cfg(unix)]
 #[test]
-fn toolchain_rejects_links_and_non_executable_candidates() {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+fn toolchain_rejects_a_linked_nearest_manifest() {
+    use std::os::unix::fs::symlink;
     let p = Project::new("toolchain-no-links");
-    let store = p.0.join("versions");
-    let candidate = store.join(OTHER).join("bin").join(bin_name());
-    p.write("phos.toml", &manifest(OTHER));
-    write_candidate(&candidate);
-    fs::set_permissions(&candidate, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(
-        failure(command(&p, &["toolchain", "resolve"], Some(&store))).contains("Ausführungsbits")
-    );
-    fs::remove_file(&candidate).unwrap();
-    let real = p.0.join("real");
-    write_candidate(&real);
-    symlink(&real, &candidate).unwrap();
-    assert!(failure(command(&p, &["toolchain", "resolve"], Some(&store))).contains("kein Symlink"));
-    fs::remove_file(&candidate).unwrap();
-    fs::remove_dir(candidate.parent().unwrap()).unwrap();
-    let outside = p.0.join("outside");
-    write_candidate(&outside.join(bin_name()));
-    symlink(&outside, candidate.parent().unwrap()).unwrap();
-    assert!(failure(command(&p, &["toolchain", "resolve"], Some(&store))).contains("kein Symlink"));
-    fs::remove_file(candidate.parent().unwrap()).unwrap();
-    write_candidate(&candidate);
-    let linked = p.0.join("linked");
-    symlink(&store, &linked).unwrap();
-    for suffix in ["", "/", "/."] {
-        let path = format!("{}{suffix}", linked.display());
-        assert!(
-            failure(command(
-                &p,
-                &["toolchain", "resolve"],
-                Some(Path::new(&path))
-            ))
-            .contains("kein Symlink")
-        );
-        let path = format!("{}{suffix}", store.display());
-        assert_eq!(
-            Path::new(
-                success(command(
-                    &p,
-                    &["toolchain", "resolve"],
-                    Some(Path::new(&path))
-                ))
-                .trim_end()
-            ),
-            candidate
-        );
-    }
+    p.write("phos.toml", &manifest(BASE));
     p.write("nested/main.phos", "def main():\n    print(1)\n");
     symlink(p.0.join("absent.toml"), p.0.join("nested/phos.toml")).unwrap();
     let error = failure(command(
         &p,
-        &["toolchain", "resolve", "nested/main.phos"],
-        Some(&store),
+        &["toolchain", "version", "nested/main.phos"],
+        None,
     ));
     assert!(error.contains("nested") && error.contains("kein Symlink"));
     assert!(!p.0.join("home").exists());
@@ -262,24 +185,27 @@ fn toolchain_rejects_links_and_non_executable_candidates() {
 #[test]
 fn toolchain_help_and_size_limit() {
     let p = Project::new("toolchain-help");
-    let help = success(command(&p, &["toolchain", "resolve", "--help"], None));
-    assert!(help.contains("NICHT verifizierten") && help.contains("PHOS_VERSIONS"));
+    let help = success(command(&p, &["toolchain", "version", "--help"], None));
+    assert!(help.contains("deklarierte Basisversion") && help.contains("phos --version"));
+    assert!(!help.contains("PHOS_VERSIONS"));
     assert_eq!(
-        success(command(&p, &["skill", "toolchain", "resolve"], None)),
+        success(command(&p, &["skill", "toolchain", "version"], None)),
         help
     );
-    assert!(success(command(&p, &["--help"], None)).contains("phos toolchain resolve"));
+    assert!(success(command(&p, &["--help"], None)).contains("phos toolchain version"));
     assert!(
-        success(command(&p, &["toolchain", "--help"], None)).contains("phos toolchain resolve")
+        success(command(&p, &["toolchain", "--help"], None)).contains("phos toolchain version")
     );
     assert!(
         success(command(&p, &["skill", "--list"], None))
             .lines()
-            .any(|line| line == "toolchain resolve")
+            .any(|line| line == "toolchain version")
     );
-    let invalid = failure(command(&p, &["toolchain", "resolve", "--unknown"], None));
-    assert!(invalid.contains("toolchain resolve"));
+    let obsolete = failure(command(&p, &["toolchain", "resolve"], None));
+    assert!(obsolete.contains("toolchain version"));
+    let invalid = failure(command(&p, &["toolchain", "version", "--unknown"], None));
+    assert!(invalid.contains("toolchain version"));
     p.write("phos.toml", &"#".repeat((1 << 20) + 1));
-    assert!(failure(command(&p, &["toolchain", "resolve"], None)).contains("1 MiB"));
+    assert!(failure(command(&p, &["toolchain", "version"], None)).contains("1 MiB"));
     assert!(!p.0.join("home").exists());
 }

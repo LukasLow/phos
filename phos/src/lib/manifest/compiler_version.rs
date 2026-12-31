@@ -6,8 +6,8 @@ use std::path::Path;
 
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 
-/// Only for explicit local inspection. Ordinary manifest parsing is unchanged.
-/// The result is a declared base version, not a verified installation.
+/// Only for explicit version display. Ordinary manifest parsing is unchanged.
+/// The result is the declared base version, not the running compiler version.
 pub fn declared_compiler_version(path: &Path) -> Result<String, String> {
     let error = |message: &str| format!("Fehler [{}]: {message}", path.display());
     let metadata = fs::symlink_metadata(path).map_err(|e| error(&e.to_string()))?;

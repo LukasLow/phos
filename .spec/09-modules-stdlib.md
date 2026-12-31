@@ -133,25 +133,21 @@ Importe des ausgewählten Ziels und Profils. `phos mod vendor` legt fixierte
 Git-Pakete unter `vendor/phos/` ab. Lokale Pfade bleiben bestehen.
 Mehr zur Auswahl der Versionen liefert `phos skill packages`.
 
-## Lokalen Compiler-Pfad nachschlagen
+## Deklarierte Compilerversion anzeigen
 
 Optional kann ein Projekt in `[package]` zusätzlich `phos = "0.0.2"`
-als exakte Basisversion angeben. `phos toolchain resolve [PFAD]` liest
-nur diesen Hinweis aus der nächsten `phos.toml`. Es akzeptiert drei
-numerische Komponenten ohne führende Nullen sowie einfache einzeilige
-Manifest-Schreibweise. Der Hinweis ist keine Paketversion und ändert
-weder normale Builds noch bisherige Projekte ohne Versionshinweis.
+als exakte Basisversion angeben. `phos toolchain version [PFAD]` gibt
+nur diesen Hinweis aus der nächsten `phos.toml` aus, beispielsweise `0.0.2`.
+Er akzeptiert drei numerische Komponenten ohne führende Nullen sowie
+einfache einzeilige Manifest-Schreibweise. Ein fehlender oder ungültiger
+Hinweis ist bei dieser ausdrücklichen Abfrage ein Fehler. Die Abfrage
+benötigt eine reguläre Manifestdatei von höchstens 1 MiB.
 
-Bei übereinstimmender Basisversion gibt der Befehl den Pfad des laufenden
-Compilers aus. Sonst prüft er den konventionellen lokalen Kandidaten
-`<PHOS_VERSIONS>/<Version>/bin/phos` (`phos.exe` unter Windows).
-Ohne `PHOS_VERSIONS` verwendet er `PHOS_HOME/versions`, standardmäßig
-`~/.phos/versions`. Verwende einen absoluten, vertrauenswürdigen,
-manuell verwalteten Verzeichnispfad. Die Ausgabe bestätigt weder die
-Version noch Herkunft oder Authentizität der Kandidatendatei. Der Befehl
-startet oder installiert nichts, lädt nichts herunter und schaltet den
-Compiler nicht um. Die Inspektion benötigt eine reguläre Manifestdatei
-von höchstens 1 MiB; ein ungültiger nächster Hinweis ist ein Fehler.
+Der Hinweis ist keine Paketversion und ändert weder normale Builds noch
+bisherige Projekte ohne Versionshinweis. Er gibt keine Auskunft über
+installierte Compiler. `phos --version` zeigt weiterhin die Version des
+laufenden Compilers. Es findet keine automatische Auswahl, Prüfung,
+Ausführung oder Installation eines anderen Compilers statt.
 
 ## Standardbibliothek
 

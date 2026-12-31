@@ -54,7 +54,7 @@ pub const COMMANDS: &[Command] = &[
     command!("mod vendor", Simple, module::vendor),
     command!("cache info", Simple, cache::info),
     command!("cache clean", Simple, cache::clean),
-    command!("toolchain resolve", Simple, toolchain),
+    command!("toolchain version", Simple, toolchain),
     command!("skill", Simple, skill),
 ];
 

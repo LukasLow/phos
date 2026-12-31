@@ -1,3 +1,3 @@
 kind: Added
-body: Inspect an optional project compiler version hint and a conventional local candidate with `phos toolchain resolve`, without running or installing anything.
+body: Display the optional project compiler version hint with `phos toolchain version`, without selecting or installing a compiler.
 time: 2026-12-31T05:25:41.455108Z
