@@ -1,0 +1,14 @@
+import:
+    "httpapi_demo":httpapi
+    "math_numerics" as m
+from "httpapi_demo":httpapi import User, Role, greet as say_hi, boost_score
+
+def main():
+    account := User(name="Lukas", score=80, role=Role.Member)
+    print("greet:", say_hi(account))
+    new_score := boost_score(account!mut, 35)
+    print("boosted:", new_score)
+
+    admin := httpapi:make_admin("Ada")
+    print("admin:", httpapi:greet(admin))
+    print("clamped:", m:clamp(42, 0, 50))

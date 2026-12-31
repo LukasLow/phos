@@ -326,7 +326,10 @@ fn offline_project_and_dependency_paths_are_distinct() {
     p.write("vendor/math/phos.toml", "name='numbers'\n");
     p.write(
         "vendor/math/__init__.phos",
-        &SOURCE.replace("Verdoppelt", "Rechnet"),
+        &format!(
+            "api module:\n    docs:\n        summary \"Rechenhilfe\"\n\n{}",
+            SOURCE.replace("Verdoppelt", "Rechnet")
+        ),
     );
     let deps = p.invoke("mod list", &[]);
     assert!(
@@ -336,6 +339,7 @@ fn offline_project_and_dependency_paths_are_distinct() {
     for (query, expected) in [
         (r#""myproj":main"#, "Verdoppelt"),
         (".main:double", "Verdoppelt"),
+        (r#""calc""#, "Rechenhilfe"),
         (r#""calc":double"#, "Rechnet"),
     ] {
         let doc = p.invoke("api docs", &[query]);
@@ -491,5 +495,76 @@ fn migrated_namespaced_api_is_visible_to_docs_tests_and_imports() {
         let out = p.invoke_with_lib("test", &["read.phos", "-p", profile]);
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).contains("ok import"));
+    }
+}
+
+#[test]
+fn module_docs_follow_the_import_and_stay_out_of_contracts() {
+    let p = Project::new("module-docs");
+    let overview = r#"api module:
+    docs:
+        summary "Punktrechnung"
+        description """
+            Rechnet mit ganzen Zahlen.
+            Eine zweite Zeile.
+        """
+        example:
+            print(double(21))
+        see:
+            .math:double
+"#;
+    p.write(
+        "main.phos",
+        "import .math\ndef main():\n    print(math:double(2))\n",
+    );
+    p.write("before.phos", SOURCE);
+    for file in ["math.phos", "math/__init__.phos"] {
+        p.write(file, &format!("{overview}\n{SOURCE}"));
+        let check = p.invoke("check", &["main.phos"]);
+        assert!(check.status.success(), "{check:?}");
+        let doc = p.invoke("api docs", &[".math"]);
+        assert!(doc.status.success(), "{doc:?}");
+        let text = String::from_utf8(doc.stdout).unwrap();
+        assert!(text.starts_with(overview), "{text}");
+        assert_eq!(text.matches("api module:").count(), 1);
+        assert!(text.contains("api def double:"), "{text}");
+        let detail = p.invoke("api docs", &[".math:double"]);
+        assert!(detail.status.success(), "{detail:?}");
+        assert!(!String::from_utf8_lossy(&detail.stdout).contains("Punktrechnung"));
+        let result = p.invoke(
+            "api search",
+            &["zweite Zeile", "--kind", "module", "--json"],
+        );
+        assert!(result.status.success(), "{result:?}");
+        let hit = String::from_utf8(result.stdout).unwrap();
+        assert!(!hit.contains("zweite Zeile"));
+        assert!(
+            hit.contains("math") && hit.contains("Punktrechnung"),
+            "{hit}"
+        );
+        assert!(
+            p.invoke("api diff", &["before.phos", file])
+                .status
+                .success()
+        );
+        std::fs::remove_file(p.0.join(file)).unwrap();
+    }
+}
+
+#[test]
+fn module_docs_require_one_docs_block_per_module() {
+    let p = Project::new("module-docs-errors");
+    let valid = "api module:\n    docs:\n        summary \"Einmal\"\n";
+    for bad in [
+        format!("{valid}{valid}"),
+        format!("{valid}    docs:\n        summary \"Doppelt\"\n"),
+        format!("{valid}    input None\n"),
+        format!("{valid}    test \"illegal\":\n        assert true\n"),
+        "api module:\n    version \"1\"\n".to_string(),
+        "api module:\n    docs:\n        example:\n            print(\n".to_string(),
+    ] {
+        p.write("bad.phos", &format!("{bad}\ndef main():\n    print(1)\n"));
+        assert!(!p.invoke("check", &["bad.phos"]).status.success(), "{bad}");
+        assert!(!p.invoke("api docs", &[".bad"]).status.success(), "{bad}");
     }
 }

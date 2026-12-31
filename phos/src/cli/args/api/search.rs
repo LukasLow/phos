@@ -66,7 +66,7 @@ impl Options<'_> {
 
 pub(super) const SKILL: &str = "phos api search [Suchwort] [Optionen]
   --source core|stdlib|deps|project    Herkunft einschränken
-  --kind type|contract|def|templ|const Art der Deklaration (def inkl. Methoden)
+  --kind module|type|contract|def|templ|const  Art der Deklaration
   --root Ordner                        Projektwurzel vorgeben
   --dep Ordner                         Lokale Bibliothek (mehrfach möglich)
   --json                               Strukturierte Treffer für Werkzeuge
@@ -76,6 +76,7 @@ in Namen, summary und description unabhängig von der Großschreibung.
 Sie liest auch unfertige Dateien offline und führt keinen Projektcode aus.
 Ein Treffer kann intern oder noch nicht typgeprüft sein.
 
+phos api search --kind module --source deps
 phos api search Str --source core --kind type
 phos api search double --source project --json
 phos api search --source deps --dep ../socket --dep ../model
@@ -104,13 +105,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     "--root" => opts.root = Some(Path::new(value)),
                     "--dep" => opts.deps.push(Path::new(value)),
                     "--kind"
-                        if matches!(value, "type" | "contract" | "def" | "templ" | "const") =>
+                        if matches!(
+                            value,
+                            "module" | "type" | "contract" | "def" | "templ" | "const"
+                        ) =>
                     {
                         opts.kind = Some(value)
                     }
                     "--kind" => {
                         return Err(format!(
-                            "Unbekannte Art {value:?} (type, contract, def, templ, const)"
+                            "Unbekannte Art {value:?} (module, type, contract, def, templ, const)"
                         ));
                     }
                     _ => {
@@ -139,8 +143,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     let mut hits = Vec::new();
-    sources::search(&opts, |hit| {
+    sources::search(&opts, |mut hit| {
         if opts.matches(&hit) {
+            // Search the whole guide, but keep the result list to one line per module.
+            if hit.kind == "module"
+                && let Some(end) = hit.description.find('\n')
+            {
+                hit.description.truncate(end);
+            }
             hits.push(hit)
         }
     })?;

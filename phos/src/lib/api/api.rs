@@ -29,6 +29,14 @@ impl Documentation {
     }
 }
 
+/// A module overview is independent of function versions and signatures.
+#[derive(Debug, Clone)]
+pub struct ModuleDocs {
+    pub docs: Documentation,
+    pub span: Span,
+    pub last_line: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct Test {
     pub name: String,

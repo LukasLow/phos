@@ -225,9 +225,33 @@ fn walk(
             let renames = path
                 .file_stem()
                 .and_then(|stem| public.get(stem.to_string_lossy().as_ref()));
-            for mut sym in symbols::scan(&data) {
+            let program = data
+                .contains("docs")
+                .then(|| super::super::sources::declarations(&data, &file).ok())
+                .flatten();
+            let internal = source == Source::Stdlib && !single && !phos::source::is_init(&path);
+            if !internal && let Some(module) = program.as_ref().and_then(|p| p.module_docs.as_ref())
+            {
+                add(Hit {
+                    source,
+                    kind: "module",
+                    name: prefix.trim_end_matches(':').to_owned(),
+                    description: module
+                        .docs
+                        .summary
+                        .iter()
+                        .chain(&module.docs.description)
+                        .map(|s| s.trim())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    file: file.clone(),
+                    line: module.span.line,
+                });
+            }
+            let apis = program.as_ref().map_or(&[][..], |p| p.apis.as_slice());
+            for mut sym in symbols::scan(&data, apis) {
                 let receiver = sym.name.split('.').next().unwrap_or_default();
-                if source == Source::Stdlib && !single && !phos::source::is_init(&path) {
+                if internal {
                     let Some(alias) = renames.and_then(|m| m.get(receiver)) else {
                         continue;
                     };

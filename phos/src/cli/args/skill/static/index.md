@@ -33,8 +33,10 @@ Wert an einen Namen. `print` schreibt eine Zeile auf die Konsole.
 - `phos mod list` zeigt die direkten Abhängigkeiten. Mit `phos mod graph`
   verfolgst du die aktiven Importe vom Einstieg aus. `phos mod get` ändert
   Manifest und Lockfile. Zum Nachschlagen reicht die lokale API.
+- Mit `phos api search --kind module` findest du dokumentierte Module.
+  `phos api docs .main` zeigt den Modulüberblick und die öffentlichen Namen.
 - Mit `phos api search double` findest du passende Namen und Beschreibungen.
-  Für eine lokale Datei liest du mit `phos api docs .main` deren API.
+  Mit `phos api docs .main:double` fragst du die einzelne Funktion ab.
   In Bash und Zsh erhält `phos api docs '"meinproj":main'` die doppelten
   Anführungszeichen um den Projektnamen.
 - Nach `import .gruss` rufst du `gruss:hallo()` auf. Nach

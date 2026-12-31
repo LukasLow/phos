@@ -45,7 +45,7 @@
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ rustc cargo rustfmt clippy git ];
+          packages = with pkgs; [ rustc cargo rustfmt clippy git changie ];
           shellHook = ''
             export PHOS_HOME="''${PHOS_HOME:-$PWD/.dotfiles/.phos}"
           '';

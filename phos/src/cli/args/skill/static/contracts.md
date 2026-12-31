@@ -5,6 +5,13 @@ Funktion mit ihrer Dokumentation und ihren Tests. Speichere dieses Beispiel
 im Projekt als `main.phos`.
 
 ```phos
+api module:
+    docs:
+        summary "Ganze Zahlen verdoppeln und verdreifachen."
+        see:
+            .main:double
+            .main:triple
+
 api def double:
     version "0.0.1"
     input:
@@ -41,6 +48,18 @@ laufen genau zwei Tests, auch ohne Funktion `main`. Ändere die erste
 Erwartung zu `== 7`. Dann meldet Phos die fehlgeschlagene Assertion,
 führt den zweiten Test noch aus und endet mit Code 1.
 
+## Ein Modul dokumentieren
+
+`phos api docs .main` zeigt zuerst den Überblick aus `api module:`.
+Verwende ihn für das Zusammenspiel der Funktionen, gemeinsame Typen,
+Grenzen und Fehlerfälle. Bei einem Ordnermodul steht der Block in
+`__init__.phos`. Jede Moduldatei darf einen solchen Block mit genau einem
+`docs:` enthalten. Die vier Pflichtfelder eines Funktionsvertrags entfallen.
+
+`phos api search verdreifachen --kind module` durchsucht die Modultexte.
+`phos api docs .main:double` beschränkt die Ausgabe auf die Funktion.
+Ein neuer Modultext verändert weder Exporte noch das Ergebnis von `phos api diff`.
+
 ## Dokumentation oder Test?
 
 In `docs:` hält `summary` die Kernaussage in einer Zeile fest. Für eine
@@ -55,7 +74,7 @@ Wenn ein Verhalten überprüfbar bleiben soll, schreibe einen benannten
 `test` mit einer booleschen `assert`-Bedingung. `stdout()` liest die bisherige
 UTF-8-Ausgabe des Tests, ohne sie zu löschen.
 
-## Die vier Pflichtfelder
+## Die vier Pflichtfelder für Funktionen und Templates
 
 - `version "0.0.1"` benennt den Stand der Zusage.
 - `input None` steht für keine Parameter. Sonst folgt auf `input:` ein

@@ -123,21 +123,15 @@ fn description<'a>(
     Some(result)
 }
 
-pub(in super::super) fn scan(data: &str) -> impl Iterator<Item = Symbol> {
+pub(in super::super) fn scan(
+    data: &str,
+    apis: &[phos::api::Contract],
+) -> impl Iterator<Item = Symbol> {
     let mut found = BTreeMap::new();
     let mut receiver = None;
     let mut body_indent = None;
-    // Keep the tolerant header scan for unfinished code. For docs, use the same
-    // structured contract as the compiler and `api docs`, independent of bodies.
-    let contracts: BTreeMap<_, _> = if data.contains("docs") {
-        super::super::sources::contracts(data, "<api search>")
-            .unwrap_or_default()
-            .into_iter()
-            .map(|api| (api.span.line, api))
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
+    // Keep the tolerant header scan for unfinished code.
+    let contracts: BTreeMap<_, _> = apis.iter().map(|api| (api.span.line, api)).collect();
     let mut lines = data.lines().zip(phos::api::code_lines(data));
     let mut line = 0;
     while let Some((_, raw)) = lines.next() {

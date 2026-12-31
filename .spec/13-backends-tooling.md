@@ -89,8 +89,9 @@ Messwerte für den Compiler. `phos bench` misst Programmläufe.
 
 ## Weitere Entwicklung
 
-Ein zweiter Übersetzungsweg und spätere Selbstübersetzung sind
-Entwicklungsziele. Für den Vergleich mit einem künftigen Backend sind
+Die [Compiler-Roadmap](compiler-roadmap.md) beginnt mit einem eigenständigen
+`phos check` für reine Phos-Projekte. Weitere Ziele sind Selbstübersetzung
+und ein zweiter Übersetzungsweg. Für den Backendvergleich sind
 dieselben Eingaben, Diagnosen, Programmresultate sowie getrennte Messungen
 von kalten und warmen Builds relevant. Der aktuelle Compiler bietet keine
 Umschaltung auf einen eigenen LLVM- oder Maschinencode-Generator.

@@ -1,0 +1,7 @@
+[package]
+name = "deadline_example"
+
+[deps]
+time_clock = { path = "../../../phos_libs/time_clock" }
+time_duration = { path = "../../../phos_libs/time_duration" }
+time_deadline = { path = "../../../phos_libs/time_deadline" }

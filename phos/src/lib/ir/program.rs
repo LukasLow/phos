@@ -11,6 +11,7 @@ pub type TopBlock = Program;
 pub struct Program {
     pub contracts: std::collections::BTreeMap<String, Vec<FnDecl>>,
     pub(crate) requirements: crate::requirements::Functions,
+    pub module_docs: Option<crate::api::ModuleDocs>,
     pub apis: Vec<crate::api::Contract>,
     pub tests: Vec<crate::api::Test>,
     pub origins: std::collections::HashMap<usize, String>,

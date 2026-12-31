@@ -1,0 +1,11 @@
+type Role one:
+    Member
+    Admin
+
+type User all:
+    name Str
+    score Int
+    role Role
+
+def User.is_admin(self) -> Bool:
+    return self.role == Role.Admin

@@ -33,20 +33,88 @@ Einstieg, Tests und versionierte Git-Tags. Über `phos mod get` und
 
 Die [Queue im Projektstamm](../../QUEUE.md) führt höchstens drei gleichzeitige
 Aufnahmen mit jeweils einem verlinkten PR. Jeder neue Ordner und jede Datei
-unter `stdlib/` werden vorab gemeinsam festgelegt. Für die Aufnahme prüfen
-wir die API samt Dokumentation, die tatsächlich benötigten Abhängigkeiten,
-Erfolgs- und Fehlerfälle sowie die Tests im Dev- und Prod-Profil. Der PR
-erklärt, warum das Modul in den Kern gehört.
+unter `stdlib/` werden vorab gemeinsam festgelegt. Der Aufnahme-PR
+erklärt, warum das Modul in den Kern gehört und welche Abhängigkeiten es braucht.
 
-### Qualitätsprüfungen in `.dev/`
+## Qualitätskriterien für die Aufnahme
 
-Ein Modul darf eigene Vergleichsprogramme, Referenzdaten und Messhilfen
-unter `.dev/` enthalten, etwa `stdlib/web/http/.dev/`. Der gesamte Unterbaum
-bleibt beim Einbetten und bei der normalen Modulsuche außen vor. Prüfhilfen
-dürfen versioniert werden. Lokale Messausgaben gehören unter `.dev/results/`.
-Für zeitkritische Funktionen halten wir im PR den Vergleich mit Go fest,
-einschließlich identischer Eingaben, Werkzeugversionen, Profil und Streuung.
-Nach Änderungen am Compiler lässt sich die Messung wiederholen.
+### Umfang am Index prüfen
+
+Vor der Umsetzung legen wir fest, welche Aufgaben Anwender mit dem Modul
+vollständig lösen können sollen. Dazu vergleichen wir das Paket mit der
+Beschreibung der Lib in `+self.toml`, dem Modulentwurf im [Index](.index/)
+und den benachbarten Modulen. Mit `phos api search` prüfen wir, was es schon
+gibt. Fehlt ein Indexeintrag, halten wir den vorgeschlagenen Zuschnitt und
+die Abgrenzung zu bestehenden APIs im Aufnahme-PR fest.
+
+Der PR ordnet jede Aufgabe aus dem Index einer Entscheidung zu. Das gilt
+auch für Typen, Methoden, Fehler, Konstanten, Traits, Templates und Ideen
+unter `[ideas.*]`. Einträge mit derselben Aufgabe können gemeinsam bewertet
+werden. Ergänzungen aus realen Anwendungen und dem Bibliotheksvergleich
+nehmen wir in dieselbe Übersicht auf.
+
+| Entscheidung | Nachweis im Aufnahme-PR |
+| --- | --- |
+| Abgedeckt | Öffentlicher API-Pfad und ausführbarer Test für die Aufgabe |
+| Anders gelöst | Beispiel mit der Phos-API und Begründung für die Abweichung |
+| Bereits vorhanden | Verweis auf die zuständige API und Beispiel für das Zusammenspiel |
+| Zurückgestellt oder ausgeschlossen | Begründung und Auswirkung auf die unterstützten Anwendungsfälle |
+
+Der Index bleibt veränderbar. Entscheidend ist, dass alle zugesagten
+Anwendungsfälle durchgängig funktionieren. Fehlt dafür ein Schritt, bleibt
+das Modul in `phos_libs`. Beispielsweise belegt ein erfolgreicher HTTP-GET
+allein weder den Umgang mit Zeitlimits noch die Freigabe einer Verbindung
+nach einem Abbruch.
+
+### Standardbibliotheken und Community-Projekte vergleichen
+
+Für jede Aufgabe vergleichen wir passende Standardbibliotheken, etwa aus
+Go, Rust und Python, und suchen gezielt nach Community-Bibliotheken, die
+das Problem besser lösen. Wir prüfen am selben Beispiel, wie viel Code
+typische Aufrufe brauchen, welche Voreinstellungen gelten, wie Fehler
+erkennbar sind und wer Speicher und andere Ressourcen freigibt. Je nach
+Aufgabe zählen auch Streaming, Abbruch, Plattformgrenzen und Laufzeit.
+
+Der PR nennt die verglichenen Projekte mit Version oder Commit und verlinkt
+die konkrete API. Er zeigt am Beispiel, welche Idee wir übernehmen, an
+Phos anpassen oder verwerfen und warum. Finden wir keine passende
+Community-Referenz, halten wir das kurz fest. Referenzimplementierungen
+bleiben auf Tests und Messungen beschränkt.
+
+### Verhalten und Integration nachweisen
+
+- Jede öffentliche API beschreibt in der Phos-Quelle Eingaben, Ergebnisse,
+  Fehler, Berechtigungen und Besitzregeln. Wo relevant gehören Einheiten,
+  Größenlimits, Überlaufverhalten sowie Zeit- und Speicherbedarf dazu.
+- Ausführbare Tests decken die vereinbarten Aufgaben, Fehlerwege, leere,
+  große und ungültige Eingaben sowie Grenzwerte ab. Wo möglich prüfen wir
+  die Ergebnisse gegen Normdaten oder ein unabhängiges Referenzmodell.
+  Zufallstests müssen sich mit demselben Startwert wiederholen lassen.
+- Bei Ressourcen prüfen wir auch Teilfehler und Abbruch. Jede übernommene
+  Ressource muss auf jedem Ausführungspfad genau einmal freigegeben werden.
+- Ein Mehrdateiprogramm nutzt das Modul über seinen öffentlichen Import.
+  Wir prüfen die Exporte und `phos api docs`, führen `phos check` aus und
+  testen das Programm, das Modul und seine betroffenen Verbraucher in
+  beiden Profilen (Dev und Prod).
+
+### Messungen in `.dev/`
+
+Vergleichsprogramme, Referenzdaten und Messhilfen liegen im jeweiligen
+`.dev/`, etwa `stdlib/web/http/.dev/`. Der gesamte Unterbaum bleibt beim
+Einbetten und bei der normalen Modulsuche außen vor. Prüfhilfen dürfen
+versioniert werden. Lokale Messausgaben gehören unter `.dev/results/`.
+
+Für zeitkritische Funktionen vergleichen wir Phos mit Go und gegebenenfalls
+einer schnelleren Community-Bibliothek. Vor der Messung prüfen wir bei
+gleichen Eingaben die Ergebnisse und Fehlerfälle. Wir messen Laufzeit,
+Allokationen und Spitzenspeicher für typische und große Eingaben. Der PR
+nennt Befehle, Plattform, Werkzeugversionen, Profil, Eingabegrößen und
+Streuung. So lassen sich die Messungen nach Compileränderungen wiederholen.
+
+Die Aufnahme setzt voraus, dass der Umfang abgeglichen ist, alle zugesagten
+Aufgaben nachgewiesen sind und die betroffenen Tests bestehen. Der PR
+dokumentiert die Messergebnisse, bekannte Grenzen und die Gründe für
+Abweichungen von den Referenzen.
 
 ### Ein gemeinsames HTTP-Modul
 

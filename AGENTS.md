@@ -13,6 +13,16 @@ an Go und beim Sicherheitsmodell an Rust.
   Ein Ordner ohne `__init__.phos` stellt selbst keine API bereit.
 - Sichere diese Regeln bei Änderungen an der Modulauflösung mit Regressionstests ab.
 
+## Code und Tests
+
+- Verwende für den Compiler und die Phos-Stdlib keine externen Rust-Crates.
+  Nutze für Rust-Code ausschließlich die Rust-Standardbibliothek.
+- Gib jeder Datei eine klar abgegrenzte Aufgabe und benenne sie danach.
+  Vermeide Sammeldateien wie `utils.rs`.
+- Registriere jede neue Rust-Integrationstestdatei in
+  [phos/tests/suite.rs](phos/tests/suite.rs). In [phos/Cargo.toml](phos/Cargo.toml)
+  ist die automatische Testsuche mit `autotests = false` deaktiviert.
+
 ## Arbeitsweise
 
 - Lies die einschlägigen Kapitel der [Sprachspezifikation](.spec/00-overview.md).

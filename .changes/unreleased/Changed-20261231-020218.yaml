@@ -1,0 +1,3 @@
+kind: Changed
+body: Move a file module such as `http.phos` to `http/__init__.phos` without changing its import path. Folder modules expose their own definitions and explicit reexports.
+time: 2026-12-31T02:02:18.227398Z

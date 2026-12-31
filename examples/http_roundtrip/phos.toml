@@ -1,0 +1,6 @@
+[package]
+name = "http_roundtrip"
+
+[deps]
+web_http = { path = "../../../phos_libs/web_http" }
+sync_thread = { path = "../../../phos_libs/sync_thread" }

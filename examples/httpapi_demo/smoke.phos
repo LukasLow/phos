@@ -1,0 +1,7 @@
+import "math_numerics" as math
+import "httpapi_demo":httpapi:types:user
+from "httpapi_demo":httpapi:routes:greet import greet
+
+def main():
+    account := user:User(name="Smoke", score=math:clamp(120, 0, 100), role=user:Role.Admin)
+    print("smoke:", greet(account), account.score)

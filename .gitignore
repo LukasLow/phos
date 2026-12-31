@@ -11,3 +11,5 @@
 /.phos-get-tmp/
 **/.dev/target/
 **/.dev/results/
+.old/
+.oldone/

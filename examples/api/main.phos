@@ -1,3 +1,13 @@
+api module:
+    docs:
+        summary "Ganze Zahlen verdoppeln und das Ergebnis ausgeben."
+        description "double liefert den Wert. show schreibt ihn auf die Konsole."
+        example:
+            show(21)
+        see:
+            .main:double
+            .main:show
+
 api def double:
     version "0.0.1"
     docs:

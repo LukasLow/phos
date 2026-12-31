@@ -83,3 +83,9 @@ Für komplexe Werte wie Varianten oder `Result` sollte der C-Block einen einfach
 ## Vertrauensgrenze
 
 Der Fremdblock enthält direkt kompilierten nativen Code. Weder die Eingabeliste noch ein Berechtigungseintrag in einer API-Deklaration ist eine Sandbox. Auch importierter Code kann native Funktionen enthalten. Die Verantwortung für korrekte Zeiger, Lebensdauern und Aufrufkonventionen bleibt beim Autor der Fremdfunktion.
+
+## Weitere Entwicklung
+
+Der [Plan für Python und Rust](interop-python-rust.md) beschreibt die
+Prüfung separat gebauter Rust-Bibliotheken und beide Aufrufrichtungen
+zwischen Python und Phos.

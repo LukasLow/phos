@@ -146,6 +146,7 @@ impl<'a> Parser<'a> {
 
     fn parse_program(&mut self) -> Result<Program, PhosError> {
         let mut imports = Vec::new();
+        let mut module_docs = None;
         let mut apis = Vec::new();
         let mut contracts = std::collections::BTreeMap::new();
         let mut tests = Vec::new();
@@ -200,6 +201,20 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self.word("api")
+                && matches!(&self.peek_n(1).kind, TokenKind::Ident(s) if s == "module")
+            {
+                if module_docs.is_some() {
+                    return Err(PhosError::new(
+                        self.file,
+                        self.peek().span,
+                        "Doppelter api module-Block.",
+                    ));
+                }
+                module_docs = Some(self.parse_module_docs()?);
+                self.skip_newlines();
+                continue;
+            }
+            if self.word("api")
                 && (self.peek_n(1).kind == TokenKind::Fn
                     || matches!(&self.peek_n(1).kind,TokenKind::Ident(s) if s=="templ"))
             {
@@ -229,6 +244,7 @@ impl<'a> Parser<'a> {
         Ok(Program {
             contracts,
             requirements: Default::default(),
+            module_docs,
             apis,
             tests,
             origins: Default::default(),

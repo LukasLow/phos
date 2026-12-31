@@ -1,13 +1,40 @@
 # 15 — Öffentliche Verträge, Dokumentation und Tests
 
-Ein `api`-Block beschreibt eine Zusage zu einer lokalen Funktion, Methode oder
-einem Template. Die Zusage ist optional. Die [Modulregeln](09-modules-stdlib.md)
+`api module:` dokumentiert ein Modul. `api def` und `api templ` beschreiben
+eine Zusage zu einer lokalen Funktion, Methode oder einem Template.
+Die Zusage ist optional. Die [Modulregeln](09-modules-stdlib.md)
 bestimmen, wie ein Name erreichbar ist. Eine Funktion ohne Vertrag kann man
 weiterhin aufrufen und testen.
+
+## Modulüberblick
+
+Pro Moduldatei ist auf oberster Ebene höchstens ein `api module:` zulässig.
+Der Block enthält genau ein `docs:` mit den unten beschriebenen Feldern.
+Er hat weder einen eigenen Namen noch eine Signatur, Version oder Tests.
+Er deklariert keine Exporte und verändert keinen Funktionsvertrag.
+Ein Wechsel zwischen `math.phos` und `math/__init__.phos` erhält den
+Modulpfad und den Überblick. Die Texte benachbarter Dateien werden
+auch bei Reexporten nicht zusammengeführt.
+
+`phos api docs .main` zeigt den Überblick vor den öffentlichen Deklarationen.
+`phos api docs .main:double` und `--errors` lassen den Überblick weg.
+`phos api search --kind module` durchsucht `summary` und `description`.
+Die Trefferliste zeigt die erste Zeile. Ein reiner Dokumentationswechsel
+bleibt für `phos api diff` ohne Wirkung.
 
 ## Ein vollständiger Vertrag
 
 ```phos
+api module:
+    docs:
+        summary "Ganze Zahlen verdoppeln und das Ergebnis ausgeben."
+        description "double liefert den Wert. show schreibt ihn auf die Konsole."
+        example:
+            show(21)
+        see:
+            .main:double
+            .main:show
+
 api def double:
     version "0.0.1"
     docs:

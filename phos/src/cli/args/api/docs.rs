@@ -9,6 +9,8 @@ pub(super) const SKILL: &str = r#"phos api docs IMPORTPFAD [--errors]
 phos api docs NAME --file DATEI [--errors]
 
 Liest API-Blöcke samt docs, Beispielen und Verweisen direkt aus dem Quelltext.
+Beim Modul steht api module vor den Deklarationen und Reexporten. Mit einem
+Namen hinter dem Doppelpunkt erhältst du nur die gewählte Definition.
 Beispiele werden weder ausgeführt noch als Tests gezählt. --errors zeigt nur
 den Fehlertyp. Die Abfrage benötigt weder Kompilierung noch Netzwerkzugriff.
 Ein Punkt beginnt im aktuellen Ordner, zwei Punkte im übergeordneten.
@@ -16,6 +18,7 @@ Doppelte Anführungszeichen kennzeichnen Projekte oder Abhängigkeiten.
 In der Shell erhalten einfache Anführungszeichen diese Zeichen.
 
 phos api docs .utils
+phos api docs '"data_list"'   (bei eingetragenem Paket)
 phos api docs '"myproj":main'
 phos api docs '"database":client:connect'
 phos api docs double --file main.phos
@@ -122,28 +125,47 @@ fn resolve(
     Err(format!("Unbekanntes Modul {query}"))
 }
 
-fn show(path: &Path, name: Option<&str>, errors: bool, declarations: bool) -> Result<bool, String> {
-    let (source, apis) = read(path)?;
+fn show(
+    output: &mut String,
+    path: &Path,
+    name: Option<&str>,
+    errors: bool,
+    declarations: bool,
+) -> Result<bool, String> {
+    let (source, program) = read(path)?;
+    let apis = &program.apis;
     let mut found = false;
     let lines = source.lines().collect::<Vec<_>>();
+    if !errors
+        && name.is_none()
+        && let Some(module) = &program.module_docs
+    {
+        for line in &lines[module.span.line - 1..module.last_line] {
+            output.push_str(line);
+            output.push('\n');
+        }
+        found = true;
+    }
     for api in apis.iter().filter(|a| name.is_none_or(|n| n == a.name)) {
         found = true;
         if errors {
-            println!("errors {}", api.errors);
+            output.push_str(&format!("errors {}\n", api.errors));
         } else {
             for line in &lines[api.span.line - 1..api.last_line] {
-                println!("{line}");
+                output.push_str(line);
+                output.push('\n');
             }
         }
     }
     // A module may contain public definitions without explicit API blocks.
     if declarations && !errors {
-        for symbol in symbols::scan(&source) {
+        for symbol in symbols::scan(&source, apis) {
             if !symbol.name.starts_with('_')
                 && name.is_none_or(|n| n == symbol.name)
                 && !apis.iter().any(|a| a.name == symbol.name)
             {
-                println!("{}", lines[symbol.line - 1].trim());
+                output.push_str(lines[symbol.line - 1].trim());
+                output.push('\n');
                 found = true;
             }
         }
@@ -151,7 +173,12 @@ fn show(path: &Path, name: Option<&str>, errors: bool, declarations: bool) -> Re
     Ok(found)
 }
 
-fn show_exports(path: &Path, name: Option<&str>, errors: bool) -> Result<bool, String> {
+fn show_exports(
+    output: &mut String,
+    path: &Path,
+    name: Option<&str>,
+    errors: bool,
+) -> Result<bool, String> {
     let index = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut found = false;
     for (module, names) in super::sources::exports(&index) {
@@ -170,9 +197,10 @@ fn show_exports(path: &Path, name: Option<&str>, errors: bool) -> Result<bool, S
                 },
             };
             if !errors && (name.is_none() || renamed) {
-                println!("{public}");
+                output.push_str(&public);
+                output.push('\n');
             }
-            found |= show(&file, Some(&target), errors, true)?;
+            found |= show(output, &file, Some(&target), errors, true)?;
         }
     }
     Ok(found)
@@ -193,27 +221,32 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     let mut found = false;
+    let mut output = String::new();
     if let Some(root) = file {
         let (prefix, name) = query.rsplit_once(':').unwrap_or(("", query));
         for path in files(root)? {
             let id = module(root, &path);
             if prefix.is_empty() || id == prefix || id == *query {
-                found |= show(&path, Some(name), errors, false)?;
+                found |= show(&mut output, &path, Some(name), errors, false)?;
             }
         }
     } else {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let mut stdlib = None;
         let (path, name) = resolve(query, &cwd, &mut stdlib)?;
-        found = show(&path, name.as_deref(), errors, true)?;
+        found = show(&mut output, &path, name.as_deref(), errors, true)?;
         if source::is_init(&path) {
-            found |= show_exports(&path, name.as_deref(), errors)?;
+            found |= show_exports(&mut output, &path, name.as_deref(), errors)?;
         }
     }
     if !found {
         return Err(format!("Keine API für {query}"));
     }
-    Ok(())
+    use std::io::{self, Write};
+    match io::stdout().lock().write_all(output.as_bytes()) {
+        Err(err) if err.kind() != io::ErrorKind::BrokenPipe => Err(err.to_string()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

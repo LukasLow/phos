@@ -296,7 +296,7 @@
       "patterns": [
         {
           "name": "keyword.control.test.phos",
-          "match": "^\\s*\\b(api|test|assert)\\b"
+          "match": "^\\s*\\b(api(?:\\s+module(?=\\s*:))?|test|assert)\\b"
         },
         {
           "name": "keyword.other.api.phos",

@@ -31,6 +31,28 @@ To run an explicit entry file with another extension, use
 imports using `.phos`. With a sibling checkout of the package repository,
 `phos mod get ../phos_libs/prim_bit` registers a local dependency in the manifest.
 
+## Examples with local packages
+
+For the package examples, check out [phos_libs](https://github.com/LukasLow/phos_libs)
+next to this repository. Their manifests refer to that checkout by relative
+path. With `phos` on your PATH, try these commands from the Phos repository.
+
+```sh
+phos run examples/typed_errors/main.phos
+phos run examples/http_roundtrip/main.phos
+cd examples/http_roundtrip
+phos api docs '"web_http"'
+phos api search --source deps --kind module
+```
+
+The round trip serves two requests on the loopback interface and exits.
+The [HTTP server](examples/http_server/main.phos) keeps listening on
+`127.0.0.1:8080` until you stop it. Other examples cover
+[deadlines](examples/deadline/main.phos), [explicit reexports](examples/httpapi_demo/httpapi/__init__.phos),
+[large numbers](examples/numbers/main.phos) and [environment lookups](examples/os_lookup/main.phos).
+For a single file without a manifest, run
+`phos run examples/standalone/hello.phos -- one two`. It prints `2`.
+
 ## Use Phos with Nix
 
 Run `nix run . -- --version` from the repository root or use `nix develop`
@@ -61,7 +83,8 @@ examples and tests together in a source file.
   imports. Commit `phos.toml` and `phos.lock` together after `phos mod get`.
   Use `phos mod vendor` to store dependencies in `vendor/phos/` for offline builds.
 - `phos api search double` searches available declarations offline.
-  `phos api docs .main:double` reads the local definition.
+  `phos api docs .main` reads the module overview and public declarations.
+  `phos api docs .main:double` narrows the output to a single definition.
   `phos api diff old/ new/` compares two sets of declared contracts.
 - `phos cache info` shows the compiler version, cache directory and usage.
   Set `PHOS_HOME` to override the default home directory `~/.phos`.
@@ -76,6 +99,10 @@ The command implementations live in [src/cli/args](phos/src/cli/args).
 The [compiler pipeline](phos/src/lib/compiler/pipeline.rs) coordinates
 [import resolution](phos/src/lib/compiler/04-imports), type and ownership
 checks, and the [Rust backend](phos/src/lib/backend/rust).
+
+See the [changelog](CHANGELOG.md) for user-facing changes and
+[Contributing](CONTRIBUTING.md) for the development workflow.
+Report security issues [privately](SECURITY.md).
 
 ## License
 

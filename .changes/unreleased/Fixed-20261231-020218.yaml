@@ -1,0 +1,3 @@
+kind: Fixed
+body: Check index bounds on nested fields and invalidate the affected bounds after writes, including in standard library modules.
+time: 2026-12-31T02:02:18.236346Z

@@ -29,7 +29,10 @@ def changes(base):
 def route(paths):
     if not paths:
         return "full", True
-    docs = [p for p in paths if p.suffix.lower() == ".md" or p.parts[0] in {".spec", "docs"}]
+    docs = [
+        p for p in paths
+        if p.suffix.lower() == ".md" or p.parts[0] in {".spec", "docs", ".changes", ".changie.yaml"}
+    ]
     code = set(paths) - set(docs)
     if not code:
         return "docs", True

@@ -26,8 +26,8 @@ struct Snapshot {
 fn snapshot(root: &Path) -> Result<Snapshot, String> {
     let mut snapshot = Snapshot::default();
     for path in files(root)? {
-        let (_, apis) = read(&path)?;
-        for api in apis {
+        let (_, program) = read(&path)?;
+        for api in program.apis {
             let key = if root.is_file() {
                 api.name.clone()
             } else {

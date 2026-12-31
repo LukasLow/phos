@@ -11,6 +11,9 @@ class Selection(unittest.TestCase):
         for changed, expected in [
             ([], ("full", True)),
             (["README.md", ".spec/stdlib/.index/web/http.toml"], ("docs", True)),
+            ([".changie.yaml", ".changes/unreleased/Added.yaml"], ("docs", True)),
+            ([".changes/unreleased/Fixed.yaml", "stdlib/web/http/server.phos"], ("stdlib", True)),
+            ([".changes/unreleased/Added.yaml", "phos/src/main.rs"], ("full", True)),
             (["stdlib/format/json/README.md"], ("docs", True)),
             (["stdlib/format/json/__init__.phos"], ("stdlib", False)),
             (["README.md", "stdlib/web/http/socket.c"], ("stdlib", True)),

@@ -24,6 +24,12 @@ Der Pfad beginnt am Manifest. `numbers` ist der lokale Alias des Pakets.
 Schreibe in `library/__init__.phos` die Funktion für andere Projekte.
 
 ```phos
+api module:
+    docs:
+        summary "Ganze Zahlen verdoppeln."
+        example:
+            print(double(21))
+
 def double(value Int) -> Int:
     return value * 2
 ```
@@ -46,6 +52,18 @@ Für ein Untermodul wie `library/geometry.phos` lautet der Import
 `import "numbers":geometry`. Nur der Alias steht in doppelten
 Anführungszeichen. Ein Einzelimport wie `from "numbers" import double`
 bindet direkt den Namen `double`.
+
+## Verfügbare Pakete nachschlagen
+
+`phos mod graph` zeigt die aktiven Importe. Mit
+`phos api search --source deps --kind module` findest du dokumentierte Module aus deinen Abhängigkeiten.
+`phos api docs '"numbers"'` liest den Überblick samt Beispiel und Exporten.
+`phos api docs '"numbers":double'` zeigt nur die Funktion. Verwende den
+Alias aus dem Manifest auch dann, wenn das Projekt im Code `as calc` nutzt.
+
+Ein geplanter Stdlib-Namensraum wie `web:` hat keine eigene API.
+Erst ein eingebundenes Modul wie `web:http` kannst du abfragen.
+Ein externes Paket wie `"web_http"` behält seinen eigenen Importpfad.
 
 ## Ein Paket aus Git beziehen
 

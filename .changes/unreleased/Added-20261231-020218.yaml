@@ -1,0 +1,3 @@
+kind: Added
+body: Build and run Phos programs with the Rust backend, inspect generated Rust with `phos emit` and read offline help with `phos skill`.
+time: 2026-12-31T02:02:18.213779Z

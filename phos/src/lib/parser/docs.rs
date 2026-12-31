@@ -2,6 +2,39 @@ use super::*;
 use crate::api::Documentation;
 
 impl Parser<'_> {
+    pub(super) fn parse_module_docs(&mut self) -> Result<crate::api::ModuleDocs, PhosError> {
+        let span = self.bump().span;
+        self.bump(); // module
+        self.api_indent()?;
+        if !self.word("docs") {
+            return Err(PhosError::new(
+                self.file,
+                self.peek().span,
+                "api module erwartet genau einen docs-Block.",
+            ));
+        }
+        self.bump();
+        let mut docs = Documentation::default();
+        self.parse_docs(&mut docs)?;
+        self.skip_newlines();
+        self.expect(&TokenKind::Dedent, "Ende von api module nach docs")?;
+        Ok(crate::api::ModuleDocs {
+            span,
+            docs,
+            last_line: self.api_last_line(),
+        })
+    }
+
+    pub(super) fn api_last_line(&self) -> usize {
+        self.tokens[..self.pos]
+            .iter()
+            .rev()
+            .find(|token| token.kind == TokenKind::Newline)
+            .expect("an API block always starts on a new line")
+            .span
+            .line
+    }
+
     pub(super) fn docs_description(
         &mut self,
         docs: &mut Documentation,

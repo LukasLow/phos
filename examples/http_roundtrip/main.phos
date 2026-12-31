@@ -1,0 +1,32 @@
+import "web_http" as http
+import "sync_thread" as thread
+
+def handle(req http:Request) -> http:Response:
+    if req.path == "/health":
+        return http:ok("ok")
+    if req.path == "/hello":
+        return http:json("{\"msg\": \"Hallo aus Phos!\"}")
+    else:
+        return http:not_found("Nicht gefunden: " + req.path)
+
+def run_server(address Str):
+    result := http:serve_requests(address, 2, handle)
+    print("Server:", result)
+
+def!rs local_address() -> Str:
+    return rs() -> Str { std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string() }
+
+def main():
+    ADDR := local_address()
+    start:
+        run_server(ADDR)
+    first := ""
+    tries := 0
+    while first == "" and tries < 200:
+        first = http:get_local(ADDR, "/hello") || ""
+        tries += 1
+        if first == "":
+            thread:sleep_ms(10)
+    second := http:get_local(ADDR, "/missing")
+    print("R1:", first)
+    print("R2:", second)

@@ -1,0 +1,5 @@
+[package]
+name = "httpapi_demo"
+
+[deps]
+math_numerics = { path = "../../../phos_libs/math_numerics" }

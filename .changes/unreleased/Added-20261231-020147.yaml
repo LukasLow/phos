@@ -1,0 +1,3 @@
+kind: Added
+body: Read module overviews from `api module:` with `phos api docs` and find them with `phos api search --kind module`.
+time: 2026-12-31T02:01:47.918806Z

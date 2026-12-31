@@ -1,0 +1,16 @@
+import "os_env" as os
+from .lookup import select_lookup
+
+def main():
+    # Synthetic, sorted exactly like a successful os:environment() result.
+    entries := [os:EnvEntry("EMPTY", ""), os:EnvEntry("MODE", "demo")]
+    lookup := select_lookup(entries)
+    for name in ["MODE", "EMPTY", "ABSENT"]:
+        pos := lookup(entries, name) || -1
+        if pos in 0..len(entries):
+            if entries[pos].value == "":
+                print("empty")
+            else:
+                print("present")
+        else:
+            print("absent")

@@ -156,14 +156,7 @@ impl Parser<'_> {
             self.expect(&TokenKind::Newline, "API-Zeilenumbruch")?;
             self.skip_newlines();
         }
-        let last_line = self.tokens[..self.pos]
-            .iter()
-            .rev()
-            // Newline carries the closing line of a triple-quoted description.
-            .find(|t| t.kind == TokenKind::Newline)
-            .unwrap()
-            .span
-            .line;
+        let last_line = self.api_last_line();
         self.bump();
         for field in ["version", "input", "output", "errors"] {
             if !seen.contains(field) {
