@@ -1,0 +1,3 @@
+kind: Changed
+body: Add native arithmetic inline hints and emit typed integer shift distance literals without removing runtime checks.
+time: 2026-12-31T04:30:00Z
