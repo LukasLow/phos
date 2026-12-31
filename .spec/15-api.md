@@ -132,7 +132,16 @@ verbleibenden Tests; auch der unveränderliche entfernte Blob muss
 importfrei sein, alle verbleibenden Dateien unverändert und ihre
 Testgraphen isoliert. Eine einzelne isolierte Umbenennung mit identischem
 Blob wählt ausschließlich die neuen Test-IDs, unter denselben
-Voraussetzungen und nur im vollständigen Projektumfang. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
+Voraussetzungen und nur im vollständigen Projektumfang. Wenn genau eine
+gewöhnliche importfreie Quelle auf Projektebene entfernt und genau eine
+verbleibende gewöhnliche Quelle versioniert geändert wurde, können
+potenzielle frühere Abhängigkeiten konservativ ausgewählt werden.
+Historische Inhalte werden nur als begrenzte unveränderliche Git-Blobs
+geprüft, nicht ausgeführt; die veränderte Quelle und aktuelle Quellen
+unterstützen hier nur einfache relative Imports. Nur nachweislich
+unveränderte importfreie Testdateien mit einem tatsächlichen isolierten
+Graphen werden ausgelassen. Das rekonstruiert den früheren Graphen nicht
+vollständig. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
 bestimmbaren Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
 bleibt der vollständige gewählte Umfang
 erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen
