@@ -15,12 +15,22 @@ pub struct BuiltRuntime {
 }
 
 pub(crate) fn library_flags(ctx: &crate::comptime::BuildContext) -> Vec<&'static str> {
-    let optimization = if ctx.profile == "prod" {
-        "-Copt-level=3"
-    } else {
-        "-Copt-level=0"
-    };
+    let optimization = ctx.size_optimization.map_or_else(
+        || {
+            if ctx.profile == "prod" {
+                "-Copt-level=3"
+            } else {
+                "-Copt-level=0"
+            }
+        },
+        |opt| opt.rustc_flag(),
+    );
     let mut flags = vec![optimization, "-Coverflow-checks=yes"];
+    // The Rust optimizer otherwise changes the default debug-assertion mode.
+    // Keep Dev/custom profile semantics while only changing optimization.
+    if ctx.size_optimization.is_some() && ctx.profile != "prod" {
+        flags.push("-Cdebug-assertions=yes");
+    }
     if ctx.lto == Some(crate::comptime::NativeLto::Thin) {
         // ThinLTO may consume LLVM bitcode from these native rlibs.
         // The flag list is already hashed into each library cache key.

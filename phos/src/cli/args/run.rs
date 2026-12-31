@@ -4,7 +4,7 @@ use phos::comptime::{BuildContext, NativeLto};
 use phos::driver::{CompileError, Driver};
 use std::process::ExitCode;
 
-pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|quelle#paket[@version]> [-p profil] [--lto off|thin] [-- argumente...]
+pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|quelle#paket[@version]> [-p profil] [--lto off|thin] [--opt s|z] [-- argumente...]
 Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
 Importierte Module behalten die Endung .phos.
 
@@ -13,6 +13,7 @@ für das Programm. Prüfe vor dem Start, welche Daten es lesen oder ändern kann
 
     phos run ./main.phos
     phos run meinproj/main -p prod -- eins zwei
+    phos run ./main.phos --opt z
 
 Für einzelne Skripte genügt ein Dateipfad. Ohne phos.toml bildet der
 Dateiordner die Wurzel für relative Importe. Ein Projektname oder externe
@@ -21,7 +22,8 @@ kein Hilfsmanifest. Gleichnamige Skripte in verschiedenen Ordnern haben
 eigene Cacheeinträge.
 
 Für lokale Prod-Programme gilt ThinLTO wie bei phos build. Externe Quellen
-akzeptieren keine --lto-Option. Sie können nativen Code ausführen. Verwende
+akzeptieren weder --lto noch --opt. --opt s oder z setzt nur die native
+Rust-Größenoptimierung, wie bei phos build. Sie können nativen Code ausführen. Verwende
 nur vertrauenswürdige Pakete. Zur Quellangabe siehe phos skill packages."##;
 
 pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError> {
@@ -30,6 +32,11 @@ pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError
         && target.path.to_string_lossy().contains('#')
         && !(phos::source::is_source(target.path) && target.path.is_file())
     {
+        if target.size_optimization.is_some() {
+            return Err(CompileError::Frontend(
+                "--opt unterstützt nur lokale native Ziele.\n".into(),
+            ));
+        }
         if target.lto.is_some() {
             return Err(CompileError::Frontend(
                 "--lto unterstützt nur lokale Prod-Programmziele.\n".into(),

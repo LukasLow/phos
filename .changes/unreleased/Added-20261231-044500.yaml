@@ -1,0 +1,3 @@
+kind: Added
+body: Add native Rust size optimization (s and z) for local build and run with profile-aware artifact caching and existing LTO behavior.
+time: 2026-12-31T03:45:00Z

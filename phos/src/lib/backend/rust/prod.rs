@@ -121,7 +121,11 @@ impl Driver {
             .arg("--crate-name")
             .arg(sanitize_ident(&manifest.name))
             .arg("-C")
-            .arg("opt-level=3")
+            .arg(match ctx.size_optimization {
+                Some(crate::comptime::SizeOptimization::S) => "opt-level=s",
+                Some(crate::comptime::SizeOptimization::Z) => "opt-level=z",
+                None => "opt-level=3",
+            })
             .arg("-C")
             .arg("debuginfo=0");
 

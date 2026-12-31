@@ -68,6 +68,15 @@ Die explizite Wahl mit `-p` hat Vorrang vor `default_profile` im Manifest.
 Fehlt beides, gilt `dev`. Weitere Profilnamen wie `staging` stehen dem
 Programm zur Verfügung. Der Name `prod` wählt den optimierten Build.
 
+`--opt s` oder `--opt z` wählt bei lokalen nativen `build`- und `run`-Zielen
+Rusts Größenoptimierung, unabhängig von Profil und LTO. Die Einstellungen
+für die Sprache, Überlaufprüfungen, profilabhängige Rust-Debug-Assertions,
+C-Code und Standardwerte bleiben gleich.
+Größenmodi und LTO verwenden passende getrennte Artefaktidentitäten; ohne
+Größenoption bleiben die bisherigen Schlüssel erhalten. Die Optionen sind
+keine Garantie für kleinere Dateien. Fremde Ziele, WASM und externe
+Paketaufrufe werden dadurch nicht unterstützt.
+
 ```phos
 import build
 
