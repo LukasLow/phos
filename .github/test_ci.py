@@ -1,9 +1,24 @@
-"""Small offline regression tests for GitHub Actions routing."""
+"""Offline regression tests for the GitHub Actions helpers."""
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from ci import packages, route, selected
+from ci import check_stdlib, packages, route, selected
+
+
+class CommandLine(unittest.TestCase):
+    def test_plan_command_reports_a_full_fallback(self):
+        script = Path(__file__).with_name("ci.py").resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output), BASE_SHA="")
+            subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
+                           env=env, check=True, capture_output=True)
+            self.assertEqual(output.read_text(), "mode=full\ndocs=true\n")
 
 
 class Selection(unittest.TestCase):
@@ -78,6 +93,13 @@ class Selection(unittest.TestCase):
             (root / "web/http/handler.phos").touch()
             with self.assertRaises(ValueError):
                 packages(root)
+
+
+class StandardLibraryChecks(unittest.TestCase):
+    def test_empty_stdlib_needs_no_compiler_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
+            check_stdlib(Path(tmp), [])
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

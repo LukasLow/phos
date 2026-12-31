@@ -1,7 +1,7 @@
 name: CI
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    types: [opened, reopened, ready_for_review, synchronize, converted_to_draft]
   merge_group:
   push:
     branches: [main]
@@ -16,12 +16,17 @@ defaults:
 permissions:
   contents: read
 
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   verify:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +45,15 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: python -B .github/ci.py plan
+      - name: Require a valid test plan
+        env:
+          MODE: ${{ steps.plan.outputs.mode }}
+          CHECK_DOCS: ${{ steps.plan.outputs.docs }}
+        run: |
+          case "$MODE:$CHECK_DOCS" in
+            full:true|docs:true|stdlib:true|stdlib:false) ;;
+            *) echo "CI did not produce a valid test plan."; exit 1 ;;
+          esac
 
       - name: Documentation
         if: steps.plan.outputs.docs == 'true'
@@ -49,7 +63,9 @@ jobs:
         run: python -B .github/test_ci.py
       - name: Rust toolchain
         if: steps.plan.outputs.mode != 'docs'
-        run: rustup default stable
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
       - name: Compiler tests and Clippy
         if: steps.plan.outputs.mode == 'full'
         working-directory: phos
@@ -58,18 +74,6 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --locked --all-targets -- -D warnings
           cargo test --workspace --locked -- --include-ignored
-      - id: compiler
-        if: steps.plan.outputs.mode != 'docs'
-        run: python -B .github/ci.py compiler-key
-      - id: cache
-        if: steps.plan.outputs.mode != 'docs'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ${{ runner.temp }}/phos-ci
-          key: compiler-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.key }}
-      - name: Build standalone test compiler
-        if: steps.plan.outputs.mode != 'docs' && steps.cache.outputs.cache-hit != 'true'
-        run: python -B .github/ci.py build
       - name: Check imports and run selected stdlib tests in dev and prod
         if: steps.plan.outputs.mode != 'docs'
         run: python -B .github/ci.py stdlib
@@ -79,7 +83,15 @@ jobs:
     needs: verify
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Require every selected check to succeed
-        shell: bash
-        run: test "${{ needs.verify.result }}" = success
+      - name: Require verification of the current ready revision
+        env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        run: |
+          if [[ "$DRAFT" == true ]]; then
+            echo "Draft pull request. Mark it Ready for review to run verification."
+            exit 1
+          fi
+          test "$VERIFY_RESULT" = success
