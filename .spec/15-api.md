@@ -140,8 +140,12 @@ Historische Inhalte werden nur als begrenzte unveränderliche Git-Blobs
 geprüft, nicht ausgeführt; die veränderte Quelle und aktuelle Quellen
 unterstützen hier nur einfache relative Imports. Nur nachweislich
 unveränderte importfreie Testdateien mit einem tatsächlichen isolierten
-Graphen werden ausgelassen. Das rekonstruiert den früheren Graphen nicht
-vollständig. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
+Graphen oder vollständig nachweisbar unveränderte einfache relative
+Abhängigkeitsgraphen werden ausgelassen. Dafür müssen alle erreichbaren
+Quellen und eindeutigen relativen Pfade in allen Versionen unverändert
+sein, der Parser und die einfache Importgrammatik übereinstimmen und
+der tatsächliche aktuelle Graph die nachgewiesene zyklusfreie Hülle
+bestätigen. Das rekonstruiert den früheren Graphen nicht vollständig. Bei anderen strukturellen Änderungen, externen oder nicht eindeutig
 bestimmbaren Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
 bleibt der vollständige gewählte Umfang
 erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen

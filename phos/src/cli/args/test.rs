@@ -48,8 +48,9 @@ umbenannte isolierte Testdatei wird nur mit ihrer neuen Test-ID
 ausgewählt. Bei genau einer entfernten gewöhnlichen Quelle und einer
 veränderten verbleibenden Quelle auf Projektebene bleiben möglicherweise
 frühere Import-Abhängigkeiten konservativ ausgewählt. Nur nachweislich
-unveränderte importfreie unabhängige Testdateien werden übersprungen;
-das ist keine vollständige Rekonstruktion des früheren Graphen.
+unveränderte importfreie unabhängige Testdateien oder vollständig
+nachweisbar unveränderte einfache relative Abhängigkeitsgraphen werden
+übersprungen; das rekonstruiert den früheren Graphen nicht vollständig.
 Bei Unsicherheit bleibt der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
 vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch. In
 GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen

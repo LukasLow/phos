@@ -1505,11 +1505,18 @@ fn affected_tests_dependency_deletion_keeps_transitive_consumers_and_skips_prove
         "consumer.phos",
         "import .mid\ntest \"consumer\":\n    assert mid:value() == 1\n",
     );
-    p.write("stable.phos", "NUMBER Int := 3\n");
+    p.write("stable_leaf.phos", "NUMBER Int := 3\nOTHER Int := 4\n");
+    p.write(
+        "stable.phos",
+        "from .stable_leaf import NUMBER\ndef value() -> Int:\n    return NUMBER\n",
+    );
     p.write(
         "unrelated.phos",
-        "import .stable\ntest \"unrelated\":\n    assert stable:NUMBER == 3\n",
+        "import .stable\ntest \"unrelated\":\n    assert stable:value() == 99\n",
     );
+    // The full compiler accepts grouped imports, but the deliberately
+    // narrower predecessor proof cannot skip this importing test.
+    p.write("complex.phos", "from .stable_leaf import NUMBER, OTHER\ntest \"complex\":\n    assert NUMBER + OTHER == 99\n");
     p.write(
         "independent.phos",
         "test \"independent failure\":\n    assert false\n",
@@ -1532,26 +1539,28 @@ fn affected_tests_dependency_deletion_keeps_transitive_consumers_and_skips_prove
             let stdout = String::from_utf8_lossy(&listed.stdout);
             assert!(
                 stdout.contains("consumer.phos::consumer#1")
-                    && stdout.contains("unrelated.phos::unrelated#1")
+                    && stdout.contains("complex.phos::complex#1")
+                    && !stdout.contains("unrelated.phos::")
                     && !stdout.contains("independent.phos::")
                     && !stdout.contains("leaf.phos::"),
                 "{listed:?}"
             );
             assert!(
                 String::from_utf8_lossy(&listed.stderr)
-                    .contains("2 geänderte Pfade; 2 von 3 Tests ausgewählt"),
+                    .contains("2 geänderte Pfade; 2 von 4 Tests ausgewählt"),
                 "{listed:?}"
             );
             let ran = invoke(&["-p", profile, "--since", &base, "--slowest", "3"]);
             assert!(!ran.status.success(), "{ran:?}");
             assert!(
-                String::from_utf8_lossy(&ran.stdout).contains("2 Tests, 1 fehlgeschlagen"),
+                String::from_utf8_lossy(&ran.stdout).contains("2 Tests, 2 fehlgeschlagen"),
                 "{ran:?}"
             );
             let stderr = String::from_utf8_lossy(&ran.stderr);
             assert!(
                 stderr.contains("consumer.phos::consumer#1")
-                    && stderr.contains("unrelated.phos::unrelated#1")
+                    && stderr.contains("complex.phos::complex#1")
+                    && !stderr.contains("unrelated.phos::")
                     && !stderr.contains("independent.phos::"),
                 "{ran:?}"
             );

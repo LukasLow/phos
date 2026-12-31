@@ -70,6 +70,7 @@ struct Snapshot {
     added: Option<PathBuf>,
     deleted: Option<(PathBuf, Entry)>,
     dependency_deletion: bool,
+    simple_predecessor_topology: bool,
 }
 
 pub(super) struct Selection {
@@ -460,6 +461,132 @@ fn relative_source(source: &str, path: &Path) -> bool {
         && program.from_imports.iter().all(|i| allowed(&i.path))
 }
 
+// The stronger unchanged-closure proof only admits simple direct
+// top-level file names with no case-fold aliases or nested candidates.
+fn simple_dependency_topology(tree: &Tree) -> bool {
+    let mut folded = HashSet::new();
+    tree.keys().all(|path| {
+        path.components().count() == 1
+            && path
+                .to_str()
+                .is_some_and(|name| name.is_ascii() && folded.insert(name.to_ascii_lowercase()))
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case("phos") || isolated_root(path))
+    })
+}
+
+// Prove that the actual parser and the template loader's simple relative
+// import-line grammar see exactly the same edges, without loading either
+// historical or current sources through a provider. Strictly narrower than
+// the ordinary selection branch; any mismatch only prevents skipping.
+fn unchanged_relative_edges(source: &str, path: &Path) -> Option<BTreeSet<PathBuf>> {
+    if source.contains("\"\"\"") || source.contains("'''") || !ordinary_source(source, path, false)
+    {
+        return None;
+    }
+    let file = path.to_string_lossy();
+    let tokens = lex(source, &file).ok()?;
+    if tokens.len() > 512 {
+        return None;
+    }
+    let program = phos::parser::parse(tokens, &file).ok()?;
+    if !program.comptime_ifs.is_empty()
+        || !program.apis.is_empty()
+        || program.module_docs.is_some()
+        || !program.contracts.is_empty()
+    {
+        return None;
+    }
+    let module_file = |path: &phos::ast::ModulePath| {
+        if path.root.is_none()
+            && path.relative_dots == 1
+            && let [name] = path.segments.as_slice()
+        {
+            let path = PathBuf::from(format!("{name}.phos"));
+            isolated_root(&path).then_some(path)
+        } else {
+            None
+        }
+    };
+    let mut names = HashSet::new();
+    let mut edges = BTreeSet::new();
+    for import in &program.imports {
+        if import.alias.is_some()
+            || !names.insert(import.local_name().to_owned())
+            || !edges.insert(module_file(&import.path)?)
+        {
+            return None;
+        }
+    }
+    for import in &program.from_imports {
+        let [symbol] = import.symbols.as_slice() else {
+            return None;
+        };
+        if symbol.alias.is_some()
+            || symbol.name == "main"
+            || !names.insert(symbol.local_name().to_owned())
+            || !edges.insert(module_file(&import.path)?)
+        {
+            return None;
+        }
+    }
+    // Match the loader's actual code_lines, comment stripping and simple
+    // top-level token shape. We intentionally decline aliases and grouped
+    // or multiline imports rather than trying to emulate the loader.
+    let mut loader_edges = BTreeSet::new();
+    for line in phos::api::code_lines(source) {
+        let line = line.split('#').next()?.trim_end();
+        if line.starts_with(' ') {
+            continue;
+        }
+        let words: Vec<_> = line.split_whitespace().collect();
+        let module = match words.as_slice() {
+            ["import", path] => *path,
+            ["from", path, "import", _symbol] => *path,
+            ["import" | "from", ..] => return None,
+            _ => continue,
+        };
+        let candidate = PathBuf::from(format!("{}.phos", module.strip_prefix('.')?));
+        if !isolated_root(&candidate) || !loader_edges.insert(candidate) {
+            return None;
+        }
+    }
+    (edges == loader_edges).then_some(edges)
+}
+
+// The exact current prepared graph is the witness: every reachable vertex
+// is byte-identical across base/head/index/raw and every simple static edge
+// resolves to the same unchanged vertex. Induction over the acyclic closure
+// proves the predecessor closure unchanged without executing history.
+fn unchanged_dependency_closure(root: &Path, graph: &BTreeMap<PathBuf, BTreeSet<PathBuf>>) -> bool {
+    let mut visiting = BTreeSet::new();
+    let mut done = BTreeSet::new();
+    let mut stack = vec![(root, false)];
+    while let Some((path, leaving)) = stack.pop() {
+        if leaving {
+            if !visiting.remove(path) {
+                return false;
+            }
+            done.insert(path);
+            continue;
+        }
+        if done.contains(path) {
+            continue;
+        }
+        let Some(edges) = graph.get(path) else {
+            return false;
+        };
+        if !visiting.insert(path) || visiting.len() > 128 {
+            return false;
+        }
+        stack.push((path, true));
+        stack.extend(edges.iter().rev().map(|edge| (edge.as_path(), false)));
+    }
+    done.len() == graph.len()
+}
+
 // A single independent top-level test addition cannot change an old
 // import-free root's resolution. Do not infer this from today's graph alone.
 fn isolated_root(path: &Path) -> bool {
@@ -747,6 +874,10 @@ impl Snapshot {
                 )
             };
         let dependency_deletion = edited_dependency.is_some();
+        let simple_predecessor_topology = dependency_deletion
+            && [&base_tree, &head_tree, &index]
+                .into_iter()
+                .all(simple_dependency_topology);
         let isolated = added.is_some() || (deleted.is_some() && !dependency_deletion);
         let flags = git(&root, &["ls-files", "-v", "-z"], &[])?;
         if records(&flags)?.len() != index.len()
@@ -879,6 +1010,7 @@ impl Snapshot {
             added,
             deleted,
             dependency_deletion,
+            simple_predecessor_topology,
         })
     }
 }
@@ -935,6 +1067,8 @@ pub(super) fn select(
         let mut bytes = 0u64;
         let mut input_count = 0usize;
         let mut independent_source = false;
+        let mut graph_proof = snapshot.simple_predecessor_topology;
+        let mut unchanged_graph = BTreeMap::new();
         let isolated = snapshot.added.is_some()
             || (snapshot.deleted.is_some() && !snapshot.dependency_deletion);
         for (input, content) in inputs {
@@ -954,6 +1088,20 @@ pub(super) fn select(
             if snapshot.dependency_deletion && input == absolute {
                 independent_source = ordinary_source(content, relative, true);
             }
+            if graph_proof {
+                if snapshot.changed.contains(relative) {
+                    graph_proof = false;
+                } else if let Some(edges) = unchanged_relative_edges(content, relative) {
+                    if unchanged_graph
+                        .insert(relative.to_path_buf(), edges)
+                        .is_some()
+                    {
+                        graph_proof = false;
+                    }
+                } else {
+                    graph_proof = false;
+                }
+            }
             affected |= snapshot.changed.contains(relative);
             bytes = bytes.checked_add(content.len() as u64).ok_or(FALLBACK)?;
         }
@@ -962,14 +1110,17 @@ pub(super) fn select(
         }
         if snapshot.dependency_deletion {
             // With a removed edge the current graph alone cannot prove
-            // predecessor independence. Only a byte-identical ordinary
-            // import-free root, confirmed by its current singleton graph,
-            // can be skipped. All other roots are conservatively selected.
+            // predecessor independence. A byte-identical ordinary import-
+            // free singleton or a fully proven unchanged acyclic relative
+            // closure can be skipped. Other roots remain selected.
             let independent = !snapshot.changed.contains(relative)
                 && isolated_root(relative)
                 && input_count == 1
                 && independent_source;
-            affected |= !independent;
+            let unchanged_closure = graph_proof
+                && unchanged_graph.len() == input_count
+                && unchanged_dependency_closure(relative, &unchanged_graph);
+            affected |= !(independent || unchanged_closure);
         }
         if let Some(added) = &snapshot.added
             && relative == added
@@ -1008,4 +1159,67 @@ pub(super) fn select(
         return Err(FALLBACK);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod dependency_proof_tests {
+    use super::*;
+
+    #[test]
+    fn unchanged_closure_requires_exact_acyclic_inputs_and_simple_topology() {
+        let path = PathBuf::from("root.phos");
+        let dependency = PathBuf::from("leaf.phos");
+        let mut graph = BTreeMap::from([
+            (path.clone(), BTreeSet::from([dependency.clone()])),
+            (dependency.clone(), BTreeSet::new()),
+        ]);
+        assert!(unchanged_dependency_closure(&path, &graph));
+        graph.get_mut(&dependency).unwrap().insert(path.clone());
+        assert!(!unchanged_dependency_closure(&path, &graph));
+        graph.get_mut(&dependency).unwrap().clear();
+        graph.insert(PathBuf::from("extra.phos"), BTreeSet::new());
+        assert!(!unchanged_dependency_closure(&path, &graph));
+        graph.remove(&PathBuf::from("extra.phos"));
+        graph.remove(&dependency);
+        assert!(!unchanged_dependency_closure(&path, &graph));
+
+        let entry = Entry {
+            mode: "100644".into(),
+            oid: "0".repeat(40),
+        };
+        let mut tree = BTreeMap::from([(path.clone(), entry.clone())]);
+        assert!(simple_dependency_topology(&tree));
+        for unsafe_path in [
+            "ROOT.phos",
+            "leaf.PHOS",
+            "leaf/__init__.phos",
+            "nested/README.md",
+        ] {
+            tree.insert(PathBuf::from(unsafe_path), entry.clone());
+            assert!(!simple_dependency_topology(&tree), "{unsafe_path}");
+            tree.remove(Path::new(unsafe_path));
+        }
+    }
+
+    #[test]
+    fn unchanged_relative_edges_match_only_simple_loader_forms() {
+        let path = Path::new("root.phos");
+        assert_eq!(
+            unchanged_relative_edges("import .leaf\nfrom .other import NUMBER\n", path),
+            Some(BTreeSet::from([
+                PathBuf::from("leaf.phos"),
+                PathBuf::from("other.phos")
+            ]))
+        );
+        for source in [
+            "from .leaf import NUMBER, OTHER\n",
+            "import .leaf as local\n",
+            "import ..leaf\n",
+            "import \"external\"\n",
+            "from .leaf import main\n",
+            "import .leaf\nfrom .leaf import NUMBER\n",
+        ] {
+            assert!(unchanged_relative_edges(source, path).is_none(), "{source}");
+        }
+    }
 }
