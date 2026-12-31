@@ -490,9 +490,7 @@ fn active_positional_argument(
     position: (usize, usize),
     fact: &phos::checker::ImportedCallSite,
 ) -> Option<usize> {
-    if fact.module.is_none() {
-        return None;
-    }
+    fact.module.as_ref()?;
     active_argument_spans(
         text,
         position,
