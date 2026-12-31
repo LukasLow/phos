@@ -22,7 +22,7 @@ pub(super) fn supports_plaintext(params: &JsonValue) -> bool {
     })
 }
 
-fn exact_header<'a>(
+pub(super) fn exact_header<'a>(
     text: &'a str,
     name: &str,
     name_span: Span,

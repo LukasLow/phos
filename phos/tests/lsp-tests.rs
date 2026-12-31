@@ -2215,3 +2215,172 @@ fn lsp_direct_imported_call_definition_uses_exact_use_site_and_observed_arity() 
     }
     assert!(!project.0.join("no-cache").exists());
 }
+
+#[test]
+fn lsp_qualified_imported_call_hover_uses_exact_observed_scalar_signature() {
+    let project = Project::new("lsp-imported-call-hover");
+    let root = "file:///virtual/project";
+    let source = "file:///virtual/project/main.phos";
+    let target = "file:///virtual/project/leaf.phos";
+    let alias = "file:///virtual/project/%6ceaf.phos";
+    let original = concat!(
+        "import .leaf as local\r\n",
+        "from .leaf import helper as alias\r\n",
+        "# local:helper 😀\r\n",
+        "def use_it(item Int) -> Int:\r\n",
+        "    return local:helper(item)\r\n",
+        "def bare(item Int) -> Int:\r\n",
+        "    return alias(item)\r\n"
+    );
+    let declaration = "# helper decoy\r\ndef helper(item Int) -> Int:\r\n    return item\r\n";
+    let flags = r#"{"textDocument":{"hover":{"contentFormat":["plaintext"]}}}"#;
+    let frames = graph_session_frames_with_caps(
+        &project,
+        &[root],
+        vec![
+            opened(source, 1, original),
+            hover_request(10, source, 4, 17),
+            opened(target, 1, declaration),
+            hover_request(11, source, 4, 17),
+            hover_request(12, source, 4, 22),
+            hover_request(13, source, 4, 11),
+            hover_request(14, source, 4, 16),
+            hover_request(15, source, 4, 23),
+            hover_request(16, source, 4, 25),
+            hover_request(17, source, 6, 11), // FROM alias intentionally unsupported for hover
+            definition_request(18, source, 6, 11), // definition still supported
+            hover_request(19, source, 2, 8),
+            opened(alias, 1, declaration),
+            hover_request(20, source, 4, 17),
+            changed(alias, "2", "[]"),
+            hover_request(21, source, 4, 17),
+            closed(alias),
+            hover_request(22, source, 4, 17),
+            replaced(source, 2, &format!("import .missing\r\n{original}")),
+            hover_request(23, source, 5, 17),
+            replaced(source, 3, original),
+            replaced(target, 2, "def helper() -> Int:\n    return 17\n"),
+            hover_request(24, source, 4, 17),
+            replaced(target, 3, "def helper(item Str) -> Str:\n    return item\n"),
+            hover_request(25, source, 4, 17), // declared, not argument-typechecked
+            replaced(
+                target,
+                4,
+                "def helper(\n    item Int\n) -> Int:\n    return item\n",
+            ),
+            hover_request(26, source, 4, 17),
+            replaced(target, 5, "def helper(item Int):\n    print(item)\n"),
+            hover_request(27, source, 4, 17),
+            replaced(
+                target,
+                6,
+                "import .main\ndef helper(item Int) -> Int:\n    return item\n",
+            ),
+            hover_request(28, source, 4, 17),
+            replaced(target, 7, declaration),
+            hover_request(29, source, 4, 17),
+            changed(target, "8", "[]"),
+            hover_request(30, source, 4, 17),
+            replaced(target, 7, declaration),
+            hover_request(31, source, 4, 17),
+            replaced(target, 9, declaration),
+            hover_request(32, source, 4, 17),
+            replaced(
+                source,
+                4,
+                "import .leaf as local\ndef use_it(local Int) -> Int:\n    return local:helper(1)\n",
+            ),
+            hover_request(33, source, 2, 17),
+            replaced(
+                source,
+                5,
+                "import .leaf as local\ndef use_it() -> Int:\n    return local:helper()\n",
+            ),
+            replaced(target, 10, "def helper() -> Int:\n    return 2\n"),
+            hover_request(34, source, 2, 17),
+            closed(target),
+            hover_request(35, source, 2, 17),
+        ],
+        flags,
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for (id, line, signature) in [
+        (11, 4, "def helper(item Int) -> Int"),
+        (12, 4, "def helper(item Int) -> Int"),
+        (22, 4, "def helper(item Int) -> Int"),
+        (25, 4, "def helper(item Str) -> Str"),
+        (29, 4, "def helper(item Int) -> Int"),
+        (32, 4, "def helper(item Int) -> Int"),
+        (34, 2, "def helper() -> Int"),
+    ] {
+        let result = reply(id);
+        let contents = result
+            .get("contents")
+            .unwrap_or_else(|| panic!("{id}: {result:?}"));
+        assert_eq!(
+            contents.get("kind").and_then(JsonValue::as_str),
+            Some("plaintext")
+        );
+        assert_eq!(
+            contents.get("value").and_then(JsonValue::as_str),
+            Some(format!("Deklaration (beobachtet, nicht typgeprüft):\n{signature}").as_str())
+        );
+        let range = result.get("range").unwrap();
+        for (key, col) in [("start", 17), ("end", 23)] {
+            let point = range.get(key).unwrap();
+            assert_eq!(
+                point.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                point.get("character").and_then(JsonValue::as_u64),
+                Some(col),
+                "{id}"
+            );
+        }
+    }
+    assert_eq!(
+        reply(18).get("uri").and_then(JsonValue::as_str),
+        Some(target)
+    );
+    for id in [
+        10, 13, 14, 15, 16, 17, 19, 20, 21, 23, 24, 26, 27, 28, 30, 31, 33, 35,
+    ] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    for (roots, caps) in [
+        (&[][..], flags),
+        (
+            &[root][..],
+            r#"{"textDocument":{"hover":{"contentFormat":["markdown"]}}}"#,
+        ),
+    ] {
+        let frames = graph_session_frames_with_caps(
+            &project,
+            roots,
+            vec![
+                opened(source, 1, original),
+                opened(target, 1, declaration),
+                hover_request(10, source, 4, 17),
+            ],
+            caps,
+        );
+        assert!(frames.iter().any(
+            |frame| frame.get("id").and_then(JsonValue::as_u64) == Some(10)
+                && matches!(frame.get("result"), Some(JsonValue::Null))
+        ));
+    }
+    assert!(!project.0.join("no-cache").exists());
+}

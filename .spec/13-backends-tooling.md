@@ -124,7 +124,12 @@ typisierten Konstanten liegt. Das ist Syntaxinformation, keine Typprüfung
 oder Auflösung von Benutzungsstellen. Ungültige, nicht kohärente oder
 nicht eindeutig auflösbare Positionen sowie mehrzeilige oder über 4 KiB lange
 Deklarationen erhalten keine Antwortinformation. Nur Clients, die ausdrücklich
-Klartextformat angeben, erhalten eine Hover-Fähigkeit und Inhalte.
+Klartextformat angeben, erhalten eine Hover-Fähigkeit und Inhalte. Bei
+eindeutiger logischer Wurzel wird am exakten Member eines direkt
+qualifizierten importierten Aufrufs auch die beobachtete gewöhnliche
+einzeilige skalare Funktionssignatur mit explizitem Rückgabetyp angezeigt,
+wenn der vollständige beobachtete Quell- und Zielgraph bereit ist.
+Keine allgemeine Typprüfung, from-Alias-Benutzungsstellen oder Datei-Lektüre.
 Bei ausdrücklich angegebener logischer Wurzel liefert `definition` die exakte
 Namensposition einer gelesenen gewöhnlichen lokalen `:=`-Bindung oder
 formal deklarierten Parameterbindung im selben kohärenten geöffneten Puffer.

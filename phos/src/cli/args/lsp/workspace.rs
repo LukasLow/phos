@@ -472,10 +472,16 @@ fn imported_symbol_request(
 // Exact callee use sites from the same pure checker scopes, not text
 // scanning or a generalized reference/type index. The graph still decides
 // which observed module provides the imported declaration.
-fn imported_call_request(
-    text: &str,
-    position: (usize, usize),
-) -> Option<(usize, ModulePath, String, usize)> {
+struct ImportedCallRequest {
+    index: usize,
+    path: ModulePath,
+    name: String,
+    arity: usize,
+    range: (usize, usize, usize),
+    qualified: bool,
+}
+
+fn imported_call_request(text: &str, position: (usize, usize)) -> Option<ImportedCallRequest> {
     let program = analysis::bounded_syntax(text).ok()?;
     if !symbol_navigation_allowed(&program) {
         return None;
@@ -537,7 +543,14 @@ fn imported_call_request(
             )
         };
         if selected
-            .replace((index, path, original, fact.arity))
+            .replace(ImportedCallRequest {
+                index,
+                path,
+                name: original,
+                arity: fact.arity,
+                range: (row, start, end),
+                qualified: fact.module.is_some(),
+            })
             .is_some()
         {
             return None;
@@ -546,11 +559,7 @@ fn imported_call_request(
     selected
 }
 
-fn direct_symbol_range(
-    text: &str,
-    name: &str,
-    arity: Option<usize>,
-) -> Option<(usize, usize, usize)> {
+fn checked_symbol_program(text: &str, name: &str, arity: Option<usize>) -> Option<Program> {
     let program = analysis::bounded_syntax(text).ok()?;
     if !symbol_navigation_allowed(&program)
         || binding_count(&program, name) != 1
@@ -559,6 +568,15 @@ fn direct_symbol_range(
         return None;
     }
     phos::checker::check_program(&program, "buffer.phos").ok()?;
+    Some(program)
+}
+
+fn direct_symbol_range(
+    text: &str,
+    name: &str,
+    arity: Option<usize>,
+) -> Option<(usize, usize, usize)> {
+    let program = checked_symbol_program(text, name, arity)?;
     let mut declarations = program.items.iter().filter_map(|item| {
         let (candidate, span) = match item {
             Item::Fn(f)
@@ -603,6 +621,88 @@ fn direct_symbol_range(
     super::outline::name_range(text, name, span)
 }
 
+// Only explicit same-line scalar return signatures are shown in this
+// narrow hover slice. Every parameter/type token and delimiter must be
+// present in the exact observed declaration, not reconstructed from a guess.
+fn observed_call_signature(text: &str, name: &str, arity: usize) -> Option<String> {
+    let program = checked_symbol_program(text, name, Some(arity))?;
+    let mut functions = program.items.iter().filter_map(|item| match item {
+        Item::Fn(f) if f.name == name && phos::checker::ordinary_imported_call_target(f, arity) => {
+            Some(f)
+        }
+        _ => None,
+    });
+    let f = functions.next()?;
+    if functions.next().is_some() || f.params.len() > 128 {
+        return None;
+    }
+    let ret = f.ret.as_ref()?;
+    let phos::ast::TypeExpr::Named { path, args, span } = &ret.ty else {
+        return None;
+    };
+    let [ret_name] = path.as_slice() else {
+        return None;
+    };
+    if !args.is_empty() || *span != ret.span {
+        return None;
+    }
+    let (_, (row, _, _)) =
+        super::hover::exact_header(text, name, f.name_span, f.span, ret.span, ":")?;
+    super::outline::name_range(text, ret_name, *span)?;
+    let line = text.split('\n').nth(row)?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let mut cursor = f.name_span.col_end.checked_sub(1)?;
+    let mut parameters = Vec::new();
+    for (index, p) in f.params.iter().enumerate() {
+        let span_name = p.name_span?;
+        let phos::ast::TypeExpr::Named { path, args, span } = p.ty.as_ref()? else {
+            return None;
+        };
+        let [ty] = path.as_slice() else { return None };
+        if !args.is_empty()
+            || !ordinary_function_name(&p.name)
+            || span_name.line != f.name_span.line
+            || span.line != f.name_span.line
+            || p.span.line != f.name_span.line
+            || p.span.col_start != span_name.col_start
+            || p.span.col_end != span.col_end
+        {
+            return None;
+        }
+        super::outline::name_range(text, &p.name, span_name)?;
+        super::outline::name_range(text, ty, *span)?;
+        let start = span_name.col_start.checked_sub(1)?;
+        let gap = line.get(cursor..start)?.trim_matches([' ', '\t']);
+        if gap != if index == 0 { "(" } else { "," } {
+            return None;
+        }
+        let between =
+            line.get(span_name.col_end.checked_sub(1)?..span.col_start.checked_sub(1)?)?;
+        if between.is_empty() || !between.bytes().all(|b| matches!(b, b' ' | b'\t')) {
+            return None;
+        }
+        cursor = span.col_end.checked_sub(1)?;
+        parameters.push(format!("{} {ty}", p.name));
+    }
+    let before_return = line.get(cursor..ret.span.col_start.checked_sub(1)?)?;
+    let compact: String = before_return
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\t'))
+        .collect();
+    if compact != if parameters.is_empty() { "()->" } else { ")->" } {
+        return None;
+    }
+    let signature = format!("def {name}({}) -> {ret_name}", parameters.join(", "));
+    (signature.len() <= 4096).then_some(signature)
+}
+
+fn same_import_path(observed: &ModulePath, path: &ModulePath) -> bool {
+    observed.span == path.span
+        && observed.root == path.root
+        && observed.relative_dots == path.relative_dots
+        && observed.segments == path.segments
+}
+
 impl Roots {
     fn observed_nodes<'a>(&self, root: usize, docs: &'a Documents) -> Vec<Node<'a>> {
         docs.iter()
@@ -645,6 +745,88 @@ impl Roots {
                 })
                 .collect(),
         )
+    }
+
+    fn ready_target(
+        &self,
+        root: usize,
+        nodes: &[Node<'_>],
+        source: usize,
+        index: usize,
+        require_source: bool,
+    ) -> Option<usize> {
+        let edges = self.graph_edges(root, nodes)?;
+        let Destination::Open(target) = edges[source].get(index)?.destination else {
+            return None;
+        };
+        if target == source {
+            return None;
+        }
+        let reachable = reachability(&edges);
+        let statuses = statuses(nodes, &edges, &reachable);
+        if reachable[target][source]
+            || statuses[target] != DependencyStatus::Parsed
+            || (require_source && statuses[source] != DependencyStatus::Parsed)
+        {
+            return None;
+        }
+        Some(target)
+    }
+
+    pub(super) fn imported_call_hover(
+        &self,
+        docs: &Documents,
+        uri: &str,
+        position: (usize, usize),
+    ) -> Option<String> {
+        if !self.unique_document(docs, uri) {
+            return None;
+        }
+        let root = self.root_for_uri(uri)?;
+        let text = docs.view(uri)?.2?;
+        document::text_offset(text, position)?;
+        let nodes = self.observed_nodes(root, docs);
+        let source = nodes
+            .iter()
+            .position(|node| node.editor.is_some_and(|(name, _)| name == uri))?;
+        let source_analysis = nodes[source].analysis.as_ref()?;
+        if source_analysis.status != analysis::Status::Parsed {
+            return None;
+        }
+        let request = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || imported_call_request(text, position))
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        // Bare FROM-alias use-site hover is intentionally not claimed.
+        if !request.qualified
+            || !same_import_path(source_analysis.imports.get(request.index)?, &request.path)
+        {
+            return None;
+        }
+        let target = self.ready_target(root, &nodes, source, request.index, true)?;
+        nodes[target].editor?;
+        let target_text = nodes[target].text?;
+        let signature = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn_scoped(scope, || {
+                    observed_call_signature(target_text, &request.name, request.arity)
+                })
+                .ok()
+                .and_then(|thread| thread.join().ok())
+                .flatten()
+        })?;
+        let (row, start, end) = request.range;
+        Some(format!(
+            r#"{{"contents":{{"kind":"plaintext","value":{}}},"range":{{"start":{{"line":{row},"character":{start}}},"end":{{"line":{row},"character":{end}}}}}}}"#,
+            super::quote(&format!(
+                "Deklaration (beobachtet, nicht typgeprüft):\n{signature}"
+            ))
+        ))
     }
 
     /// Relative import token navigation is intentionally independent of the
@@ -700,9 +882,14 @@ impl Roots {
                         imported_symbol_request(text, position)
                             .map(|(index, path, name)| (index, path, name, None))
                             .or_else(|| {
-                                imported_call_request(text, position).map(
-                                    |(index, path, name, arity)| (index, path, name, Some(arity)),
-                                )
+                                imported_call_request(text, position).map(|request| {
+                                    (
+                                        request.index,
+                                        request.path,
+                                        request.name,
+                                        Some(request.arity),
+                                    )
+                                })
                             })
                     })
                     .ok()
@@ -710,36 +897,16 @@ impl Roots {
                     .flatten()
             })?;
             let observed = source_analysis.imports.get(index)?;
-            if observed.span != path.span
-                || observed.root != path.root
-                || observed.relative_dots != path.relative_dots
-                || observed.segments != path.segments
-            {
+            if !same_import_path(observed, &path) {
                 return None;
             }
             (index, Some((name, arity)))
         };
-        let edges = self.graph_edges(root, &nodes)?;
-        let Destination::Open(target) = edges[source].get(index)?.destination else {
-            return None;
-        };
-        if target == source {
-            return None;
-        }
-        let reachable = reachability(&edges);
-        let statuses = statuses(&nodes, &edges, &reachable);
-        // Unrelated unresolved imports of the source do not prevent
-        // navigation to an otherwise ready target, but cycles do.
-        if reachable[target][source] || statuses[target] != DependencyStatus::Parsed {
-            return None;
-        }
+        // Path definitions retain the exception for unrelated pending
+        // source dependencies; symbol/call use requires the full source graph.
+        let target = self.ready_target(root, &nodes, source, index, member.is_some())?;
         let (target_uri, _) = nodes[target].editor?;
         if let Some((name, arity)) = member {
-            // Direct symbol selection needs the entire observed source
-            // dependency graph, not just the selected module edge.
-            if statuses[source] != DependencyStatus::Parsed {
-                return None;
-            }
             let target_text = nodes[target].text?;
             let (row, start, end) = std::thread::scope(|scope| {
                 std::thread::Builder::new()
@@ -871,6 +1038,40 @@ impl Roots {
 mod tests {
     use super::*;
     use phos::json_mini::parse_json_strict;
+
+    #[test]
+    fn observed_signature_requires_complete_exact_scalar_header() {
+        for (text, arity, expected) in [
+            (
+                "def helper(item Int, flag Bool) -> Int:\n    return item\n",
+                2,
+                "def helper(item Int, flag Bool) -> Int",
+            ),
+            (
+                "def helper( item Int ) -> Int: # note\n    return item\n",
+                1,
+                "def helper(item Int) -> Int",
+            ),
+            (
+                "def helper() -> Int:\n    return 1\n",
+                0,
+                "def helper() -> Int",
+            ),
+        ] {
+            assert_eq!(
+                observed_call_signature(text, "helper", arity).as_deref(),
+                Some(expected)
+            );
+        }
+        for text in [
+            "def helper(\n    item Int\n) -> Int:\n    return item\n",
+            "def helper(item Int!read) -> Int:\n    return item\n",
+            "def helper(item Int):\n    print(item)\n",
+            "def helper(item List[Int]) -> Int:\n    return len(item)\n",
+        ] {
+            assert!(observed_call_signature(text, "helper", 1).is_none());
+        }
+    }
 
     #[test]
     fn explicit_root_uri_fallback_and_folder_limit() {

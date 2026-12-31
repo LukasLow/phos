@@ -40,7 +40,12 @@ Konstanten mit exakten Namensbereichen und unterstützten Symbolarten.
 hover liefert bei ausdrücklich unterstütztem Klartextformat den exakten Deklarationsnamen einer freien
 nicht-fremdsprachigen Funktion mit explizitem Rückgabetyp oder einer
 explizit typisierten Konstanten. Nur derselbe kohärente Puffer und eine
-nachweisbare einzeilige Deklaration; keine Typprüfung oder Benutzungsstellen.
+nachweisbare einzeilige Deklaration; keine allgemeine Typprüfung.
+Bei logischer Wurzel kann am exakten Member eines direkt importierten
+qualifizierten Aufrufs die beobachtete eindeutige einzeilige skalare
+Funktionssignatur mit explizitem Rückgabetyp angezeigt werden. Der
+vollständige beobachtete Graph muss bereit sein; keine from-Alias-
+Benutzungsstellen oder ungeöffnete Dateien.
 definition liefert bei einer ausdrücklich angegebenen logischen Wurzel
 die exakte lokale :=-Bindung oder gewöhnliche Parameterdeklaration eines
 gelesenen Namens oder des nachweisbaren Ziels einer einfachen lokalen
@@ -287,7 +292,16 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                     let result = if hover_enabled {
                         docs.view(uri).and_then(|view| view.2).map_or_else(
                             || "null".to_owned(),
-                            |text| hover::declaration(text, position),
+                            |text| {
+                                let declaration = hover::declaration(text, position);
+                                if declaration == "null" {
+                                    roots
+                                        .imported_call_hover(&docs, uri, position)
+                                        .unwrap_or(declaration)
+                                } else {
+                                    declaration
+                                }
+                            },
                         )
                     } else {
                         "null".to_owned()
