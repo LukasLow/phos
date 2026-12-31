@@ -118,6 +118,17 @@ brauchen keinen Programmeinstieg. `assert` verlangt einen Wahrheitswert.
 `stdout()` liest die im Test erfasste Ausgabe. Bei regulären Builds laufen
 keine Tests. Entfernte Verträge steuern keine aktiven Tests mehr bei.
 
+`phos test --since REF` kann den gewählten Testumfang anhand des gemeinsamen
+Git-Vorfahren, der lokalen Änderungen und der tatsächlich geladenen
+Quellgraphen einschränken. Der erste begrenzte Modus prüft nur kleine,
+reguläre lokale Projekte mit bereits versionierten Phos-Dateien.
+Bei strukturellen Änderungen, externen oder nicht eindeutig bestimmbaren
+Eingaben sowie fehlenden Git-Daten bleibt der vollständige gewählte Umfang
+erhalten. `--list --explain` zeigt Auswahlentscheidungen auf stderr;
+die stabilen Test-IDs bleiben auf stdout. Die Auswahl ist keine atomare
+Momentaufnahme eines gleichzeitig bearbeiteten Projekts.
+
+
 ```phos
 test "Ausgabe":
     print(6)

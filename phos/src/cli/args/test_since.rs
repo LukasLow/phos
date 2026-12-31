@@ -1,0 +1,469 @@
+//! Conservative selection for small, regular local Git-backed projects.
+//! Any uncertainty returns the original requested test scope.
+use super::{files, has_tests};
+use phos::{
+    comptime::BuildContext,
+    driver::{PreparedTests, TestDiscovery},
+    lexer::{TokenKind, lex},
+    test_id::{TestId, TestNameFilter},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fs,
+    io::Read,
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+const LIMIT: usize = 512;
+const BYTES: u64 = 32 * 1024 * 1024;
+const OUTPUT: u64 = 256 * 1024;
+const FALLBACK: &str = "Änderungsumfang nicht eindeutig lokal bestimmbar";
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Entry {
+    mode: String,
+    oid: String,
+}
+type Tree = BTreeMap<PathBuf, Entry>;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Snapshot {
+    root: PathBuf,
+    base: String,
+    head: String,
+    requested: String,
+    index: Tree,
+    worktree: Vec<String>,
+    changed: BTreeSet<PathBuf>,
+}
+
+pub(super) struct Selection {
+    pub graphs: Vec<(PathBuf, PreparedTests)>,
+    pub decisions: Vec<(PathBuf, bool)>,
+    pub filter_matched: bool,
+}
+
+fn git(dir: &Path, args: &[&str], paths: &[PathBuf]) -> Result<Vec<u8>> {
+    let mut child = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ])
+        .args(args)
+        .args(paths)
+        .env_remove("GIT_PAGER")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| FALLBACK)?;
+    let mut bytes = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .ok_or(FALLBACK)?
+        .take(OUTPUT + 1)
+        .read_to_end(&mut bytes);
+    if result.is_err() || bytes.len() as u64 > OUTPUT {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(FALLBACK);
+    }
+    if !child.wait().map_err(|_| FALLBACK)?.success() {
+        return Err(FALLBACK);
+    }
+    Ok(bytes)
+}
+
+fn text(bytes: &[u8]) -> Result<&str> {
+    std::str::from_utf8(bytes).map_err(|_| FALLBACK)
+}
+
+fn one_line(bytes: &[u8]) -> Result<String> {
+    let line = text(bytes)?.strip_suffix('\n').ok_or(FALLBACK)?;
+    if line.is_empty() || line.contains(['\n', '\r']) {
+        return Err(FALLBACK);
+    }
+    Ok(line.to_owned())
+}
+
+fn oid(value: &str) -> Result<&str> {
+    if matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(value)
+    } else {
+        Err(FALLBACK)
+    }
+}
+
+fn revision(dir: &Path, rev: &str) -> Result<String> {
+    let value = one_line(&git(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{rev}^{{commit}}"),
+        ],
+        &[],
+    )?)?;
+    oid(&value)?;
+    Ok(value)
+}
+
+fn path_key(value: &str) -> Result<PathBuf> {
+    let path = PathBuf::from(value);
+    if value.is_empty()
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'))
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err(FALLBACK);
+    }
+    Ok(path)
+}
+
+fn records(bytes: &[u8]) -> Result<Vec<&str>> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = text(bytes)?.strip_suffix('\0').ok_or(FALLBACK)?;
+    let items = body.split('\0').collect::<Vec<_>>();
+    if items.len() > LIMIT {
+        return Err(FALLBACK);
+    }
+    Ok(items)
+}
+
+fn tree(bytes: &[u8], index: bool) -> Result<Tree> {
+    let mut out = Tree::new();
+    for record in records(bytes)? {
+        let (fields, name) = record.split_once('\t').ok_or(FALLBACK)?;
+        let fields = fields.split(' ').collect::<Vec<_>>();
+        let [mode, middle, last] = fields.as_slice() else {
+            return Err(FALLBACK);
+        };
+        let hash = if index && *last == "0" {
+            *middle
+        } else if !index && *middle == "blob" {
+            *last
+        } else {
+            return Err(FALLBACK);
+        };
+        if !matches!(*mode, "100644" | "100755")
+            || out
+                .insert(
+                    path_key(name)?,
+                    Entry {
+                        mode: (*mode).to_owned(),
+                        oid: oid(hash)?.to_owned(),
+                    },
+                )
+                .is_some()
+        {
+            return Err(FALLBACK);
+        }
+    }
+    Ok(out)
+}
+
+fn plain_manifest(content: &str) -> bool {
+    let mut names = 0;
+    let mut profiles = 0;
+    for line in content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let Some((key, raw)) = line.split_once('=') else {
+            return false;
+        };
+        let raw = raw.trim();
+        let Some(value) = raw.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else {
+            return false;
+        };
+        if !phos::manifest::valid_name(value) {
+            return false;
+        }
+        match key.trim() {
+            "name" => names += 1,
+            "default_profile" => profiles += 1,
+            _ => return false,
+        }
+    }
+    names == 1 && profiles <= 1
+}
+
+fn ordinary_source(source: &str, path: &Path) -> bool {
+    !source.contains('@')
+        && lex(source, &path.to_string_lossy()).is_ok_and(|tokens| {
+            tokens.iter().all(|token| {
+                !matches!(
+                    &token.kind,
+                    TokenKind::RawForeignBlock { .. }
+                        | TokenKind::Embed(_)
+                        | TokenKind::Comptime
+                        | TokenKind::Extern
+                        | TokenKind::As
+                        | TokenKind::Bang
+                        | TokenKind::Format(..)
+                ) && !matches!(&token.kind, TokenKind::Ident(name) if name == "templ")
+            })
+        })
+}
+
+#[cfg(unix)]
+fn regular_file(path: &Path, entry: &Entry) -> Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).map_err(|_| FALLBACK)?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || path.canonicalize().map_err(|_| FALLBACK)? != path
+        || (meta.mode() & 0o100 != 0) != (entry.mode == "100755")
+    {
+        return Err(FALLBACK);
+    }
+    Ok(meta.len())
+}
+
+#[cfg(not(unix))]
+fn regular_file(_: &Path, _: &Entry) -> Result<u64> {
+    Err(FALLBACK)
+}
+
+impl Snapshot {
+    fn observe(target: &Path, rev: &str) -> Result<Self> {
+        if !cfg!(unix)
+            || std::env::vars_os()
+                .any(|(key, _)| key != "GIT_PAGER" && key.to_string_lossy().starts_with("GIT_"))
+        {
+            return Err(FALLBACK);
+        }
+        let dir = if target.is_dir() {
+            target
+        } else {
+            target
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+        };
+        let root = PathBuf::from(one_line(&git(
+            dir,
+            &["rev-parse", "--show-toplevel"],
+            &[],
+        )?)?);
+        if root.canonicalize().map_err(|_| FALLBACK)? != root
+            || !fs::symlink_metadata(root.join(".git")).is_ok_and(|m| m.is_dir())
+            || Path::new(&one_line(&git(
+                &root,
+                &["rev-parse", "--absolute-git-dir"],
+                &[],
+            )?)?)
+                != root.join(".git")
+            || one_line(&git(&root, &["rev-parse", "--is-shallow-repository"], &[])?)? != "false"
+        {
+            return Err(FALLBACK);
+        }
+        let requested = revision(&root, rev)?;
+        let head = revision(&root, "HEAD")?;
+        let base = one_line(&git(
+            &root,
+            &["merge-base", "--all", &requested, &head],
+            &[],
+        )?)?;
+        oid(&base)?;
+        let base_tree = tree(&git(&root, &["ls-tree", "-r", "-z", &base], &[])?, false)?;
+        let head_tree = tree(&git(&root, &["ls-tree", "-r", "-z", &head], &[])?, false)?;
+        let index = tree(&git(&root, &["ls-files", "--stage", "-z"], &[])?, true)?;
+        if index.is_empty()
+            || base_tree.keys().ne(index.keys())
+            || head_tree.keys().ne(index.keys())
+        {
+            return Err(FALLBACK);
+        }
+        let flags = git(&root, &["ls-files", "-v", "-z"], &[])?;
+        if records(&flags)?.len() != index.len()
+            || !records(&flags)?.iter().all(|line| line.starts_with("H "))
+        {
+            return Err(FALLBACK);
+        }
+        if !git(
+            &root,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+            &[],
+        )?
+        .is_empty()
+            || !git(
+                &root,
+                &[
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                ],
+                &[],
+            )?
+            .is_empty()
+        {
+            return Err(FALLBACK);
+        }
+        let mut bytes = 0u64;
+        let mut path_bytes = 0usize;
+        for (path, entry) in &index {
+            if base_tree[path].mode != entry.mode || head_tree[path].mode != entry.mode {
+                return Err(FALLBACK);
+            }
+            path_bytes = path_bytes
+                .checked_add(path.as_os_str().len())
+                .ok_or(FALLBACK)?;
+            bytes = bytes
+                .checked_add(regular_file(&root.join(path), entry)?)
+                .ok_or(FALLBACK)?;
+            if bytes > BYTES || path_bytes > 64 * 1024 {
+                return Err(FALLBACK);
+            }
+            if phos::source::is_source(path) {
+                let content = fs::read_to_string(root.join(path)).map_err(|_| FALLBACK)?;
+                if !ordinary_source(&content, path) {
+                    return Err(FALLBACK);
+                }
+            } else if (path.file_name().is_some_and(|name| name == "phos.toml")
+                && path != Path::new("phos.toml"))
+                || path.file_name().is_some_and(|name| name == "phos.lock")
+            {
+                return Err(FALLBACK);
+            }
+        }
+        if !index.contains_key(Path::new("phos.toml"))
+            || !plain_manifest(&fs::read_to_string(root.join("phos.toml")).map_err(|_| FALLBACK)?)
+        {
+            return Err(FALLBACK);
+        }
+        let paths = index.keys().cloned().collect::<Vec<_>>();
+        let raw = git(&root, &["hash-object", "--no-filters", "--"], &paths)?;
+        let worktree = text(&raw)?
+            .lines()
+            .map(|value| oid(value).map(str::to_owned))
+            .collect::<Result<Vec<_>>>()?;
+        if worktree.len() != index.len() {
+            return Err(FALLBACK);
+        }
+        let mut changed = BTreeSet::new();
+        for ((path, entry), current) in index.iter().zip(&worktree) {
+            if base_tree[path].oid != head_tree[path].oid
+                || head_tree[path].oid != entry.oid
+                || &entry.oid != current
+            {
+                if !phos::source::is_source(path) {
+                    return Err(FALLBACK);
+                }
+                changed.insert(path.clone());
+            }
+        }
+        Ok(Self {
+            root,
+            base,
+            head,
+            requested,
+            index,
+            worktree,
+            changed,
+        })
+    }
+}
+
+pub(super) fn select(
+    root: &Path,
+    paths: &[PathBuf],
+    revision: &str,
+    ctx: &BuildContext,
+    filter: Option<&TestNameFilter<'_>>,
+    list: bool,
+) -> Result<Selection> {
+    if paths.len() > LIMIT {
+        return Err(FALLBACK);
+    }
+    let snapshot = Snapshot::observe(root, revision)?;
+    let discovery = TestDiscovery::open().map_err(|_| FALLBACK)?;
+    let mut result = Selection {
+        graphs: Vec::new(),
+        decisions: Vec::new(),
+        filter_matched: false,
+    };
+    let mut seen = HashSet::<TestId>::new();
+    let mut retained = 0u64;
+    for path in paths {
+        let absolute = std::path::absolute(path).map_err(|_| FALLBACK)?;
+        if absolute.canonicalize().map_err(|_| FALLBACK)? != absolute {
+            return Err(FALLBACK);
+        }
+        let relative = absolute
+            .strip_prefix(&snapshot.root)
+            .map_err(|_| FALLBACK)?;
+        if !snapshot.index.contains_key(relative) {
+            return Err(FALLBACK);
+        }
+        if !has_tests(root, path).map_err(|_| FALLBACK)? {
+            continue;
+        }
+        let prepared = discovery
+            .prepare_file_with_context(path, ctx)
+            .map_err(|_| FALLBACK)?;
+        let (manifest, inputs) = prepared.local_selection_inputs().ok_or(FALLBACK)?;
+        if manifest != snapshot.root.join("phos.toml") {
+            return Err(FALLBACK);
+        }
+        let mut affected = false;
+        let mut bytes = 0u64;
+        for (input, content) in inputs {
+            if input.canonicalize().map_err(|_| FALLBACK)? != input {
+                return Err(FALLBACK);
+            }
+            let relative = input.strip_prefix(&snapshot.root).map_err(|_| FALLBACK)?;
+            if !snapshot.index.contains_key(relative)
+                || fs::read_to_string(input).map_err(|_| FALLBACK)? != content
+            {
+                return Err(FALLBACK);
+            }
+            affected |= snapshot.changed.contains(relative);
+            bytes = bytes.checked_add(content.len() as u64).ok_or(FALLBACK)?;
+        }
+        let mut matched = false;
+        for test in prepared.descriptors() {
+            let included = filter.is_none_or(|filter| filter.matches(test));
+            if (list || included) && !seen.insert(test.id.clone()) {
+                return Err(FALLBACK);
+            }
+            matched |= included;
+        }
+        result.filter_matched |= matched;
+        result.decisions.push((path.clone(), affected && matched));
+        if affected && matched {
+            retained = retained.checked_add(bytes).ok_or(FALLBACK)?;
+            if result.graphs.len() >= 64 || retained > BYTES {
+                return Err(FALLBACK);
+            }
+            result.graphs.push((path.clone(), prepared));
+        }
+    }
+    if Snapshot::observe(root, revision)? != snapshot || files(root).map_err(|_| FALLBACK)? != paths
+    {
+        return Err(FALLBACK);
+    }
+    Ok(result)
+}

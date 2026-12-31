@@ -7,10 +7,12 @@ use phos::{
 use std::collections::HashSet;
 use std::{fs, io::IsTerminal, path::Path, time::Duration};
 
+#[path = "test_since.rs"]
+mod since;
 #[path = "test_times.rs"]
 mod times;
 
-pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
+pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--since REF] [--explain] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
 
 Führt benannte Tests auf Dateiebene und in aktiven API-Blöcken aus. Der
 Standardpfad ist der aktuelle Ordner. Ein Datei- oder Ordnerpfad grenzt
@@ -32,6 +34,12 @@ müssen lokal vorliegen.
 Großschreibung. --exact verlangt den ganzen Namen. Beginnt er mit einem
 Bindestrich, verwende --filter=NAME. Ein Filter ohne Treffer liefert
 Exit-Code 1, auch zusammen mit --list.
+
+--since REF prüft betroffene Tests seit dem gemeinsamen Git-Vorfahren
+mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
+kleine lokale Quellgraphen werden eingeschränkt. Bei Unsicherheit bleibt
+der gesamte gewählte Testumfang erhalten. --list --explain legt die
+Auswahlentscheidung zusätzlich auf stderr offen.
 
 Jeder Test läuft als separates natives Programm mit deinen Rechten.
 Verwende nur vertrauenswürdige Projekte. --timeout MS begrenzt die Laufzeit
@@ -59,7 +67,10 @@ fn has_tests(root: &Path, path: &Path) -> Result<bool, String> {
 
 /// The global timings scanner must not consume an option's value.
 pub(crate) fn takes_filter_value(arg: &str) -> bool {
-    matches!(arg, "-p" | "--filter" | "-f" | "--slowest" | "--timeout")
+    matches!(
+        arg,
+        "-p" | "--filter" | "-f" | "--slowest" | "--timeout" | "--since"
+    )
 }
 
 fn parse_timeout(value: &str) -> Result<Duration, String> {
@@ -119,7 +130,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut name = None;
     let mut target = None;
     let mut profile = None;
-    const EXPECTED: &str = "Erwartet Datei oder Ordner, optional -p dev|prod, --list und --filter NAME (-f NAME) [--exact] [--slowest N] [--timeout MS]";
+    let mut revision = None;
+    let mut explain = false;
+    const EXPECTED: &str = "Erwartet Datei oder Ordner, optional -p dev|prod, --list, --since REF, --explain und --filter NAME (-f NAME) [--exact] [--slowest N] [--timeout MS]";
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -132,6 +145,21 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             }
             "--list" if !list => list = true,
             "--exact" if !exact => exact = true,
+            "--explain" if !explain => explain = true,
+            "--since" if revision.is_none() => {
+                let value = args.next().ok_or(EXPECTED)?.as_str();
+                if value.is_empty() || value.starts_with('-') {
+                    return Err(EXPECTED.into());
+                }
+                revision = Some(value);
+            }
+            value if revision.is_none() && value.starts_with("--since=") => {
+                let value = value.strip_prefix("--since=").unwrap();
+                if value.is_empty() || value.starts_with('-') {
+                    return Err(EXPECTED.into());
+                }
+                revision = Some(value);
+            }
             "--timeout" if timeout.is_none() => {
                 timeout = Some(parse_timeout(args.next().ok_or(EXPECTED)?)?);
             }
@@ -170,13 +198,63 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             _ => return Err(EXPECTED.into()),
         }
     }
-    if (exact && name.is_none()) || (list && (slowest.is_some() || timeout.is_some())) {
+    if (exact && name.is_none())
+        || (list && (slowest.is_some() || timeout.is_some()))
+        || (explain && (!list || revision.is_none()))
+    {
         return Err(EXPECTED.into());
     }
     let ctx = profile.unwrap_or_else(BuildContext::dev);
     let name_filter = name.map(|name| TestNameFilter { name, exact });
     let root = target.unwrap_or(Path::new("."));
-    let paths = phos::timings::measure("filesystem-discovery", || files(root))?;
+    let mut paths = phos::timings::measure("filesystem-discovery", || files(root))?;
+    let selection = if let Some(revision) = revision {
+        match since::select(root, &paths, revision, &ctx, name_filter.as_ref(), list) {
+            Ok(selection) => {
+                if name_filter.is_some() && !selection.filter_matched {
+                    return Err("Keine Tests entsprechen dem Namensfilter im gewählten Ziel".into());
+                }
+                if explain {
+                    for (path, selected) in &selection.decisions {
+                        eprintln!(
+                            "{}: {}",
+                            path.display(),
+                            if *selected {
+                                "ausgewählt"
+                            } else {
+                                "nicht betroffen oder ausgefiltert"
+                            }
+                        );
+                    }
+                }
+                Some(selection)
+            }
+            Err(reason) => {
+                eprintln!(
+                    "--since: {reason}; alle Tests im gewählten Umfang werden berücksichtigt."
+                );
+                paths = phos::timings::measure("filesystem-discovery", || files(root))?;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if list && let Some(selection) = &selection {
+        for (_, prepared) in &selection.graphs {
+            for test in prepared
+                .descriptors()
+                .iter()
+                .filter(|test| name_filter.as_ref().is_none_or(|f| f.matches(test)))
+            {
+                println!(
+                    "{}\t{:?}\t{:?}:{}",
+                    test.id, test.id.name, test.id.source, test.line
+                );
+            }
+        }
+        return Ok(true);
+    }
     if list {
         let discovery = TestDiscovery::open().map_err(|e| e.render())?;
         let mut tests = Vec::new();
@@ -215,23 +293,33 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let driver = Driver::new().map_err(|e| e.render())?;
     let mut plan = Vec::new();
     let mut ids = HashSet::new();
-    for path in paths {
-        if preflight {
-            if !has_tests(root, &path)? {
-                continue;
+    let precise = selection.is_some();
+    if let Some(selection) = selection {
+        plan.extend(
+            selection
+                .graphs
+                .into_iter()
+                .map(|(path, prepared)| (path, Some(prepared))),
+        );
+    } else {
+        for path in paths {
+            if preflight {
+                if !has_tests(root, &path)? {
+                    continue;
+                }
+                let prepared = driver
+                    .prepare_test_file_with_context(&path, &ctx)
+                    .map_err(|e| e.render())?;
+                if let Some(prepared) =
+                    retain_selected_graph(prepared, name_filter.as_ref(), &mut ids)?
+                {
+                    plan.push((path, Some(prepared)));
+                }
+            } else {
+                plan.push((path, None));
             }
-            let prepared = driver
-                .prepare_test_file_with_context(&path, &ctx)
-                .map_err(|e| e.render())?;
-            if let Some(prepared) = retain_selected_graph(prepared, name_filter.as_ref(), &mut ids)?
-            {
-                plan.push((path, Some(prepared)));
-            }
-        } else {
-            plan.push((path, None));
         }
     }
-
     let mut total = 0;
     let mut failed = 0;
     let mut rows = Vec::new();
@@ -257,7 +345,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         total += count;
         failed += failures;
     }
-    if total == 0 && name_filter.is_some() {
+    if total == 0 && name_filter.is_some() && !precise {
         return Err("Keine Tests entsprechen dem Namensfilter im gewählten Ziel".into());
     }
     println!("{total} Tests, {failed} fehlgeschlagen");
