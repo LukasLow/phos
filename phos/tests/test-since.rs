@@ -736,7 +736,7 @@ fn affected_tests_select_one_isolated_tracked_addition_only() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(
-                stdout.contains("old_failed.phos::prior failure#1"),
+                stdout.contains("old_failed.phos::prior%20failure#1"),
                 "{out:?}"
             );
             assert!(stderr.contains("alle Tests im gewählten Umfang"), "{out:?}");
@@ -753,7 +753,10 @@ fn affected_tests_select_one_isolated_tracked_addition_only() {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(out.status.success(), "{out:?}");
-            assert_eq!(stdout.trim(), "fresh_root.phos::new passing#1");
+            assert_eq!(
+                stdout.trim(),
+                "test:v1:project:meinproj:fresh_root.phos::new%20passing#1\t\"new passing\"\t\"fresh_root.phos\":1"
+            );
             assert!(
                 stderr.contains("1 geänderte Pfade; 1 von 3 Tests ausgewählt"),
                 "{out:?}"
@@ -798,7 +801,7 @@ fn affected_tests_select_one_isolated_tracked_addition_only() {
             assert!(explicit.status.success(), "{explicit:?}");
             assert_eq!(
                 String::from_utf8_lossy(&explicit.stdout).trim(),
-                "fresh_root.phos::new passing#1"
+                "test:v1:project:meinproj:fresh_root.phos::new%20passing#1\t\"new passing\"\t\"fresh_root.phos\":1"
             );
             assert!(
                 !String::from_utf8_lossy(&explicit.stderr)
