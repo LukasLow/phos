@@ -2,6 +2,37 @@ use crate::ast::*;
 use crate::span::{PhosError, Span};
 use std::collections::HashSet;
 
+/// Native Rust size optimization, independent of the language profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeOptimization {
+    S,
+    Z,
+}
+
+impl SizeOptimization {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "s" => Some(Self::S),
+            "z" => Some(Self::Z),
+            _ => None,
+        }
+    }
+
+    pub fn level(self) -> &'static str {
+        match self {
+            Self::S => "s",
+            Self::Z => "z",
+        }
+    }
+
+    pub(crate) fn rustc_flag(self) -> &'static str {
+        match self {
+            Self::S => "-Copt-level=s",
+            Self::Z => "-Copt-level=z",
+        }
+    }
+}
+
 /// Native Rust link-time optimization for a Prod executable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeLto {
@@ -35,6 +66,7 @@ pub struct BuildContext {
     pub arch: String,
     /// Backend-only switch; does not change build:PROFILE or the frontend key.
     pub lto: Option<NativeLto>,
+    pub size_optimization: Option<SizeOptimization>,
 }
 
 impl BuildContext {
@@ -67,6 +99,7 @@ impl BuildContext {
             os: Self::host_os(),
             arch: Self::host_arch(),
             lto: None,
+            size_optimization: None,
         }
     }
 
@@ -103,10 +136,14 @@ impl BuildContext {
     /// Stable component included in all compiler cache keys.
     pub fn cache_key(&self) -> String {
         // Earlier compilers could emit a module call instead of a method for the same source.
-        format!(
+        let base = format!(
             "ctx:strict-members-v4:{}:{}:{}",
             self.profile, self.os, self.arch
-        )
+        );
+        match self.size_optimization {
+            Some(opt) => format!("{base}:opt-{}", opt.level()),
+            None => base,
+        }
     }
 }
 
@@ -701,6 +738,7 @@ else:
             os: "linux".to_string(),
             arch: "x86_64".to_string(),
             lto: None,
+            size_optimization: None,
         };
         let prog = parse_and_eval(src, &ctx).expect("should evaluate");
         assert!(prog.comptime_ifs.is_empty());

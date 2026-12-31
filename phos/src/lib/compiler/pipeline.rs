@@ -269,6 +269,15 @@ impl Driver {
         ctx: &BuildContext,
         require_main: bool,
     ) -> Result<(Artifact, BuildStats), CompileError> {
+        if ctx.size_optimization.is_some()
+            && (self.external.is_some()
+                || ctx.os != BuildContext::host_os()
+                || ctx.arch != BuildContext::host_arch())
+        {
+            return Err(CompileError::Frontend(
+                "--opt unterstützt nur lokale native Ziele.\n".into(),
+            ));
+        }
         let local_native_prod = ctx.profile == "prod"
             && self.external.is_none()
             && ctx.os == BuildContext::host_os()

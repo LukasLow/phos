@@ -25,6 +25,7 @@ pub struct Target<'a> {
     pub path: &'a Path,
     pub profile: Option<&'a str>,
     pub lto: Option<NativeLto>,
+    pub size_optimization: Option<phos::comptime::SizeOptimization>,
     pub output: Option<&'a Path>,
     pub reverse: bool,
     pub depth: Option<usize>,
@@ -48,6 +49,7 @@ impl<'a> Target<'a> {
         let mut file = false;
         let mut profile = None;
         let mut lto = None;
+        let mut size_optimization = None;
         let mut output = None;
         let mut reverse = false;
         let mut json = false;
@@ -71,6 +73,16 @@ impl<'a> Target<'a> {
                 }
                 "-p" if profile.is_none() => {
                     profile = Some(args.next().filter(|s| valid_name(s)).ok_or_else(usage)?)
+                }
+                "--opt" if matches!(cmd, "build" | "run") && size_optimization.is_none() => {
+                    size_optimization = Some(parse_size_optimization(args.next().unwrap_or(""))?);
+                }
+                s if matches!(cmd, "build" | "run")
+                    && size_optimization.is_none()
+                    && s.starts_with("--opt=") =>
+                {
+                    size_optimization =
+                        Some(parse_size_optimization(s.strip_prefix("--opt=").unwrap())?);
                 }
                 "--lto" if matches!(cmd, "build" | "run") && lto.is_none() => {
                     lto = Some(parse_lto(args.next().unwrap_or(""))?);
@@ -110,6 +122,7 @@ impl<'a> Target<'a> {
             file,
             profile,
             lto,
+            size_optimization,
             output,
             reverse,
             json,
@@ -145,6 +158,7 @@ impl<'a> Target<'a> {
             return Err(lto_profile_error());
         }
         ctx.lto = lto;
+        ctx.size_optimization = self.size_optimization;
         Ok(ctx)
     }
 }
@@ -159,4 +173,12 @@ fn parse_lto(value: &str) -> Result<NativeLto, CompileError> {
 
 fn lto_profile_error() -> CompileError {
     CompileError::Frontend("--lto ist nur im Profil prod für Programme verfügbar.\n".into())
+}
+
+fn parse_size_optimization(value: &str) -> Result<phos::comptime::SizeOptimization, CompileError> {
+    phos::comptime::SizeOptimization::parse(value).ok_or_else(|| {
+        CompileError::Frontend(format!(
+            "Ungültiger --opt-Modus `{value}`: erwartet s oder z.\n"
+        ))
+    })
 }

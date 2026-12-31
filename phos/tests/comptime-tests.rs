@@ -306,6 +306,7 @@ def main():
         os: "linux".to_string(),
         arch: "riscv64".to_string(),
         lto: None,
+        size_optimization: None,
     };
     let rs = driver
         .emit_rust_with_context(&temp_pkg, &ctx)
