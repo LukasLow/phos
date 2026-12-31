@@ -1,4 +1,4 @@
-//! Positive checker evidence for ordinary local/parameter reads and plain local assignment targets.
+//! Positive checker evidence for ordinary local/parameter reads, plain local assignment targets and direct ordinary named calls.
 use super::{analysis, document, outline::name_range, quote};
 
 fn run(uri: &str, text: &str, position: (usize, usize)) -> Option<String> {
@@ -11,7 +11,8 @@ fn run(uri: &str, text: &str, position: (usize, usize)) -> Option<String> {
         let (decl_row, decl_start, decl_end) = name_range(text, &fact.name, fact.declaration_span)?;
         // A local binding or formal parameter must precede its occurrence. Do not repair
         // synthetic or inconsistent ranges, even when the name matches.
-        if (decl_row, decl_end) > (row, start) {
+        if fact.kind == phos::checker::DefinitionKind::Local && (decl_row, decl_end) > (row, start)
+        {
             return None;
         }
         if position.0 == row && (start..end).contains(&position.1) {
@@ -276,5 +277,86 @@ mod tests {
         let text = format!("def choose() -> Int:\n    value := 1\n    return {reads} + value\n");
         let program = analysis::bounded_syntax(&text).ok().unwrap();
         assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::*;
+    use phos::{checker::DefinitionKind, json_mini::parse_json_strict};
+
+    #[test]
+    fn direct_named_calls_prove_forward_identity_and_keep_local_argument_facts() {
+        let uri = "file:///virtual/work/main.phos";
+        let source = concat!(
+            "def use_it(item Int) -> Int:\r\n",
+            "    return answer(item)\r\n",
+            "def answer(value Int) -> Int:\r\n",
+            "    return value\r\n"
+        );
+        let program = analysis::bounded_syntax(source).ok().unwrap();
+        let facts = phos::checker::local_definitions(&program, "buffer.phos").unwrap();
+        assert_eq!(facts.len(), 3);
+        assert_eq!(facts[0].name, "answer");
+        assert_eq!(facts[0].kind, DefinitionKind::Function);
+        assert_eq!(facts[0].occurrence_span, phos::span::Span::new(2, 12, 18));
+        assert_eq!(facts[0].declaration_span, phos::span::Span::new(3, 5, 11));
+        assert_eq!(facts[1].name, "item");
+        assert_eq!(facts[1].kind, DefinitionKind::Local);
+        let result = parse_json_strict(&local(uri, source, (1, 11))).unwrap();
+        let start = result.get("range").unwrap().get("start").unwrap();
+        assert_eq!(document::position(start), Some((2, 4)));
+        assert_eq!(local(uri, source, (1, 17)), "null");
+        let argument = parse_json_strict(&local(uri, source, (1, 18))).unwrap();
+        assert_eq!(
+            document::position(argument.get("range").unwrap().get("start").unwrap()),
+            Some((0, 11))
+        );
+        let reversed = "def answer(value Int) -> Int:\n    return value\ndef use_it(item Int) -> Int:\n    return answer(item)\n";
+        let result = parse_json_strict(&local(uri, reversed, (3, 11))).unwrap();
+        assert_eq!(
+            document::position(result.get("range").unwrap().get("start").unwrap()),
+            Some((0, 4))
+        );
+        let bare = "def answer(value Int) -> Int:\n    return value\ndef use_it():\n    callback := answer\n";
+        assert_eq!(local(uri, bare, (3, 16)), "null");
+    }
+
+    #[test]
+    fn direct_call_facts_decline_unknown_ambiguous_or_unsupported_calls_and_share_limit() {
+        let ordinary = "def answer(value Int) -> Int:\n    return value\n";
+        for body in [
+            "return answer()",
+            "return answer(value=1)",
+            "return answer(answer(1))",
+            "return missing(1)",
+            "return len(1)",
+            "return print(1)",
+            "return answer.value(1)",
+            "answer := 1\n    return answer(1)",
+        ] {
+            let code = format!("{ordinary}def use_it() -> Int:\n    {body}\n");
+            let program = analysis::bounded_syntax(&code).ok().unwrap();
+            assert!(
+                phos::checker::local_definitions(&program, "buffer.phos").is_none(),
+                "{code}"
+            );
+        }
+        let shadow = format!("{ordinary}def use_it(answer Int) -> Int:\n    return answer(1)\n");
+        let program = analysis::bounded_syntax(&shadow).ok().unwrap();
+        assert!(phos::checker::local_definitions(&program, "buffer.phos").is_none());
+        for (extra, expected) in [(125, Some(128)), (126, None)] {
+            let reads = std::iter::repeat_n("item", extra)
+                .collect::<Vec<_>>()
+                .join(" + ");
+            let code = format!(
+                "def use_it(item Int) -> Int:\n    return answer(item) + {reads}\n{ordinary}"
+            );
+            let program = analysis::bounded_syntax(&code).ok().unwrap();
+            assert_eq!(
+                phos::checker::local_definitions(&program, "buffer.phos").map(|facts| facts.len()),
+                expected
+            );
+        }
     }
 }

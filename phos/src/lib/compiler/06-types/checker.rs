@@ -128,13 +128,21 @@ struct VarInfo {
     suppress_unused: bool,
 }
 
-/// A positive ordinary local occurrence, resolved in the same checker scope as
+/// Distinguishes lexical declarations from forward-visible function names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinitionKind {
+    Local,
+    Function,
+}
+
+/// A positive ordinary occurrence, resolved in the same checker scope as
 /// compilation. The ranges belong to the same original parsed program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalDefinition {
     pub name: String,
     pub occurrence_span: Span,
     pub declaration_span: Span,
+    pub kind: DefinitionKind,
 }
 
 const MAX_LOCAL_DEFINITIONS: usize = 128;
@@ -147,18 +155,37 @@ fn ordinary_definition_type(ty: &TypeExpr) -> bool {
                 | "U8" | "U16" | "U32" | "U64" | "U128")))
 }
 
-fn ordinary_definition_expr(expr: &Expr) -> bool {
+type DefinitionFunctions = HashMap<String, (Span, usize)>;
+
+fn direct_definition_function_name(name: &str) -> bool {
+    is_lower_name(name) && !name.starts_with('_') && !matches!(name, "main" | "print" | "len")
+}
+
+fn ordinary_definition_expr(
+    expr: &Expr,
+    functions: &DefinitionFunctions,
+    allow_call: bool,
+) -> bool {
     match expr {
         Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Ident(..) => true,
-        Expr::Unary { expr, .. } => ordinary_definition_expr(expr),
+        Expr::Unary { expr, .. } => ordinary_definition_expr(expr, functions, allow_call),
         Expr::Binary { left, right, .. } => {
-            ordinary_definition_expr(left) && ordinary_definition_expr(right)
+            ordinary_definition_expr(left, functions, allow_call)
+                && ordinary_definition_expr(right, functions, allow_call)
+        }
+        Expr::Call { callee, args, .. } if allow_call => {
+            matches!(callee.as_ref(), Expr::Ident(name, _)
+                if direct_definition_function_name(name)
+                && functions.get(name).is_some_and(|(_, arity)| *arity == args.len()))
+                && args.iter().all(|arg| {
+                    arg.name.is_none() && ordinary_definition_expr(&arg.value, functions, false)
+                })
         }
         _ => false,
     }
 }
 
-fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: usize) -> bool {
+fn ordinary_definition_stmts(body: &[Stmt], functions: &DefinitionFunctions, depth: usize) -> bool {
     if depth > 32 {
         return false;
     }
@@ -168,9 +195,9 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: us
         } => {
             is_lower_name(name)
                 && !name.starts_with("__")
-                && !functions.contains(name.as_str())
+                && !functions.contains_key(name.as_str())
                 && ty.as_ref().is_none_or(ordinary_definition_type)
-                && ordinary_definition_expr(value)
+                && ordinary_definition_expr(value, functions, true)
         }
         Stmt::Assign {
             target: Expr::Ident(name, _),
@@ -180,10 +207,12 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: us
         } => {
             is_lower_name(name)
                 && !name.starts_with("__")
-                && !functions.contains(name.as_str())
-                && ordinary_definition_expr(value)
+                && !functions.contains_key(name.as_str())
+                && ordinary_definition_expr(value, functions, true)
         }
-        Stmt::Return { value, .. } => value.as_ref().is_none_or(ordinary_definition_expr),
+        Stmt::Return { value, .. } => value
+            .as_ref()
+            .is_none_or(|value| ordinary_definition_expr(value, functions, true)),
         // The checker already evaluates each ordinary condition in the
         // enclosing lexical scope and pushes/pops each branch separately.
         // No compile-time or expression-valued branches are admitted.
@@ -194,7 +223,7 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: us
         } => {
             !branches.is_empty()
                 && branches.iter().all(|(condition, statements)| {
-                    ordinary_definition_expr(condition)
+                    ordinary_definition_expr(condition, functions, true)
                         && ordinary_definition_stmts(statements, functions, depth + 1)
                 })
                 && else_body.as_ref().is_none_or(|statements| {
@@ -205,7 +234,7 @@ fn ordinary_definition_stmts(body: &[Stmt], functions: &HashSet<&str>, depth: us
     })
 }
 
-fn ordinary_definition_program(program: &Program) -> bool {
+fn ordinary_definition_functions(program: &Program) -> Option<DefinitionFunctions> {
     if !program.contracts.is_empty()
         || !program.requirements.is_empty()
         || program.module_docs.is_some()
@@ -219,44 +248,53 @@ fn ordinary_definition_program(program: &Program) -> bool {
         || !program.from_imports.is_empty()
         || !program.symbol_origins.is_empty()
     {
-        return false;
+        return None;
     }
-    let mut functions = HashSet::new();
+    let mut functions = DefinitionFunctions::new();
     for item in &program.items {
-        let Item::Fn(f) = item else { return false };
-        if !functions.insert(f.name.as_str()) {
-            return false;
+        let Item::Fn(f) = item else { return None };
+        if f.name_span.line == 0
+            || f.name_span.col_start == 0
+            || f.name_span.col_end.checked_sub(f.name_span.col_start) != Some(f.name.len())
+            || functions
+                .insert(f.name.clone(), (f.name_span, f.params.len()))
+                .is_some()
+        {
+            return None;
         }
     }
-    program.items.iter().all(|item| {
-        let Item::Fn(f) = item else { return false };
-        f.receiver.is_none()
-            && f.foreign.is_none()
-            && f.generics.is_empty()
-            && !f.name.starts_with("__")
-            && f.params.iter().all(|p| {
-                !p.is_self
-                    && p.attach.is_none()
-                    && !functions.contains(p.name.as_str())
-                    && p.ty.as_ref().is_some_and(ordinary_definition_type)
-            })
-            && f.ret
-                .as_ref()
-                .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
-            && ordinary_definition_stmts(&f.body, &functions, 0)
-    })
+    program
+        .items
+        .iter()
+        .all(|item| {
+            let Item::Fn(f) = item else { return false };
+            f.receiver.is_none()
+                && f.foreign.is_none()
+                && f.generics.is_empty()
+                && !f.name.starts_with("__")
+                && f.params.iter().all(|p| {
+                    !p.is_self
+                        && p.attach.is_none()
+                        && !functions.contains_key(p.name.as_str())
+                        && p.ty.as_ref().is_some_and(ordinary_definition_type)
+                })
+                && f.ret
+                    .as_ref()
+                    .is_none_or(|ret| ret.attach.is_none() && ordinary_definition_type(&ret.ty))
+                && ordinary_definition_stmts(&f.body, &functions, 0)
+        })
+        .then_some(functions)
 }
 
-/// Opt-in, bounded evidence for ordinary local/parameter reads and plain
-/// local assignment targets.
+/// Opt-in, bounded evidence for ordinary local/parameter reads, plain
+/// local assignment targets, and direct named ordinary free-function calls.
 /// Unsupported syntax, a binding-check error or overflow yields no evidence.
 /// This is not a full type check, reference index or general name resolver.
 pub fn local_definitions(program: &Program, file: &str) -> Option<Vec<LocalDefinition>> {
-    if !ordinary_definition_program(program) {
-        return None;
-    }
+    let functions = ordinary_definition_functions(program)?;
     let mut checker = Checker::new(file);
     checker.local_definitions = Some(Vec::new());
+    checker.definition_functions = Some(functions);
     checker.run(program, std::iter::empty()).ok()?;
     (!checker.local_definition_overflow).then_some(checker.local_definitions?)
 }
@@ -332,6 +370,7 @@ struct Checker<'a> {
     fixes: Option<Vec<ModuleDot>>,
     local_definitions: Option<Vec<LocalDefinition>>,
     local_definition_overflow: bool,
+    definition_functions: Option<DefinitionFunctions>,
     file: &'a str,
     imported_modules: HashSet<String>,
     build_modules: HashSet<String>,
@@ -347,6 +386,7 @@ impl<'a> Checker<'a> {
             fixes: None,
             local_definitions: None,
             local_definition_overflow: false,
+            definition_functions: None,
             file,
             imported_modules: HashSet::new(),
             build_modules: HashSet::new(),
@@ -1402,18 +1442,59 @@ impl<'a> Checker<'a> {
                 // assignment targets are outside this narrow write scope.
                 .filter(|binding| !assignment || !binding.is_param)
                 .and_then(|binding| binding.definition_span)
-            && let Some(facts) = self.local_definitions.as_mut()
         {
-            if facts.len() == MAX_LOCAL_DEFINITIONS {
-                self.local_definition_overflow = true;
-            } else {
-                facts.push(LocalDefinition {
-                    name: name.into(),
-                    occurrence_span: span,
-                    declaration_span,
-                });
-            }
+            self.push_definition(name, span, declaration_span, DefinitionKind::Local);
         }
+    }
+
+    fn push_definition(
+        &mut self,
+        name: &str,
+        span: Span,
+        declaration_span: Span,
+        kind: DefinitionKind,
+    ) {
+        let Some(facts) = self.local_definitions.as_mut() else {
+            return;
+        };
+        if facts.len() == MAX_LOCAL_DEFINITIONS {
+            self.local_definition_overflow = true;
+        } else {
+            facts.push(LocalDefinition {
+                name: name.into(),
+                occurrence_span: span,
+                declaration_span,
+                kind,
+            });
+        }
+    }
+
+    fn record_direct_call(&mut self, callee: &Expr, args: &[CallArg]) {
+        if self.local_definitions.is_none() {
+            return;
+        }
+        let Expr::Ident(name, span) = callee else {
+            self.local_definitions = None;
+            return;
+        };
+        let Some((declaration_span, arity)) = self
+            .definition_functions
+            .as_ref()
+            .and_then(|functions| functions.get(name))
+            .copied()
+        else {
+            self.local_definitions = None;
+            return;
+        };
+        if !direct_definition_function_name(name)
+            || self.lookup(name).is_some()
+            || arity != args.len()
+            || args.iter().any(|arg| arg.name.is_some())
+        {
+            self.local_definitions = None;
+            return;
+        }
+        self.push_definition(name, *span, declaration_span, DefinitionKind::Function);
     }
 
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
@@ -1485,6 +1566,7 @@ impl<'a> Checker<'a> {
                 self.check_expr(object)
             }
             Expr::Call { callee, args, .. } => {
+                self.record_direct_call(callee, args);
                 self.check_expr(callee)?;
                 for arg in args {
                     self.check_expr(&arg.value)?;

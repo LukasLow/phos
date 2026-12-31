@@ -1960,3 +1960,100 @@ fn lsp_direct_imported_symbol_definition_uses_exact_original_name_and_ready_grap
         );
     }
 }
+
+#[test]
+fn lsp_direct_ordinary_named_call_definition_uses_actual_same_document_scope() {
+    let project = Project::new("lsp-direct-call-definition");
+    let root = "file:///virtual/project";
+    let uri = "file:///virtual/project/main.phos";
+    let alias = "file:///virtual/project/%6dain.phos";
+    let source = concat!(
+        "# answer 😀\r\n",
+        "def use_it(item Int) -> Int:\r\n",
+        "    if item > 0:\r\n",
+        "        return answer(item)\r\n",
+        "    return answer(1)\r\n",
+        "def answer(value Int) -> Int:\r\n",
+        "    return value\r\n"
+    );
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(uri, 1, source),
+            definition_request(10, uri, 3, 15),
+            definition_request(11, uri, 3, 20),
+            definition_request(12, uri, 3, 21),
+            definition_request(13, uri, 3, 22), // actual local parameter
+            definition_request(14, uri, 4, 11),
+            definition_request(15, uri, 0, 3),
+            definition_request(16, uri, 5, 4), // declaration not occurrence
+            opened(alias, 1, source),
+            definition_request(17, uri, 3, 15),
+            changed(alias, "2", "[]"),
+            definition_request(18, uri, 3, 15),
+            closed(alias),
+            definition_request(19, uri, 3, 15),
+            replaced(
+                uri,
+                2,
+                "def use_it() -> Int:\n    return answer()\ndef answer(value Int) -> Int:\n    return value\n",
+            ),
+            definition_request(20, uri, 1, 11),
+            replaced(uri, 3, source),
+            changed(uri, "4", "[]"),
+            definition_request(21, uri, 3, 15),
+            replaced(uri, 3, source),
+            definition_request(22, uri, 3, 15),
+            replaced(uri, 5, source),
+            definition_request(23, uri, 3, 15),
+            closed(uri),
+            definition_request(24, uri, 3, 15),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for (id, line, start, end) in [
+        (10, 5, 4, 10),
+        (11, 5, 4, 10),
+        (13, 1, 11, 15),
+        (14, 5, 4, 10),
+        (19, 5, 4, 10),
+        (23, 5, 4, 10),
+    ] {
+        let result = reply(id);
+        assert_eq!(
+            result.get("uri").and_then(JsonValue::as_str),
+            Some(uri),
+            "{id}: {result:?}"
+        );
+        let range = result.get("range").unwrap();
+        for (key, col) in [("start", start), ("end", end)] {
+            let point = range.get(key).unwrap();
+            assert_eq!(
+                point.get("line").and_then(JsonValue::as_u64),
+                Some(line),
+                "{id}"
+            );
+            assert_eq!(
+                point.get("character").and_then(JsonValue::as_u64),
+                Some(col),
+                "{id}"
+            );
+        }
+    }
+    for id in [12, 15, 16, 17, 18, 20, 21, 22, 24] {
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
+    }
+    assert!(!project.0.join("no-cache").exists());
+}
