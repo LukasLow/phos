@@ -212,7 +212,7 @@ impl Parser<'_> {
     ) -> Result<(), PhosError> {
         let mut wide = HashMap::new();
         let mut scalar = HashSet::new();
-        let mut shift_counts = HashSet::new();
+        let mut shift_counts = HashMap::new();
         let mut count = 0;
         for statement in body {
             match statement {
@@ -293,13 +293,12 @@ impl Parser<'_> {
                         || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named {path, args, ..} if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str"))) {
                         return Err(self.wide_error(*name_span));
                     }
-                    if ty
-                        .as_ref()
-                        .and_then(TypeExpr::wide_shift_count_type)
-                        .is_some()
-                        && value.direct_integer_literal()
+                    if let Some(count_type) = ty.as_ref().and_then(TypeExpr::wide_shift_count_type)
+                        && value.wide_shift_count_initializer(&|prior| {
+                            shift_counts.get(prior) == Some(&count_type)
+                        })
                     {
-                        shift_counts.insert(name.clone());
+                        shift_counts.insert(name.clone(), count_type);
                     }
                     scalar.insert(name.clone());
                 }
@@ -351,12 +350,12 @@ fn wide_arithmetic(
     kind: WideIntKind,
     value: &Expr,
     wide: &HashMap<String, WideIntKind>,
-    shift_counts: &HashSet<String>,
+    shift_counts: &HashMap<String, &'static str>,
 ) -> bool {
     if let Some((_, left, right)) = value.direct_wide_shift() {
         return wide.get(left) == Some(&kind)
             && match right {
-                Expr::Ident(n, _) => shift_counts.contains(n),
+                Expr::Ident(n, _) => shift_counts.contains_key(n),
                 _ => right
                     .wide_shift_literal_distance()
                     .is_some_and(|count| count < kind.width()),
@@ -567,7 +566,7 @@ fn validate_signature_body(
     let error = |span| signature_error(file, span);
     let mut wide = HashMap::new();
     let mut scalar = HashSet::new();
-    let mut shift_counts = HashSet::new();
+    let mut shift_counts = HashMap::new();
     let acceptable_name = |name: &str| {
         name != "print"
             && name != "len"
@@ -640,13 +639,12 @@ fn validate_signature_body(
                     if !(scalar_expr(value, &scalar) || wide_comparison(ty.as_ref(), value, &wide))
                         || !ty.as_ref().is_none_or(|t| matches!(t, TypeExpr::Named { path, args, .. } if path.len() == 1 && args.is_empty() && (crate::types_check::is_builtin_copy_type_name(&path[0]) || path[0] == "Str")))
                     { return Err(error(*name_span)); }
-                    if ty
-                        .as_ref()
-                        .and_then(TypeExpr::wide_shift_count_type)
-                        .is_some()
-                        && value.direct_integer_literal()
+                    if let Some(count_type) = ty.as_ref().and_then(TypeExpr::wide_shift_count_type)
+                        && value.wide_shift_count_initializer(&|prior| {
+                            shift_counts.get(prior) == Some(&count_type)
+                        })
                     {
-                        shift_counts.insert(name.clone());
+                        shift_counts.insert(name.clone(), count_type);
                     }
                     scalar.insert(name.clone());
                 }

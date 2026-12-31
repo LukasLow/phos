@@ -131,7 +131,12 @@ ohne daraus ein Speicherlayout oder eine ABI abzuleiten.
 Direkte Verschiebungen << und >> verwenden einen vorher gebundenen
 gleichartigen breiten Bezeichner links und ein ganzzahliges Abstandsliteral
 oder eine vorher explizit mit Int, I8–I128, U8–U128 oder Usize typisierte
-und durch ein direktes Ganzzahlliteral initialisierte lokale Variable rechts.
+und durch ein direktes Ganzzahlliteral oder einen gewöhnlich geprüften
+skalaren Ausdruck mit `+`, `-` oder `*` initialisierte lokale Variable rechts.
+Dessen Blätter sind Ganzzahlliterale oder frühere nachweisbare lokale
+Abstände desselben nativen Typs; ein direktes Übernehmen eines solchen
+Abstands ist ebenfalls möglich. Die gewöhnlichen skalaren Überlaufprüfungen
+bleiben bestehen.
 Der Abstand muss nichtnegativ und kleiner als die deklarierte Bitbreite
 sein; ungültige Literale werden früh abgelehnt, Variablen zur Laufzeit
 geprüft, auch beim Verschieben von null. Links wird auf die deklarierte

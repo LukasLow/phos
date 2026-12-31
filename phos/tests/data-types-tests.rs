@@ -1284,7 +1284,6 @@ fn fixed_wide_shifts_require_proven_native_count_and_direct_typed_scope() {
         "result I256 := first << 1",
         "result U256 := first << second",
         "result U256 := first >> inferred",
-        "result U256 := first >> computed",
         "result U256 := first >> float_count",
         "result U256 := first >> bool_count",
         "result U256 := first >> signed_size",
@@ -1316,6 +1315,150 @@ fn fixed_wide_shifts_require_proven_native_count_and_direct_typed_scope() {
         }
     }
     p.both("def main():\n    signed I8 := -3\n    minimum I8 := -128\n    print(signed >> 1, minimum << 1)\n", "-2 0\n");
+}
+
+#[test]
+fn fixed_wide_shifts_accept_proven_computed_native_count_bindings() {
+    let p = Project::new();
+    for kind in [
+        "I256", "U256", "I512", "U512", "I1024", "U1024", "I2048", "U2048", "I4096", "U4096",
+    ] {
+        let local = format!(
+            r#"def main():
+    input {kind} := 1
+    base U16 := 63
+    count U16 := base + 1
+    saved U16 := count
+    next U16 := saved * 2 - 1
+    literal U16 := (32 + 32) * 2
+    signed Int := 1
+    alias_count I64 := signed - 1
+    left {kind} := input << count
+    next_left {kind} := input << next
+    other_left {kind} := input << literal
+    zero {kind} := input << alias_count
+    right {kind} := other_left >> saved
+    print(left, next_left, other_left, zero, right, input)
+    print(base, count, saved, next, literal, signed, alias_count)
+"#
+        );
+        let expected = "18446744073709551616 170141183460469231731687303715884105728 340282366920938463463374607431768211456 1 18446744073709551616 1\n63 64 64 127 128 1 0\n";
+        p.both(&local, expected);
+        let signature = format!(
+            "{local}    returned {kind} := helper(input)\n    print(returned, input)\n\ndef helper(input {kind}!read) -> {kind}:\n    base U128 := 63\n    count U128 := base + 1\n    result {kind} := input << count\n    return result\n"
+        );
+        p.both(&signature, &format!("{expected}18446744073709551616 1\n"));
+        for prod in [false, true] {
+            let code = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+            assert!(code.contains(&format!("{kind}::shift_checked(&*input, count, true)")));
+            assert!(code.contains("Arithmetic::add") && code.contains("Arithmetic::mul"));
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_computed_count_distinguishes_scalar_overflow_from_shift_distance() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    for setup in [
+        "base Int := 1\n    count Int := 0 - base",
+        "base U16 := 255\n    count U16 := base + 1",
+        "base U128 := 4294967296\n    count U128 := base + 1",
+    ] {
+        let source = format!(
+            "def main():\n    input U256 := 0\n    {setup}\n    result U256 := input << count\n    print(result)\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{source} {out:?}");
+            assert!(out.stdout.is_empty());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stderr),
+                "Phos: Ungültiger Shift-Abstand\n"
+            );
+        }
+    }
+    for setup in [
+        "count U8 := 255 + 1",
+        "count I8 := 127 + 1",
+        "count U8 := 0 - 1",
+        "count U8 := (255 + 1) - 1",
+    ] {
+        let source = format!(
+            "def main():\n    input U256 := 0\n    {setup}\n    result U256 := input << count\n    print(result)\n"
+        );
+        fs::write(&path, &source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for err in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(err, CompileError::Frontend(_)),
+                    "{source}: {}",
+                    err.render()
+                );
+                let message = err.render();
+                assert!(
+                    message.contains("Überlauf") && !message.contains("Shift-Abstand"),
+                    "{source}: {message}"
+                );
+            }
+        }
+    }
+    for setup in [
+        "base U8 := 255\n    count U8 := base + 1",
+        "base I8 := -128\n    count I8 := base - 1",
+        "base U8 := 128\n    count U8 := base * 2",
+    ] {
+        let source = format!(
+            "def main():\n    input U256 := 0\n    {setup}\n    result U256 := input << count\n    print(result)\n"
+        );
+        for prod in [false, true] {
+            let out = p.run(&source, prod);
+            assert_eq!(out.status.code(), Some(1), "{source} {out:?}");
+            assert!(out.stdout.is_empty());
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("Überlauf")
+                    && !String::from_utf8_lossy(&out.stderr).contains("Shift-Abstand")
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_wide_computed_count_rejects_unproven_native_bindings() {
+    use phos::comptime::BuildContext;
+    let p = Project::new();
+    let path = p.dir.join("main.phos");
+    for setup in [
+        "inferred := 1\n    count Int := inferred + 1",
+        "base U8 := 1 << 2\n    count U8 := base + 1",
+        "base U8 := 1\n    count Int := base + 1",
+        "base U8 := 1\n    count U8 := base | 1",
+        "base U8 := 2\n    count U8 := base // 2",
+        "base U8 := 1\n    count := base + 1",
+    ] {
+        let source = format!(
+            "def main():\n    input U256 := 1\n    {setup}\n    result U256 := input << count\n    print(result)\n"
+        );
+        fs::write(&path, &source).unwrap();
+        for profile in ["dev", "prod"] {
+            let ctx = BuildContext::for_host(profile);
+            for err in [
+                p.driver.check_with_context(&path, &ctx).unwrap_err(),
+                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
+            ] {
+                assert!(
+                    matches!(err, CompileError::Frontend(_)),
+                    "{source}: {}",
+                    err.render()
+                );
+            }
+        }
+    }
 }
 
 const WIDE_BITWISE_VECTORS: &str = include_str!("wide-fixed-bitwise-vectors.tsv");

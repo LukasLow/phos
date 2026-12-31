@@ -349,6 +349,27 @@ impl Expr {
             || matches!(self, Self::Unary { op: UnaryOp::Neg, expr, .. } if matches!(expr.as_ref(), Self::Int(..)))
     }
 
+    /// Local count initialization shape only. The caller supplies prior
+    /// exact native-kind evidence; ordinary scalar checking still owns bounds.
+    pub(crate) fn wide_shift_count_initializer(&self, proven: &impl Fn(&str) -> bool) -> bool {
+        if self.direct_integer_literal() {
+            return true;
+        }
+        match self {
+            Self::Ident(name, _) => proven(name),
+            Self::Binary {
+                op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
+                left,
+                right,
+                ..
+            } => {
+                left.wide_shift_count_initializer(proven)
+                    && right.wide_shift_count_initializer(proven)
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn wide_shift_literal_distance(&self) -> Option<u128> {
         match self {
             Self::Int(value, _) => Some(*value),

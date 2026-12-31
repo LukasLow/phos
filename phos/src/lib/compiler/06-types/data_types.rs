@@ -552,7 +552,15 @@ impl State<'_> {
                     let count_type = ty
                         .as_ref()
                         .and_then(TypeExpr::wide_shift_count_type)
-                        .filter(|_| value.direct_integer_literal());
+                        .filter(|count_type| {
+                            value.wide_shift_count_initializer(&|prior| {
+                                self.wide_shift_counts.get(prior) == Some(count_type)
+                                    && self
+                                        .types
+                                        .get(prior)
+                                        .is_some_and(|actual| actual.as_str() == *count_type)
+                            })
+                        });
                     let expected = ty.as_ref().and_then(numeric);
                     let t = self.expr(value, expected.as_deref())?;
                     self.bind(name, expected.or(t), value);
