@@ -35,6 +35,9 @@ an Go und beim Sicherheitsmodell an Rust.
   Prüfe die öffentliche API, Fehlerfälle, abhängige Module und beide Profile.
   Lege Vergleichsprogramme und Messhilfen ausschließlich im jeweiligen
   `.dev/` ab. Halte die Ergebnisse im PR fest.
+- Öffne neue PRs als Draft (`gh pr create --draft`). Wähle **Ready for review**
+  (`gh pr ready`), sobald die Änderung geprüft ist und Lukas über den Merge
+  entscheiden kann. Bei weiterer Arbeit setze den PR zurück auf Draft.
 - Die Sprachhilfe liegt unter `phos/src/cli/args/skill/static/`. Befehlshilfe
   gehört zum jeweiligen `SKILL`. API-Dokumentation steht im Phos-Quelltext.
 - Führe in `phos/` gezielt `cargo soft -- FILTER` aus. Bei Compileränderungen

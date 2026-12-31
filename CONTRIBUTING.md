@@ -6,6 +6,20 @@ work. Base independent changes on the latest `main`. Keep each pull request
 focused on one change. Discuss changes to language semantics or existing
 public signatures before implementing them.
 
+## Pull request stages
+
+Open new pull requests as **Draft** (`gh pr create --draft`) while you work
+on them. GitHub Actions converts PRs opened as ready to drafts after
+creation.
+
+Choose **Ready for review** (`gh pr ready`) when you want the maintainer to
+review the change and decide whether to merge it. When a PR needs more
+work, choose **Convert to draft**.
+
+The [review view](https://github.com/LukasLow/phos/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse)
+shows open PRs awaiting a review or merge decision, including PRs you
+opened yourself.
+
 ## Build and check a change
 
 Use stable Rust with Cargo, rustfmt, Clippy, Git and a system linker.
