@@ -8,6 +8,7 @@ pub mod check;
 #[path = "editor/_rust.rs"]
 pub mod editor;
 pub mod emit;
+pub mod feedback;
 pub mod fmt;
 pub mod init;
 pub mod lint;

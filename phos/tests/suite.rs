@@ -37,6 +37,8 @@ mod editor;
 mod error_mapping_tests;
 #[path = "errors-optionals-tests.rs"]
 mod errors_optionals_tests;
+#[path = "feedback-tests.rs"]
+mod feedback_tests;
 #[path = "fmt-tests.rs"]
 mod fmt_tests;
 #[path = "graph-tests.rs"]

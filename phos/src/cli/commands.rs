@@ -1,6 +1,7 @@
 //! The CLI, --help and the command sections of phos skill share this registry.
 use super::args::{
-    api, bench, build, cache, check, editor, emit, fmt, init, lint, module, prod, run, skill, test,
+    api, bench, build, cache, check, editor, emit, feedback, fmt, init, lint, module, prod, run,
+    skill, test,
 };
 use phos::driver::CompileError;
 use std::process::ExitCode;
@@ -53,6 +54,7 @@ pub const COMMANDS: &[Command] = &[
     command!("mod vendor", Simple, module::vendor),
     command!("cache info", Simple, cache::info),
     command!("cache clean", Simple, cache::clean),
+    command!("feedback", Simple, feedback),
     command!("skill", Simple, skill),
 ];
 
