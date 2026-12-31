@@ -32,6 +32,10 @@ class Selection(unittest.TestCase):
         for changed, expected in [
             ([], ("full", True)),
             (["README.md", ".spec/stdlib/.index/web/http.toml"], ("docs", True)),
+            (["phos/src/cli/args/skill/static/index.md"], ("full", True)),
+            (["phos/src/cli/args/skill/static/types/all.md"], ("full", True)),
+            (["phos/src/cli/args/editor/static/vscode/README.md"], ("full", True)),
+            (["phos/src/cli/args/skill/static/packages.md", "phos/tests/api-search.rs"], ("full", True)),
             ([".changie.yaml", ".changes/unreleased/Added.yaml"], ("docs", True)),
             ([".changes/unreleased/Fixed.yaml", "stdlib/web/http/server.phos"], ("stdlib", True)),
             ([".changes/unreleased/Added.yaml", "phos/src/main.rs"], ("full", True)),

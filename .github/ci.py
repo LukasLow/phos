@@ -52,9 +52,12 @@ def isolated_suites(paths):
 def route(paths):
     if not paths:
         return "full", True
+    # Markdown below compiler sources is packaged into the executable (the
+    # offline skill guide and editor extension), not just standalone prose.
     docs = [
         p for p in paths
-        if p.suffix.lower() == ".md" or p.parts[0] in {".spec", "docs", ".changes", ".changie.yaml"}
+        if (p.suffix.lower() == ".md" and not p.is_relative_to(Path("phos/src")))
+        or p.parts[0] in {".spec", "docs", ".changes", ".changie.yaml"}
     ]
     code = set(paths) - set(docs)
     if not code:
