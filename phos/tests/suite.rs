@@ -85,6 +85,8 @@ mod stdlib_imports;
 mod structural_generics;
 #[path = "test-list.rs"]
 mod test_list;
+#[path = "test-since.rs"]
+mod test_since;
 #[path = "timings-tests.rs"]
 mod timings_tests;
 #[path = "toolchain-tests.rs"]

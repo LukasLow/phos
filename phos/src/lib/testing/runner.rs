@@ -49,8 +49,16 @@ impl TestDiscovery {
         path: &Path,
         ctx: &BuildContext,
     ) -> Result<Vec<TestDescriptor>, CompileError> {
-        let prepared = self.driver.prepare_tests(path, true, ctx)?;
-        Ok(prepared.descriptors)
+        Ok(self.prepare_file_with_context(path, ctx)?.descriptors)
+    }
+
+    /// Prepare the same offline graph used by listing.
+    pub fn prepare_file_with_context(
+        &self,
+        path: &Path,
+        ctx: &BuildContext,
+    ) -> Result<PreparedTests, CompileError> {
+        self.driver.prepare_tests(path, true, ctx)
     }
 }
 
@@ -67,6 +75,23 @@ pub struct PreparedTests {
 impl PreparedTests {
     pub fn descriptors(&self) -> &[TestDescriptor] {
         &self.descriptors
+    }
+
+    /// Expose the local resolved source graph only if no stdlib packages occur.
+    pub fn local_selection_inputs(&self) -> Option<(&Path, impl Iterator<Item = (&Path, &str)>)> {
+        if self
+            .modules
+            .iter()
+            .any(|module| !module.std_deps.is_empty())
+        {
+            return None;
+        }
+        Some((
+            &self.manifest.manifest_path,
+            self.modules
+                .iter()
+                .map(|module| (Path::new(&module.hl_display), module.hl_source.as_str())),
+        ))
     }
 }
 
