@@ -1,7 +1,3 @@
-#[path = "compiler_version.rs"]
-mod compiler_version;
-pub use compiler_version::declared_compiler_version;
-
 use crate::timings::fs;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

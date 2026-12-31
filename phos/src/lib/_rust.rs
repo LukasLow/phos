@@ -50,7 +50,7 @@ pub mod json_mini;
 pub mod lexer;
 #[path = "lint/lint.rs"]
 pub mod lint;
-#[path = "manifest/manifest.rs"]
+#[path = "manifest/_rust.rs"]
 pub mod manifest;
 #[path = "compiler/08-ownership/mutation.rs"]
 mod mutation;
