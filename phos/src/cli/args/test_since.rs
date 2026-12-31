@@ -4,6 +4,7 @@ use super::{files, has_tests};
 use phos::{
     comptime::BuildContext,
     driver::{PreparedTests, TestDiscovery},
+    json_mini::parse_json_strict,
     lexer::{TokenKind, lex},
     test_id::{TestId, TestNameFilter},
 };
@@ -18,6 +19,8 @@ use std::{
 const LIMIT: usize = 512;
 const BYTES: u64 = 32 * 1024 * 1024;
 const OUTPUT: u64 = 256 * 1024;
+#[cfg(unix)]
+const EVENT_BYTES: u64 = 1024 * 1024;
 const FALLBACK: &str = "Änderungsumfang nicht eindeutig lokal bestimmbar";
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -29,12 +32,38 @@ struct Entry {
 type Tree = BTreeMap<PathBuf, Entry>;
 
 #[derive(Debug, PartialEq, Eq)]
+struct EventStamp {
+    device: u64,
+    inode: u64,
+    bytes: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Basis {
+    Explicit,
+    LocalOrigin,
+    GithubPullRequest { stamp: EventStamp, pr_head: String },
+}
+
+impl Basis {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Explicit => "",
+            Self::LocalOrigin => "(lokaler origin/HEAD) ",
+            Self::GithubPullRequest { .. } => "(GitHub-PR-Ereignis) ",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
 struct Snapshot {
     root: PathBuf,
     base: String,
     head: String,
     requested: String,
-    automatic: bool,
+    basis: Basis,
     index: Tree,
     worktree: Vec<String>,
     changed: BTreeSet<PathBuf>,
@@ -46,7 +75,7 @@ pub(super) struct Selection {
     pub filter_matched: bool,
     pub requested: String,
     pub base: String,
-    pub automatic: bool,
+    pub basis_label: &'static str,
     pub changed_paths: usize,
     pub scoped_tests: usize,
     pub selected_tests: usize,
@@ -129,8 +158,7 @@ fn revision(dir: &Path, rev: &str) -> Result<String> {
     Ok(value)
 }
 
-// Local-only automatic basis. A CI checkout may have a different actual PR
-// base; until event metadata is supported, never guess its integration branch.
+// A CI checkout may have a different actual PR base; never guess its integration branch.
 fn ci_indicator(key: &str) -> bool {
     matches!(
         key,
@@ -149,9 +177,123 @@ fn ci_indicator(key: &str) -> bool {
         || key.starts_with("BITBUCKET_")
 }
 
-fn automatic_revision(root: &Path) -> Result<String> {
-    if std::env::vars_os().any(|(key, _)| ci_indicator(&key.to_string_lossy())) {
+#[cfg(unix)]
+fn event_stamp(meta: &fs::Metadata) -> Result<EventStamp> {
+    use std::os::unix::fs::MetadataExt;
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > EVENT_BYTES {
         return Err(FALLBACK);
+    }
+    Ok(EventStamp {
+        device: meta.dev(),
+        inode: meta.ino(),
+        bytes: meta.len(),
+        modified: (meta.mtime(), meta.mtime_nsec()),
+        changed: (meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+#[cfg(unix)]
+fn read_event(root: &Path, path: &Path) -> Result<(String, EventStamp)> {
+    // The launcher provides a stable external file, never a project path.
+    // Check ordinary path/identity before opening and after the capped read;
+    // this is not a sandbox for hostile concurrent filesystem changes.
+    if !path.is_absolute()
+        || path.as_os_str().len() > 4096
+        || path.starts_with(root)
+        || path.canonicalize().map_err(|_| FALLBACK)? != path
+    {
+        return Err(FALLBACK);
+    }
+    let before = event_stamp(&fs::symlink_metadata(path).map_err(|_| FALLBACK)?)?;
+    let mut file = fs::File::open(path).map_err(|_| FALLBACK)?;
+    if event_stamp(&file.metadata().map_err(|_| FALLBACK)?)? != before {
+        return Err(FALLBACK);
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(EVENT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| FALLBACK)?;
+    if bytes.len() as u64 != before.bytes
+        || event_stamp(&file.metadata().map_err(|_| FALLBACK)?)? != before
+        || event_stamp(&fs::symlink_metadata(path).map_err(|_| FALLBACK)?)? != before
+        || path.canonicalize().map_err(|_| FALLBACK)? != path
+    {
+        return Err(FALLBACK);
+    }
+    Ok((String::from_utf8(bytes).map_err(|_| FALLBACK)?, before))
+}
+
+#[cfg(not(unix))]
+fn read_event(_: &Path, _: &Path) -> Result<(String, EventStamp)> {
+    Err(FALLBACK)
+}
+
+fn event_commit(root: &Path, value: &str) -> Result<String> {
+    // GitHub event SHAs are full object identities, not arbitrary revision
+    // strings or abbreviated/tree/tag references.
+    oid(value)?;
+    if revision(root, value)? != value {
+        return Err(FALLBACK);
+    }
+    Ok(value.to_owned())
+}
+
+fn github_revision(root: &Path, head: &str) -> Result<(String, String, EventStamp)> {
+    if !std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true")
+        || !std::env::var("GITHUB_EVENT_NAME")
+            .is_ok_and(|name| matches!(name.as_str(), "pull_request" | "pull_request_target"))
+        || std::env::vars_os().any(|(key, _)| {
+            let key = key.to_string_lossy();
+            ci_indicator(&key)
+                && !key.starts_with("GITHUB_")
+                && !matches!(key.as_ref(), "CI" | "CONTINUOUS_INTEGRATION")
+        })
+    {
+        return Err(FALLBACK);
+    }
+    let path = PathBuf::from(std::env::var_os("GITHUB_EVENT_PATH").ok_or(FALLBACK)?);
+    let (source, stamp) = read_event(root, &path)?;
+    let event = parse_json_strict(&source).map_err(|_| FALLBACK)?;
+    let pr = event.get("pull_request").ok_or(FALLBACK)?;
+    let sha = |side: &str| {
+        pr.get(side)
+            .and_then(|side| side.get("sha"))
+            .and_then(|sha| sha.as_str())
+            .ok_or(FALLBACK)
+    };
+    let base = event_commit(root, sha("base")?)?;
+    let pr_head = event_commit(root, sha("head")?)?;
+    if base == pr_head || head == base {
+        // In particular pull_request_target's default base-only checkout
+        // has no confirmed PR changes to select against.
+        return Err(FALLBACK);
+    }
+    if head != pr_head {
+        // Only accept the actual PR checkout or an exact two-parent GitHub
+        // merge checkout. Inspect the immutable commit header, not a local
+        // ref name or rewritten ancestry presentation.
+        let raw = git(root, &["cat-file", "commit", head], &[])?;
+        let header = text(&raw)?.split_once("\n\n").ok_or(FALLBACK)?.0;
+        let mut lines = header.lines();
+        oid(lines
+            .next()
+            .and_then(|line| line.strip_prefix("tree "))
+            .ok_or(FALLBACK)?)?;
+        if lines.next().and_then(|line| line.strip_prefix("parent ")) != Some(base.as_str())
+            || lines.next().and_then(|line| line.strip_prefix("parent ")) != Some(pr_head.as_str())
+            || lines.any(|line| line.starts_with("parent "))
+        {
+            return Err(FALLBACK);
+        }
+    }
+    Ok((base, pr_head, stamp))
+}
+
+fn automatic_revision(root: &Path, head: &str) -> Result<(String, Basis)> {
+    if std::env::vars_os().any(|(key, _)| ci_indicator(&key.to_string_lossy())) {
+        let (requested, pr_head, stamp) = github_revision(root, head)?;
+        return Ok((requested, Basis::GithubPullRequest { stamp, pr_head }));
     }
     let target = one_line(&git(
         root,
@@ -180,7 +322,7 @@ fn automatic_revision(root: &Path) -> Result<String> {
     if commit != exact {
         return Err(FALLBACK);
     }
-    Ok(commit)
+    Ok((commit, Basis::LocalOrigin))
 }
 
 fn path_key(value: &str) -> Result<PathBuf> {
@@ -306,6 +448,19 @@ fn regular_file(_: &Path, _: &Entry) -> Result<u64> {
     Err(FALLBACK)
 }
 
+// Legacy grafts can rewrite ancestry even with --no-replace-objects.
+// A missing ordinary info directory or missing graft is acceptable; any
+// present graft, uncertain access, or redirected info directory is not.
+fn ungrafted(root: &Path) -> bool {
+    let info = root.join(".git/info");
+    match fs::symlink_metadata(&info) {
+        Ok(meta) if meta.is_dir() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+        _ => return false,
+    }
+    matches!(fs::symlink_metadata(info.join("grafts")), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
 impl Snapshot {
     fn observe(target: &Path, rev: &str) -> Result<Self> {
         if !cfg!(unix)
@@ -336,22 +491,27 @@ impl Snapshot {
             )?)?)
                 != root.join(".git")
             || one_line(&git(&root, &["rev-parse", "--is-shallow-repository"], &[])?)? != "false"
+            || !ungrafted(&root)
         {
             return Err(FALLBACK);
         }
-        let automatic = rev == "auto";
-        let requested = if automatic {
-            automatic_revision(&root)?
-        } else {
-            revision(&root, rev)?
-        };
         let head = revision(&root, "HEAD")?;
+        let (requested, basis) = if rev == "auto" {
+            automatic_revision(&root, &head)?
+        } else {
+            (revision(&root, rev)?, Basis::Explicit)
+        };
         let base = one_line(&git(
             &root,
             &["merge-base", "--all", &requested, &head],
             &[],
         )?)?;
         oid(&base)?;
+        if !ungrafted(&root)
+            || matches!(&basis, Basis::GithubPullRequest { pr_head, .. } if head != *pr_head && base != requested)
+        {
+            return Err(FALLBACK);
+        }
         let base_tree = tree(&git(&root, &["ls-tree", "-r", "-z", &base], &[])?, false)?;
         let head_tree = tree(&git(&root, &["ls-tree", "-r", "-z", &head], &[])?, false)?;
         let index = tree(&git(&root, &["ls-files", "--stage", "-z"], &[])?, true)?;
@@ -441,12 +601,15 @@ impl Snapshot {
                 changed.insert(path.clone());
             }
         }
+        if !ungrafted(&root) {
+            return Err(FALLBACK);
+        }
         Ok(Self {
             root,
             base,
             head,
             requested,
-            automatic,
+            basis,
             index,
             worktree,
             changed,
@@ -473,7 +636,7 @@ pub(super) fn select(
         filter_matched: false,
         requested: snapshot.requested.clone(),
         base: snapshot.base.clone(),
-        automatic: snapshot.automatic,
+        basis_label: snapshot.basis.label(),
         changed_paths: snapshot.changed.len(),
         scoped_tests: 0,
         selected_tests: 0,

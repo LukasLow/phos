@@ -339,6 +339,18 @@ fn automatic_affected_tests_use_only_local_symbolic_origin_head() {
         ("GITHUB_EVENT_PATH", "/not/read"),
     ]);
     full(&[("GIT_CONFIG_COUNT", "0")]);
+    let graft = p.0.join(".git/info/grafts");
+    fs::write(&graft, "").unwrap();
+    full(&[]);
+    let explicit_graft = invoke(&["--list", "--since", &base], &[]);
+    assert!(
+        explicit_graft.status.success()
+            && String::from_utf8_lossy(&explicit_graft.stdout).contains("unrelated")
+            && String::from_utf8_lossy(&explicit_graft.stderr)
+                .contains("alle Tests im gewählten Umfang"),
+        "{explicit_graft:?}"
+    );
+    fs::remove_file(&graft).unwrap();
     let explicit = invoke(&["--list", "--since", &base], &[("CI", "true")]);
     assert!(
         explicit.status.success()
@@ -409,4 +421,262 @@ fn automatic_affected_tests_use_only_local_symbolic_origin_head() {
         2
     );
     full(&[]);
+}
+
+#[cfg(unix)]
+#[test]
+fn automatic_affected_tests_verify_github_pr_event_and_checkout() {
+    use crate::cli_project::Project;
+    use std::{fs, os::unix::fs::symlink, process::Command};
+
+    let p = Project::new("test-since-github");
+    let local = Project::new("test-since-github-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    let event_path = local.0.join("event.json");
+    let event_path_str = event_path.to_str().unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let commit = |message: &str| {
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ]);
+        git(&["rev-parse", "HEAD"])
+    };
+    p.write("helper.phos", "def number() -> Int:\n    return 1\n");
+    p.write(
+        "affected.phos",
+        "from .helper import number\ntest \"affected\":\n    assert number() == 2\n",
+    );
+    p.write("unrelated.phos", "test \"unrelated\":\n    assert true\n");
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    let old_main = commit("old main");
+    p.write("unrelated.phos", "test \"unrelated\":\n    assert false\n");
+    git(&["add", "unrelated.phos"]);
+    let base = commit("stacked integration branch");
+    p.write("helper.phos", "def number() -> Int:\n    return 2\n");
+    git(&["add", "helper.phos"]);
+    let head = commit("PR head");
+    git(&["update-ref", "refs/remotes/origin/main", &old_main]);
+    git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ]);
+    let event = |base: &str, head: &str| {
+        format!(
+            r#"{{"action":"synchronize","pull_request":{{"base":{{"sha":"{base}"}},"head":{{"sha":"{head}"}},"body":"PRIVATE_EVENT_MARKER"}}}}"#
+        )
+    };
+    let valid = event(&base, &head);
+    fs::write(&event_path, &valid).unwrap();
+    let invoke = |args: &[&str], vars: &[(&str, &str)]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        for key in [
+            "CI",
+            "CONTINUOUS_INTEGRATION",
+            "TF_BUILD",
+            "JENKINS_URL",
+            "TEAMCITY_VERSION",
+            "BUILDKITE",
+            "TRAVIS",
+            "CIRCLECI",
+            "DRONE",
+            "APPVEYOR",
+            "GITLAB_CI",
+            "CODEBUILD_BUILD_ID",
+        ] {
+            cmd.env_remove(key);
+        }
+        for (key, _) in std::env::vars_os() {
+            let key_str = key.to_string_lossy();
+            if key_str.starts_with("GITHUB_")
+                || key_str.starts_with("BITBUCKET_")
+                || key_str.starts_with("GIT_")
+            {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .env("CI", "true")
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_EVENT_NAME", "pull_request")
+            .env("GITHUB_EVENT_PATH", event_path_str)
+            .envs(vars.iter().copied())
+            .arg("test")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let before = git(&["status", "--porcelain"]);
+    let refs_before = git(&["show-ref"]);
+    let selected = |profile: &str, vars: &[(&str, &str)]| {
+        let list = invoke(
+            &["--list", "--since=auto", "--explain", "-p", profile],
+            vars,
+        );
+        assert!(list.status.success(), "{list:?}");
+        let out = String::from_utf8_lossy(&list.stdout);
+        let err = String::from_utf8_lossy(&list.stderr);
+        assert!(
+            out.contains("affected.phos::affected#1") && !out.contains("unrelated"),
+            "{list:?}"
+        );
+        assert!(err.contains(&format!("(GitHub-PR-Ereignis) {base}; gemeinsamer Vorfahr {base}; 1 geänderte Pfade; 1 von 2 Tests ausgewählt.")) && !err.contains("PRIVATE_EVENT_MARKER") && !err.contains(event_path_str), "{err}");
+        let run = invoke(&["--since=auto", "-p", profile], vars);
+        assert!(
+            run.status.success()
+                && String::from_utf8_lossy(&run.stdout).contains("1 Tests, 0 fehlgeschlagen"),
+            "{run:?}"
+        );
+    };
+    for profile in ["dev", "prod"] {
+        selected(profile, &[]);
+        selected(profile, &[("GITHUB_EVENT_NAME", "pull_request_target")]);
+    }
+    assert_eq!(git(&["status", "--porcelain"]), before);
+    assert_eq!(git(&["show-ref"]), refs_before);
+    assert_eq!(fs::read_to_string(&event_path).unwrap(), valid);
+    let full = |vars: &[(&str, &str)]| {
+        let list = invoke(&["--list", "--since=auto", "--explain"], vars);
+        assert!(list.status.success(), "{list:?}");
+        let out = String::from_utf8_lossy(&list.stdout);
+        let err = String::from_utf8_lossy(&list.stderr);
+        assert!(
+            out.contains("affected")
+                && out.contains("unrelated")
+                && err.contains("alle Tests im gewählten Umfang")
+                && !err.contains("GitHub-PR-Ereignis")
+                && !err.contains("PRIVATE_EVENT_MARKER")
+                && !err.contains(event_path_str),
+            "{list:?}"
+        );
+    };
+    for vars in [
+        &[("GITHUB_EVENT_NAME", "push")][..],
+        &[("GITHUB_ACTIONS", "false")],
+        &[("GITHUB_EVENT_NAME", "")],
+        &[("GITHUB_EVENT_PATH", "")],
+        &[("GITHUB_EVENT_PATH", "event.json")],
+        &[("GIT_CONFIG_COUNT", "0")],
+        &[("GITLAB_CI", "true")],
+    ] {
+        full(vars);
+    }
+    for malformed in [
+        "{".to_owned(),
+        format!("{valid} trailing"),
+        format!(
+            r#"{{"pull_request":{{"base":{{"sha":"{base}","sha":"{base}"}},"head":{{"sha":"{head}"}}}}}}"#
+        ),
+        format!(r#"{{"pull_request":{{"base":{{"sha":1.5}},"head":{{"sha":"{head}"}}}}}}"#),
+        format!(r#"{{"pull_request":{{"base":{{"sha":"{base}"}}}}}}"#),
+        event("HEAD", &head),
+        event(&base[..10], &head),
+        event(&"0".repeat(40), &head),
+        event(&base, &"0".repeat(40)),
+        event(&head, &head),
+        event(&base, &old_main),
+    ] {
+        fs::write(&event_path, malformed).unwrap();
+        full(&[]);
+    }
+    fs::write(&event_path, [0xff, 0xfe]).unwrap();
+    full(&[]);
+    fs::write(&event_path, "x".repeat(1024 * 1024 + 1)).unwrap();
+    full(&[]);
+    fs::remove_file(&event_path).unwrap();
+    full(&[]);
+    fs::create_dir(&event_path).unwrap();
+    full(&[]);
+    fs::remove_dir(&event_path).unwrap();
+    let alternate = local.0.join("alternate.json");
+    fs::write(&alternate, &valid).unwrap();
+    symlink(&alternate, &event_path).unwrap();
+    full(&[]);
+    fs::remove_file(&event_path).unwrap();
+    fs::hard_link(&alternate, &event_path).unwrap();
+    full(&[]);
+    fs::remove_file(&event_path).unwrap();
+    fs::write(&event_path, &valid).unwrap();
+    let filtered = invoke(
+        &["--list", "--since=auto", "--filter", "unrelated", "--exact"],
+        &[("GITHUB_EVENT_NAME", "push")],
+    );
+    assert!(
+        filtered.status.success()
+            && String::from_utf8_lossy(&filtered.stdout).contains("unrelated")
+            && !String::from_utf8_lossy(&filtered.stdout).contains("affected"),
+        "{filtered:?}"
+    );
+    let explicit = invoke(&["--list", "--since", &base], &[("GITHUB_EVENT_PATH", "")]);
+    assert!(
+        explicit.status.success()
+            && String::from_utf8_lossy(&explicit.stdout).contains("affected")
+            && !String::from_utf8_lossy(&explicit.stdout).contains("unrelated")
+            && explicit.stderr.is_empty(),
+        "{explicit:?}"
+    );
+
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let make = |parents: &[&str], message: &str| {
+        let mut args = vec![
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            &tree,
+            "-m",
+            message,
+        ];
+        for parent in parents {
+            args.extend(["-p", parent]);
+        }
+        git(&args)
+    };
+    let merge = make(&[&base, &head], "GitHub-style exact merge");
+    git(&["update-ref", "HEAD", &merge]);
+    for profile in ["dev", "prod"] {
+        selected(profile, &[]);
+    }
+    // Even an empty graft file invalidates ancestry evidence; no need to
+    // rely on Git changing its merge-base result. Nonregular or redirected
+    // graft paths must also decline precision.
+    let graft = p.0.join(".git/info/grafts");
+    fs::write(&graft, "").unwrap();
+    full(&[]);
+    fs::remove_file(&graft).unwrap();
+    symlink(local.0.join("missing-graft"), &graft).unwrap();
+    full(&[]);
+    fs::remove_file(&graft).unwrap();
+    fs::create_dir(&graft).unwrap();
+    full(&[]);
+    fs::remove_dir(&graft).unwrap();
+    let wrong = make(&[&head, &base], "reversed parent order");
+    git(&["update-ref", "HEAD", &wrong]);
+    full(&[]);
+    let wrong = make(&[&base], "unrelated checkout");
+    git(&["update-ref", "HEAD", &wrong]);
+    full(&[]);
+    git(&["update-ref", "HEAD", &base]);
+    full(&[("GITHUB_EVENT_NAME", "pull_request_target")]);
+    git(&["update-ref", "HEAD", &head]);
+    assert_eq!(git(&["status", "--porcelain"]), before);
+    assert_eq!(git(&["show-ref"]), refs_before);
 }

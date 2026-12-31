@@ -123,13 +123,20 @@ Git-Vorfahren, der lokalen Änderungen und der tatsächlich geladenen
 Quellgraphen einschränken. Der erste begrenzte Modus prüft nur kleine,
 reguläre lokale Projekte mit bereits versionierten Phos-Dateien.
 Bei strukturellen Änderungen, externen oder nicht eindeutig bestimmbaren
-Eingaben sowie fehlenden Git-Daten bleibt der vollständige gewählte Umfang
-erhalten. `--since auto` nutzt ausschließlich den vorhandenen lokalen symbolischen
-Remote-Tracking-Verweis `refs/remotes/origin/HEAD`. Weder ein Branchname wird
-geraten noch wird ein Fetch ausgelöst. Fehlt der Verweis, ist er nicht eindeutig
-oder wird eine CI-Umgebung erkannt, bleibt der vollständige gewählte Umfang
-(erforderlichen Namensfilter eingeschlossen) erhalten. CI-Ereignisdaten werden
-noch nicht ausgewertet. `--list --explain` zeigt auf stderr den aufgelösten
+Eingaben, umgeschriebener Git-Abstammung (Grafts) sowie fehlenden Git-Daten
+bleibt der vollständige gewählte Umfang
+erhalten. `--since auto` nutzt lokal den vorhandenen symbolischen
+Remote-Tracking-Verweis `refs/remotes/origin/HEAD`. Bei vertrauenswürdig
+vom GitHub-Actions-Launcher bereitgestellten `pull_request`- und
+`pull_request_target`-Ereignissen kann die lokal vorhandene exakte Basis-SHA
+aus einer begrenzten regulären Ereignisdatei außerhalb des Projekts stammen.
+Der lokale Checkout muss der exakten PR-Head-SHA oder einem Commit mit genau
+den beiden Eltern Basis und PR-Head entsprechen. Ein reiner Basis-Checkout
+(zum Beispiel der Standard von `pull_request_target`), unbekannte CI-Systeme,
+fehlende, veränderte oder uneindeutige Daten bewahren den vollständigen
+gewählten Umfang (einschließlich Namensfilter). Weder ein Branchname wird
+geraten noch wird ein Fetch ausgelöst. Diese Prüfung setzt einen
+vertrauenswürdigen stabilen Launcher voraus und ist keine Dateisystem-Sandbox. `--list --explain` zeigt auf stderr den aufgelösten
 Basis-Commit, den gemeinsamen Vorfahren, die Anzahl geänderter Pfade, die
 Anzahl ausgewählter Tests im gefilterten Umfang und die Auswahlentscheidungen;
 die stabilen Test-IDs bleiben auf stdout. Die Auswahl ist keine atomare

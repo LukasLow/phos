@@ -1,0 +1,3 @@
+kind: Added
+body: Resolve automatic affected-test selection from a verified local GitHub pull-request event and matching checkout.
+time: 2026-12-31T05:53:00Z

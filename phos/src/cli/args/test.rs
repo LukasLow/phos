@@ -38,11 +38,13 @@ Exit-Code 1, auch zusammen mit --list.
 --since REF prüft betroffene Tests seit dem gemeinsamen Git-Vorfahren
 mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
 kleine lokale Quellgraphen werden eingeschränkt. Bei Unsicherheit bleibt
-der gesamte gewählte Testumfang erhalten. --since auto verwendet nur den
-lokal vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch.
-Bei erkannter CI-Umgebung oder fehlendem/eindeutig nicht auflösbarem
-origin/HEAD bleibt der vollständige gewählte Umfang erhalten. Es gibt
-keinen Fetch. --list --explain nennt den aufgelösten Commit, gemeinsamen
+der gesamte gewählte Testumfang erhalten. --since auto verwendet lokal den
+vorhandenen symbolischen origin/HEAD, nicht einen geratenen Branch. In
+GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen
+pull_request-/pull_request_target-Ereignis mit überprüften Basis- und
+Head-Commits und passendem Checkout stammen. Andere CI-Umgebungen,
+fehlende oder uneindeutige Basisdaten bewahren den vollständigen Umfang.
+Es gibt keinen Fetch. --list --explain nennt den aufgelösten Commit, gemeinsamen
 Vorfahren, die Zahl geänderter Pfade und ausgewählter Tests sowie die
 Auswahlentscheidung auf stderr; stdout bleibt die ID-Liste.
 
@@ -222,11 +224,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 if explain {
                     eprintln!(
                         "--since: Basis {}{}; gemeinsamer Vorfahr {}; {} geänderte Pfade; {} von {} Tests ausgewählt.",
-                        if selection.automatic {
-                            "(lokaler origin/HEAD) "
-                        } else {
-                            ""
-                        },
+                        selection.basis_label,
                         selection.requested,
                         selection.base,
                         selection.changed_paths,
