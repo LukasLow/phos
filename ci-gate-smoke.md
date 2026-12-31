@@ -1,4 +1,3 @@
 # Temporary CI gate check
 
-```text
-Intentional unmatched fence for the failure test.
+The intentionally invalid documentation fixture has been repaired.
