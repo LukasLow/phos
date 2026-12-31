@@ -1508,3 +1508,141 @@ fn lsp_definition_resolves_plain_local_assignment_targets_only() {
         );
     }
 }
+
+fn formatting_request(id: u32, uri: &str, options: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/formatting","params":{{"textDocument":{{"uri":{}}},"options":{options}}}}}"#,
+        quoted(uri)
+    )
+}
+
+#[test]
+fn lsp_formatting_uses_exact_open_snapshot_and_native_formatter_without_writes() {
+    let project = Project::new("lsp-format-snapshots");
+    let original = "import:\r\n  math\r\n# 😀";
+    let fixed = "import:\r\n    math\r\n# 😀";
+    let trailing = "import:\n  math\n";
+    let fixed_trailing = "import:\n    math\n";
+    project.write("main.phos", "DISK Str := \"do not read or write\"\n");
+    project.write("reference.phos", original);
+    let native = project.invoke("fmt", &["reference.phos"]);
+    assert!(native.status.success(), "{native:?}");
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("reference.phos")).unwrap(),
+        fixed
+    );
+    let uri = file_uri(&project.0.join("main.phos"));
+    let alias = uri.replace("main.phos", "%6dain.phos");
+    let unopened = file_uri(&project.0.join("reference.phos"));
+    let other = "untitled:formatting";
+    let opts = r#"{"tabSize":2,"insertSpaces":false,"insertFinalNewline":true}"#;
+    let request = |id, uri: &str| formatting_request(id, uri, opts);
+    let frames = graph_session_frames(&project, &[], vec![
+        request(10, &uri),
+        request(11, &unopened),
+        opened(&uri, 1, original),
+        request(12, &uri),
+        request(13, &uri), // no hidden edit to the stored buffer
+        opened(&alias, 1, trailing),
+        request(14, &alias),
+        request(15, &uri), // exact URI, not alias substitution
+        replaced(&uri, 2, fixed),
+        request(16, &uri),
+        replaced(&uri, 1, original),
+        request(17, &uri), // stale ignored
+        replaced(&uri, 3, "import:\n  math\ndef missing("),
+        request(18, &uri),
+        replaced(&uri, 4, original),
+        changed(&uri, "5", "[]"),
+        request(19, &uri),
+        replaced(&uri, 4, original),
+        request(20, &uri), // stale cannot recover
+        replaced(&uri, 6, trailing),
+        request(21, &uri),
+        replaced(&uri, 7, "import:\r  math"),
+        request(22, &uri),
+        replaced(&uri, 8, original),
+        request(23, &uri),
+        closed(&uri),
+        request(24, &uri),
+        request(25, &alias),
+        opened(other, 1, original),
+        request(26, other),
+        replaced(other, 2, "TITLE := f\"{value}\"\n"),
+        request(27, other),
+        formatting_request(28, &alias, r#"{"tabSize":0,"insertSpaces":true}"#),
+        formatting_request(29, &alias, r#"{"tabSize":2,"insertSpaces":"yes"}"#),
+        formatting_request(30, &alias, r#"{"tabSize":1.5,"insertSpaces":true}"#),
+        r#"{"jsonrpc":"2.0","id":31,"method":"textDocument/formatting","params":{"textDocument":{}}}"#.to_owned(),
+    ]);
+    let reply = |id| {
+        let matches: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .collect();
+        assert_eq!(matches.len(), 1, "{id}: {matches:?}");
+        matches[0]
+    };
+    assert_eq!(
+        reply(1)
+            .get("result")
+            .unwrap()
+            .get("capabilities")
+            .unwrap()
+            .get("documentFormattingProvider")
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
+    let check = |id, text: &str, line, character| {
+        let [edit] = reply(id)
+            .get("result")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("expected one edit for {id}")
+        };
+        assert_eq!(edit.get("newText").and_then(JsonValue::as_str), Some(text));
+        let range = edit.get("range").unwrap();
+        for (key, row, col) in [("start", 0, 0), ("end", line, character)] {
+            let position = range.get(key).unwrap();
+            assert_eq!(position.get("line").and_then(JsonValue::as_u64), Some(row));
+            assert_eq!(
+                position.get("character").and_then(JsonValue::as_u64),
+                Some(col)
+            );
+        }
+    };
+    for id in [12, 13, 15, 23, 26] {
+        check(id, fixed, 2, 4);
+    }
+    for id in [14, 21, 25] {
+        check(id, fixed_trailing, 2, 0);
+    }
+    for id in [10, 11, 16, 17, 18, 19, 20, 22, 24, 27] {
+        assert!(
+            reply(id)
+                .get("result")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{id}"
+        );
+    }
+    for id in 28..=31 {
+        assert!(
+            matches!(reply(id).get("error").unwrap().get("code"), Some(JsonValue::Number(n)) if *n == -32602.0)
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("main.phos")).unwrap(),
+        "DISK Str := \"do not read or write\"\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("reference.phos")).unwrap(),
+        fixed
+    );
+    assert!(!project.0.join("no-cache").exists());
+}

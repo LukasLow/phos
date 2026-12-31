@@ -4,6 +4,7 @@ use std::io::{BufReader, Read, Write};
 mod analysis;
 mod definition;
 mod document;
+mod formatting;
 mod frame;
 mod hover;
 mod outline;
@@ -28,6 +29,9 @@ sonst rootUri) berücksichtigt er relative Importe zwischen geöffneten
 unkohärente Abhängigkeiten bleiben vorläufig; keine vollständige Typprüfung
 importierter Module. Maximal 128 Wurzeln und 1024 Importkanten je Wurzel.
 Kein Dateizugriff auf Projektquellen, kein Backend, keine Downloads.
+formatting bietet nur die begrenzte native Blockeinrückung für den kohärenten
+geöffneten Puffer mit prüfbarer Syntax; ein Vorschlag, kein Dateischreibzugriff.
+Die feste Sprachformatierung bleibt unabhängig von Einrückungsoptionen.
 documentSymbol liefert eine begrenzte flache Syntaxübersicht des aktuell
 kohärenten geöffneten Puffers: Funktionen, Methoden, all-/one-Typen und
 Konstanten mit exakten Namensbereichen und unterstützten Symbolarten.
@@ -221,9 +225,24 @@ fn serve(mut input: impl Read, mut output: impl Write) -> std::io::Result<()> {
                         &mut output,
                         request_id,
                         &format!(
-                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"hoverProvider":{hover_enabled}{definition_provider}}}}}"#
+                            r#"{{"capabilities":{{"positionEncoding":"utf-16","textDocumentSync":{{"openClose":true,"change":2}},"documentSymbolProvider":true,"documentFormattingProvider":true,"hoverProvider":{hover_enabled}{definition_provider}}}}}"#
                         ),
                     )?;
+                }
+                ("textDocument/formatting", State::Ready) => {
+                    let requested = message.get("params").and_then(|params| {
+                        let uri = params.get("textDocument").and_then(document::uri)?;
+                        formatting::valid_options(params.get("options")?).then_some(uri)
+                    });
+                    let Some(uri) = requested else {
+                        send_error(&mut output, request_id, -32602, "Invalid params")?;
+                        continue;
+                    };
+                    let edits = docs
+                        .view(uri)
+                        .and_then(|view| view.2)
+                        .map_or_else(|| "[]".to_owned(), formatting::edits);
+                    send_result(&mut output, request_id, &edits)?;
                 }
                 ("textDocument/documentSymbol", State::Ready) => {
                     let Some(uri) = message
