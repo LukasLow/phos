@@ -1,5 +1,3 @@
-from .mask import mask
-
 api def insert:
     version "0.1.0"
     docs:
@@ -14,13 +12,17 @@ api def insert:
     permission None
 
 def insert(value U64, offset Int, count Int, field U64) -> Result[U64, Str]:
-    selected := mask(value, offset, count)?
-    if count == 0:
-        if field != 0:
-            return Err("Wert passt nicht in den Bitbereich")
-        return value
-    if field > (selected >> offset):
+    if offset < 0 or offset > 64 or count < 0 or count > 64 - offset:
+        return Err("Bitbereich außerhalb des Worts")
+    if count == 64:
+        return field
+    one U64 := 1
+    bound := one << count
+    if field >= bound:
         return Err("Wert passt nicht in den Bitbereich")
+    if count == 0:
+        return value
+    selected := (bound - 1) << offset
     return (value ^ (value & selected)) | (field << offset)
 
 test "insert für U64 und Grenzwerte":
@@ -33,3 +35,14 @@ test "insert für U64 und Grenzwerte":
     assert insert(0, 1, 2, 4) == Err("Wert passt nicht in den Bitbereich")
     assert insert(0, 64, 0, 1) == Err("Wert passt nicht in den Bitbereich")
     assert insert(0, 63, 2, 1) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, -1, 1, 0) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, 0, -1, 0) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, 1, 64, 0) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, 9223372036854775807, 0, 0) == Err("Bitbereich außerhalb des Worts")
+
+test "Größter gültiger und erster zu großer Feldwert je Breite":
+    one U64 := 1
+    for count in 0..64:
+        bound := one << count
+        assert insert(1, 1, count, bound - 1) == Ok(((bound - 1) << 1) | 1)
+        assert insert(1, 1, count, bound) == Err("Wert passt nicht in den Bitbereich")
