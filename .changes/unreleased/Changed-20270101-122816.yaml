@@ -1,0 +1,3 @@
+kind: Changed
+body: Use stack arrays for short integer list literals passed to known read-only slice parameters.
+time: 2027-01-01T12:28:16.525346095+01:00

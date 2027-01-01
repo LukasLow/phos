@@ -562,3 +562,66 @@ def main():
         p.rejects(&source, "Indexgrenze");
     }
 }
+
+#[test]
+fn short_borrowed_i64_list_arguments_use_stack_arrays_at_known_calls() {
+    let p = Project::new();
+    fs::write(p.dir.join("helper.phos"), "def total(items Slice[I64]) -> I64:\n    result I64 := 0\n    for item in items:\n        result += item\n    return result\n").unwrap();
+    let source = r#"from .helper import total as imported_total
+import .helper
+
+def slice_total(items Slice[Int]) -> Int:
+    total Int := 0
+    for item in items:
+        total += item
+    return total
+
+def list_total(items List[Int]!read) -> Int:
+    total Int := 0
+    for item in items:
+        total += item
+    return total
+
+def generic_count[Item](items Slice[Item]) -> Int:
+    return len(items)
+
+def owned_count(items List[Int]!take) -> Int:
+    return len(items)
+
+def has_items(items Slice[Int]) -> Bool:
+    return len(items) > 0
+
+def mark(number Int) -> Int:
+    print(number)
+    return number
+
+def ordered(prefix Int, items Slice[Int], suffix Int) -> Int:
+    return prefix + slice_total(items) + suffix
+
+def main():
+    left := 4
+    right := 7
+    print(slice_total([left, right]), list_total([left, right]))
+    print(slice_total([mark(1), mark(2)]))
+    print(generic_count([left, right]), owned_count([left, right]), has_items([left, right]))
+    stored := [left, right]
+    print(slice_total(stored), slice_total([1, 2, 3, 4, 5, 6, 7, 8, 9]))
+    explicit I64 := 9
+    print(imported_total([explicit, right]), helper:total([explicit, right]))
+    print(slice_total([]))
+    print(ordered(mark(3), [mark(4), mark(5)], mark(6)))
+"#;
+    p.both(
+        source,
+        "11 11\n1\n2\n3\n2 2 true\n11 45\n16 16\n0\n3\n4\n5\n6\n18\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("slice_total(&[left, right])"));
+        assert!(rust.contains("list_total(&[left, right])"));
+        assert!(rust.contains("generic_count(&vec![left, right])"));
+        assert!(rust.contains("owned_count(vec![left, right])"));
+        assert!(rust.contains("has_items(&vec![left, right])"));
+        assert!(rust.contains("vec![1, 2, 3, 4, 5, 6, 7, 8, 9]"));
+    }
+}
