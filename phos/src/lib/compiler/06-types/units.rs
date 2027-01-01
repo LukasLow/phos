@@ -208,6 +208,19 @@ pub(crate) fn lower(
         }
     }
     let mut exports = UnitApi::default();
+    for imp in program.from_imports.iter().filter(|i| i.exported) {
+        for sym in &imp.symbols {
+            let name = sym.local_name();
+            if let (Some(dim), Some(scales)) = (c.dims.get(name), c.scales.get(name)) {
+                exports
+                    .declared
+                    .insert(name.to_owned(), (dim.clone(), scales.clone()));
+            }
+            if let Some(sig) = c.signatures.get(name) {
+                exports.functions.insert(name.to_owned(), sig.clone());
+            }
+        }
+    }
     for item in &mut program.items {
         match item {
             Item::Unit(u) => {
