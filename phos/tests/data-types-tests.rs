@@ -2384,3 +2384,74 @@ fn bigint_import_and_errors() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("Division durch 0"));
     }
 }
+
+#[test]
+fn bigfloat_literals_and_arithmetic_keep_more_than_f64_precision() {
+    Project::new().both(
+        r#"FIRST BigFloat := 9007199254740993.25
+
+def twice(value BigFloat) -> BigFloat:
+    return value * 2
+
+def main():
+    before BigFloat := 9007199254740992.25
+    part BigFloat := 0.125
+    changed := part!copy
+    changed += 0.125
+    print(FIRST - before, FIRST > before, twice(changed), part)
+    print(-FIRST + before, FIRST / 2, 1 / changed)
+    print(1.000000000000000000000000000001 > part + 0.875)
+    print((FIRST / 3) * 3 == FIRST)
+"#,
+        "1 true 0.5 0.125\n-1 4503599627370496.625 4\ntrue\ntrue\n",
+    );
+}
+
+#[test]
+fn bigfloat_rounds_ties_to_even_and_checks_operators() {
+    let p = Project::new();
+    p.both(
+        r#"def main():
+    base BigFloat := 340282366920938463463374607431768211456
+    print(base + 1 == base, base + 3 == base + 4)
+    dividend BigFloat := 5
+    dividend /= 2
+    print(dividend, dividend * -2, dividend - dividend)
+"#,
+        "true true\n2.5 -5 0\n",
+    );
+    for (expr, diagnostic) in [
+        ("value / 0.0", "Division durch 0"),
+        ("value / (0.25 - 0.25)", "Division durch 0"),
+        ("value // 2", "BigFloat"),
+        ("value << 1", "BigFloat"),
+        ("value % 2", "BigFloat"),
+        ("value & 2", "BigFloat"),
+    ] {
+        p.rejects(
+            &format!("def main():\n    value BigFloat := 1.25\n    print({expr})\n"),
+            diagnostic,
+        );
+    }
+}
+
+#[test]
+fn bigfloat_import_keeps_low_digits_with_a_warm_cache() {
+    let p = Project::new();
+    for (number, expected) in [("9007199254740992.0", "0\n"), ("9007199254740993.0", "1\n")] {
+        fs::write(
+            p.dir.join("numbers.phos"),
+            format!("START BigFloat := {number}\n"),
+        )
+        .unwrap();
+        p.both(
+            "from .numbers import START\ndef main():\n    print(START - 9007199254740992.0)\n",
+            expected,
+        );
+    }
+    for prod in [false, true] {
+        let out = p.run("def divide(value BigFloat) -> BigFloat:\n    return 1 / value\ndef main():\n    print(divide(0.0))\n",prod);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Division durch 0"));
+    }
+}

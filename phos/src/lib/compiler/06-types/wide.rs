@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn literal(
     expr: &mut Expr,
-    kind: WideIntKind,
+    kind: WideNumberKind,
     file: &str,
     constant: Option<(u128, bool)>,
 ) -> Result<bool, PhosError> {
@@ -21,10 +21,13 @@ pub(super) fn literal(
                 } => (&**expr, true),
                 other => (other, false),
             };
-            let Expr::WideInt(WideLiteral::Decimal(text), _) = magnitude else {
-                return Ok(false);
-            };
-            (text.clone(), negative)
+            match magnitude {
+                Expr::WideNumber(WideLiteral::Decimal(text), _) => (text.clone(), negative),
+                Expr::Float(value, _) if kind == WideNumberKind::BigFloat => {
+                    (value.digits.clone(), negative)
+                }
+                _ => return Ok(false),
+            }
         };
     let literal = kind.literal(&digits, negative).ok_or_else(|| {
         PhosError::new(
@@ -33,7 +36,7 @@ pub(super) fn literal(
             format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
         )
     })?;
-    *expr = Expr::WideInt(literal, span);
+    *expr = Expr::WideNumber(literal, span);
     Ok(true)
 }
 
@@ -76,8 +79,8 @@ impl BodyChecker<'_> {
         info.untyped_integers.get(member).copied()
     }
 
-    pub(super) fn wide_kind(&self, expr: &Expr) -> Option<WideIntKind> {
-        WideIntKind::from_type(&self.infer_expr_type(expr)?)
+    pub(super) fn wide_kind(&self, expr: &Expr) -> Option<WideNumberKind> {
+        WideNumberKind::from_type(&self.infer_expr_type(expr)?)
     }
 
     pub(super) fn check_binary(
@@ -104,6 +107,27 @@ impl BodyChecker<'_> {
             op,
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
         );
+        if (same_width(op) || shift || compare || op == BinaryOp::Div)
+            && (expected.and_then(WideNumberKind::from_type) == Some(WideNumberKind::BigFloat)
+                || self.wide_kind(left) == Some(WideNumberKind::BigFloat)
+                || self.wide_kind(right) == Some(WideNumberKind::BigFloat))
+        {
+            if !compare
+                && !matches!(
+                    op,
+                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div
+                )
+            {
+                return Err(PhosError::new(
+                    self.hl_file,
+                    left.span(),
+                    "Dieser Operator ist für BigFloat nicht definiert.",
+                ));
+            }
+            let ty = WideNumberKind::BigFloat.ty(left.span());
+            self.check_expected(left, Some(&ty), facts)?;
+            return self.check_expected(right, Some(&ty), facts);
+        }
         if !same_width(op) && !shift && !compare {
             self.check_expr(left, facts)?;
             self.check_expr(right, facts)?;
@@ -121,7 +145,7 @@ impl BodyChecker<'_> {
         let hint = if compare {
             None
         } else {
-            expected.and_then(WideIntKind::from_type)
+            expected.and_then(WideNumberKind::from_type)
         };
         let hint = hint.or_else(|| if shift { None } else { self.wide_kind(right) });
         self.check_expected(left, hint.map(|k| k.ty(left.span())).as_ref(), facts)?;
@@ -135,9 +159,9 @@ impl BodyChecker<'_> {
                 ));
             }
             if let Some(kind) = kind {
-                let literal = matches!(right, Expr::Int(..) | Expr::WideInt(..))
+                let literal = matches!(right, Expr::Int(..) | Expr::WideNumber(..))
                     || matches!(right, Expr::Unary { op: UnaryOp::Neg, expr, .. }
-                        if matches!(**expr, Expr::Int(..) | Expr::WideInt(..)));
+                        if matches!(**expr, Expr::Int(..) | Expr::WideNumber(..)));
                 if literal
                     && !right
                         .wide_shift_literal_distance()

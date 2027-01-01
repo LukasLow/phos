@@ -37,6 +37,15 @@ pub fn runtime_for_context(
     let flags = library_flags(ctx);
     let runtime_src = concat!(
         include_str!("runtime.rs"),
+        "\nmod unsigned {\n",
+        include_str!("unsigned.rs"),
+        "\n}",
+        "\nmod binary_ratio {\n",
+        include_str!("binary_ratio.rs"),
+        "\n}",
+        "\nmod bigfloat {\n",
+        include_str!("bigfloat.rs"),
+        "\n}",
         "\nmod integer_words {\n",
         include_str!("integer_words.rs"),
         "\n}",

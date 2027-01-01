@@ -2,6 +2,8 @@
 pub mod api;
 #[path = "ir/_rust.rs"]
 pub mod ast;
+#[path = "backend/rust/binary_ratio.rs"]
+mod binary_ratio;
 #[path = "backend/rust/c_bridge.rs"]
 pub mod c_bridge;
 #[path = "cache/cache.rs"]
@@ -90,5 +92,7 @@ pub mod types_check;
 mod unit_scale;
 #[path = "compiler/06-types/units.rs"]
 pub mod units;
+#[path = "backend/rust/unsigned.rs"]
+mod unsigned;
 #[path = "version.rs"]
 pub mod version;

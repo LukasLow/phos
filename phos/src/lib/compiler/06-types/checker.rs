@@ -305,8 +305,8 @@ impl<'a> Checker<'a> {
                     } => expr.as_ref(),
                     other => other,
                 };
-                if !matches!(magnitude, Expr::WideInt(..))
-                    || c.ty.as_ref().and_then(WideIntKind::from_type).is_none()
+                if !matches!(magnitude, Expr::WideNumber(..))
+                    || c.ty.as_ref().and_then(WideNumberKind::from_type).is_none()
                 {
                     self.check_const_expr(&c.value, &c.name)?;
                 }
@@ -567,7 +567,7 @@ impl<'a> Checker<'a> {
 
     fn check_const_expr(&mut self, expr: &Expr, const_name: &str) -> Result<(), PhosError> {
         match expr {
-            Expr::WideInt(_, span) => Err(PhosError::new(
+            Expr::WideNumber(_, span) => Err(PhosError::new(
                 self.file,
                 *span,
                 "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096 oder BigInt.",
@@ -1392,7 +1392,7 @@ impl<'a> Checker<'a> {
                 self.pop_scope();
                 Ok(())
             }
-            Expr::WideInt(..) => Ok(()),
+            Expr::WideNumber(..) => Ok(()),
             Expr::ForeignBlock { inputs, ret, .. } => {
                 if let Some(ty) = ret {
                     self.check_type_modules(ty)?;

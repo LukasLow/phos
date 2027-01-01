@@ -426,7 +426,7 @@ pub fn check_module(
     checker.push_scope();
     for item in &mut prog.items {
         if let Item::Const(c) = item
-            && let Some(kind) = c.ty.as_ref().and_then(WideIntKind::from_type)
+            && let Some(kind) = c.ty.as_ref().and_then(WideNumberKind::from_type)
         {
             if !wide::literal(&mut c.value, kind, hl_file, None)? {
                 return Err(PhosError::new(
@@ -463,6 +463,7 @@ fn sanitize_ident(s: &str) -> String {
 pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
     match name {
         "isize" => Some("Isize"),
+        "bigfloat" => Some("BigFloat"),
         "bigint" => Some("BigInt"),
         "int" => Some("Int"),
         "float" => Some("Float"),
@@ -526,7 +527,7 @@ pub fn is_builtin_copy_type_name(name: &str) -> bool {
 pub fn is_builtin_float_type_name(name: &str) -> bool {
     matches!(
         lowercase_builtin_suggestion(name).unwrap_or(name),
-        "Float" | "F32" | "F64"
+        "Float" | "F32" | "F64" | "BigFloat"
     )
 }
 
@@ -1502,7 +1503,11 @@ impl<'a> BodyChecker<'a> {
             } => {
                 self.check_writable_projection(target)?;
                 let ty = self.infer_expr_type(target);
-                if *op == CompoundOp::Div && ty.as_ref().and_then(WideIntKind::from_type).is_some()
+                if *op == CompoundOp::Div
+                    && ty
+                        .as_ref()
+                        .and_then(WideNumberKind::from_type)
+                        .is_some_and(|kind| kind != WideNumberKind::BigFloat)
                 {
                     return Err(PhosError::new(
                         self.hl_file,
@@ -1711,7 +1716,7 @@ impl<'a> BodyChecker<'a> {
         expected: Option<&TypeExpr>,
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
-        if let Some(kind) = expected.and_then(WideIntKind::from_type) {
+        if let Some(kind) = expected.and_then(WideNumberKind::from_type) {
             if wide::literal(expr, kind, self.hl_file, self.untyped_integer(expr))? {
                 return Ok(());
             }
@@ -1721,7 +1726,7 @@ impl<'a> BodyChecker<'a> {
             ) && let Some(TypeExpr::Named { path, .. }) = self.infer_expr_type(expr)
                 && let [name] = path.as_slice()
                 && name != kind.name()
-                && (WideIntKind::from_name(name).is_some()
+                && (WideNumberKind::from_name(name).is_some()
                     || crate::data_types_check::number(name).is_some()
                     || matches!(name.as_str(), "Bool" | "Str"))
             {
@@ -1733,7 +1738,7 @@ impl<'a> BodyChecker<'a> {
             }
         }
         match expr {
-            Expr::WideInt(WideLiteral::Decimal(span_digits), span) => Err(PhosError::new(
+            Expr::WideNumber(WideLiteral::Decimal(span_digits), span) => Err(PhosError::new(
                 self.hl_file,
                 *span,
                 format!(
@@ -1742,7 +1747,7 @@ impl<'a> BodyChecker<'a> {
                 ),
             )),
             Expr::Int(_, _)
-            | Expr::WideInt(WideLiteral::Checked { .. }, _)
+            | Expr::WideNumber(WideLiteral::Checked { .. } | WideLiteral::BinaryFloat { .. }, _)
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)
@@ -2471,7 +2476,7 @@ impl<'a> BodyChecker<'a> {
         }
         match expr {
             Expr::Int(v, _) => Some(ConstVal::Int(i64::try_from(*v).ok()?)),
-            Expr::Float(v, _) => Some(ConstVal::Float(*v)),
+            Expr::Float(v, _) => Some(ConstVal::Float(v.native)),
             Expr::Str(s, _) => Some(ConstVal::Str(s.clone())),
             Expr::Bool(b, _) => Some(ConstVal::Bool(*b)),
             Expr::Ident(n, _) => env.get(n).cloned(),
@@ -2717,7 +2722,7 @@ impl<'a> BodyChecker<'a> {
         }
         let sp = expr.span();
         match expr {
-            Expr::WideInt(literal, span) => literal.ty(*span),
+            Expr::WideNumber(literal, span) => literal.ty(*span),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],
@@ -2911,6 +2916,12 @@ impl<'a> BodyChecker<'a> {
                     args: vec![],
                     span: sp,
                 }),
+                BinaryOp::Div
+                    if self.wide_kind(left) == Some(WideNumberKind::BigFloat)
+                        || self.wide_kind(right) == Some(WideNumberKind::BigFloat) =>
+                {
+                    Some(WideNumberKind::BigFloat.ty(sp))
+                }
                 BinaryOp::Div => Some(TypeExpr::Named {
                     path: vec!["Float".to_string()],
                     args: vec![],
@@ -2921,9 +2932,9 @@ impl<'a> BodyChecker<'a> {
                     // A generic call can need the operand width before its argument
                     // has been checked and the left literal has acquired a type.
                     if wide::same_width(*op)
-                        && lhs.as_ref().and_then(WideIntKind::from_type).is_none()
+                        && lhs.as_ref().and_then(WideNumberKind::from_type).is_none()
                         && let Some(rhs) = self.infer_expr_type(right)
-                        && WideIntKind::from_type(&rhs).is_some()
+                        && WideNumberKind::from_type(&rhs).is_some()
                     {
                         return Some(rhs);
                     }
