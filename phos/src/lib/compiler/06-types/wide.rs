@@ -2,21 +2,30 @@
 //! The width comes from a declaration or an operand, never from a shift count.
 use super::*;
 
-pub(super) fn literal(expr: &mut Expr, kind: WideIntKind, file: &str) -> Result<bool, PhosError> {
+pub(super) fn literal(
+    expr: &mut Expr,
+    kind: WideIntKind,
+    file: &str,
+    constant: Option<(u128, bool)>,
+) -> Result<bool, PhosError> {
     let span = expr.span();
-    let (magnitude, negative) = match &*expr {
-        Expr::Unary {
-            op: UnaryOp::Neg,
-            expr,
-            ..
-        } => (&**expr, true),
-        _ => (&*expr, false),
-    };
-    let digits = match magnitude {
-        Expr::Int(value, _) => value.to_string(),
-        Expr::WideInt(WideLiteral::Decimal(text), _) => text.clone(),
-        _ => return Ok(false),
-    };
+    let (digits, negative) =
+        if let Some((value, negative)) = constant.or_else(|| expr.integer_literal()) {
+            (value.to_string(), negative)
+        } else {
+            let (magnitude, negative) = match &*expr {
+                Expr::Unary {
+                    op: UnaryOp::Neg,
+                    expr,
+                    ..
+                } => (&**expr, true),
+                other => (other, false),
+            };
+            let Expr::WideInt(WideLiteral::Decimal(text), _) = magnitude else {
+                return Ok(false);
+            };
+            (text.clone(), negative)
+        };
     let literal = kind.literal(&digits, negative).ok_or_else(|| {
         PhosError::new(
             file,
@@ -28,7 +37,45 @@ pub(super) fn literal(expr: &mut Expr, kind: WideIntKind, file: &str) -> Result<
     Ok(true)
 }
 
+pub(super) fn same_width(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::FloorDiv
+            | BinaryOp::Rem
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+    )
+}
+
 impl BodyChecker<'_> {
+    fn imported_constant<'b>(&'b self, expr: &'b Expr) -> Option<(&'b ModuleTypeInfo, &'b str)> {
+        let (module, member) = match expr {
+            Expr::Ident(name, _)
+                if !self.var_types.iter().any(|scope| scope.contains_key(name)) =>
+            {
+                let (module, member) = self.info.imported_symbols.get(name)?;
+                (module, member)
+            }
+            Expr::ModuleAccess { module, member, .. } => (module, member),
+            _ => return None,
+        };
+        Some((self.dep_infos.get(module)?, member))
+    }
+
+    pub(super) fn untyped_integer(&self, expr: &Expr) -> Option<(u128, bool)> {
+        if let Expr::Ident(name, _) = expr
+            && let Some(binding) = self.var_types.iter().rev().find_map(|s| s.get(name))
+        {
+            return binding.untyped_integer;
+        }
+        let (info, member) = self.imported_constant(expr)?;
+        info.untyped_integers.get(member).copied()
+    }
+
     pub(super) fn wide_kind(&self, expr: &Expr) -> Option<WideIntKind> {
         WideIntKind::from_type(&self.infer_expr_type(expr)?)
     }
@@ -41,23 +88,23 @@ impl BodyChecker<'_> {
         expected: Option<&TypeExpr>,
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
+        if matches!(op, BinaryOp::Div | BinaryOp::FloorDiv | BinaryOp::Rem)
+            && self
+                .imported_constant(right)
+                .is_some_and(|(info, name)| info.zero_constants.contains(name))
+        {
+            return Err(PhosError::new(
+                self.hl_file,
+                right.span(),
+                "Division durch 0 ist nicht erlaubt.",
+            ));
+        }
         let shift = matches!(op, BinaryOp::Shl | BinaryOp::Shr);
-        let same = matches!(
-            op,
-            BinaryOp::Add
-                | BinaryOp::Sub
-                | BinaryOp::Mul
-                | BinaryOp::FloorDiv
-                | BinaryOp::Rem
-                | BinaryOp::BitAnd
-                | BinaryOp::BitOr
-                | BinaryOp::BitXor
-        );
         let compare = matches!(
             op,
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
         );
-        if !same && !shift && !compare {
+        if !same_width(op) && !shift && !compare {
             self.check_expr(left, facts)?;
             self.check_expr(right, facts)?;
             if op == BinaryOp::Div

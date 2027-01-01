@@ -205,7 +205,14 @@ pub fn check_module(
                         .map(|p| (p.name.clone(), p.ty.clone()))
                         .collect();
                     let ret = f.ret.as_ref().map(|r| r.ty.clone());
-                    info.fn_sigs.insert(f.name.clone(), (params, ret));
+                    info.fn_sigs.insert(
+                        f.name.clone(),
+                        FnSigInfo {
+                            generics: f.generics.clone(),
+                            params,
+                            ret,
+                        },
+                    );
                     if f.foreign.is_none() {
                         info.pure_fns.insert(f.name.clone(), f.clone());
                     }
@@ -421,7 +428,7 @@ pub fn check_module(
         if let Item::Const(c) = item
             && let Some(kind) = c.ty.as_ref().and_then(WideIntKind::from_type)
         {
-            if !wide::literal(&mut c.value, kind, hl_file)? {
+            if !wide::literal(&mut c.value, kind, hl_file, None)? {
                 return Err(PhosError::new(
                     hl_file,
                     c.value.span(),
@@ -430,7 +437,9 @@ pub fn check_module(
             }
             // Numeric constant propagation must see the checked value, too.
             prog.constants.insert(c.name.clone(), c.value.clone());
-            checker.bind_var(&c.name, c.ty.clone());
+        }
+        if let Item::Const(c) = item {
+            checker.bind_value(&c.name, c.ty.as_ref(), &c.value);
         }
     }
     for item in &mut prog.items {
@@ -1209,13 +1218,18 @@ enum IfBranchType {
     Unknown,
 }
 
+struct LocalBinding {
+    ty: TypeExpr,
+    untyped_integer: Option<(u128, bool)>,
+}
+
 struct BodyChecker<'a> {
     mod_name: &'a str,
     hl_file: &'a str,
     info: &'a ModuleTypeInfo,
     dep_infos: &'a HashMap<String, ModuleTypeInfo>,
     visible_methods: &'a HashMap<CanonicalTypeId, HashMap<String, MethodEntry>>,
-    var_types: Vec<HashMap<String, TypeExpr>>,
+    var_types: Vec<HashMap<String, LocalBinding>>,
     smart_casts: Vec<HashMap<crate::errors_opt::SmartCastTarget, TypeExpr>>,
     current_ret: Option<TypeExpr>,
 }
@@ -1276,7 +1290,23 @@ impl<'a> BodyChecker<'a> {
         if let Some(t) = ty
             && let Some(scope) = self.var_types.last_mut()
         {
-            scope.insert(name.to_string(), t);
+            scope.insert(
+                name.to_string(),
+                LocalBinding {
+                    ty: t,
+                    untyped_integer: None,
+                },
+            );
+        }
+    }
+
+    fn bind_value(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
+        self.bind_var(name, ty.cloned().or_else(|| self.infer_expr_type(value)));
+        if ty.is_none()
+            && crate::checker::is_const_name(name)
+            && let Some(binding) = self.var_types.last_mut().and_then(|s| s.get_mut(name))
+        {
+            binding.untyped_integer = value.integer_literal();
         }
     }
 
@@ -1284,7 +1314,7 @@ impl<'a> BodyChecker<'a> {
         self.var_types
             .iter()
             .rev()
-            .find_map(|s| s.get(name).cloned())
+            .find_map(|s| s.get(name).map(|binding| binding.ty.clone()))
     }
 
     // An explicit receiver may shadow a type alias. An inferred variant's
@@ -1431,8 +1461,7 @@ impl<'a> BodyChecker<'a> {
                     self.rewrite_prefix_free_variant(value, expected_ty);
                 }
                 self.check_expected(value, ty.as_ref(), facts)?;
-                let inferred = ty.clone().or_else(|| self.infer_expr_type(value));
-                self.bind_var(name, inferred);
+                self.bind_value(name, ty.as_ref(), value);
                 if let Some(cv) = self.eval_const(value, facts) {
                     facts.set_const(name, cv);
                 } else {
@@ -1625,18 +1654,13 @@ impl<'a> BodyChecker<'a> {
                 for v in &mutated {
                     facts.invalidate(v);
                 }
+                let (first_ty, second_ty) =
+                    iter.iteration_types(self.infer_expr_type(iter), second.is_some());
                 self.push_scope();
+                self.bind_var(var, first_ty);
                 if let Some(second) = second {
-                    self.bind_var(second, None);
+                    self.bind_var(second, second_ty);
                 }
-                self.bind_var(
-                    var,
-                    Some(TypeExpr::Named {
-                        path: vec!["Int".to_string()],
-                        args: vec![],
-                        span: *span,
-                    }),
-                );
                 let mut loop_facts = facts.clone();
                 self.check_stmts(body, &mut loop_facts)?;
                 self.pop_scope();
@@ -1687,12 +1711,12 @@ impl<'a> BodyChecker<'a> {
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
         if let Some(kind) = expected.and_then(WideIntKind::from_type) {
-            if wide::literal(expr, kind, self.hl_file)? {
+            if wide::literal(expr, kind, self.hl_file, self.untyped_integer(expr))? {
                 return Ok(());
             }
             if !matches!(
                 expr,
-                Expr::Binary { .. } | Expr::Unary { .. } | Expr::If { .. }
+                Expr::Binary { .. } | Expr::Unary { .. } | Expr::If { .. } | Expr::Match { .. }
             ) && let Some(TypeExpr::Named { path, .. }) = self.infer_expr_type(expr)
                 && let [name] = path.as_slice()
                 && name != kind.name()
@@ -2717,6 +2741,11 @@ impl<'a> BodyChecker<'a> {
                 if let Some(t) = self.lookup_var_type(n) {
                     return Some(t);
                 }
+                if let Some((module, symbol)) = self.info.imported_symbols.get(n)
+                    && let Some(ty) = self.dep_infos.get(module)?.const_types.get(symbol)
+                {
+                    return Some(ty.clone());
+                }
                 // Empty signal type used as value (`Shutdown`)
                 if let Some(TypeKindInfo::All { is_empty: true, .. }) =
                     self.info.defined_types.get(n)
@@ -2738,6 +2767,24 @@ impl<'a> BodyChecker<'a> {
                     });
                 }
                 None
+            }
+            Expr::ModuleAccess { module, member, .. } => {
+                self.dep_infos.get(module)?.const_types.get(member).cloned()
+            }
+            Expr::Match { arms, .. } => arms.iter().find_map(|arm| match &arm.body {
+                MatchBody::Expr(value) => self.infer_expr_type(value),
+                MatchBody::Block(stmts) => match stmts.last()? {
+                    Stmt::Expr { expr, .. } => self.infer_expr_type(expr),
+                    _ => None,
+                },
+            }),
+            Expr::Map(pairs, span) => {
+                let (key, value) = pairs.first()?;
+                Some(TypeExpr::Named {
+                    path: vec!["Map".into()],
+                    args: vec![self.infer_expr_type(key)?, self.infer_expr_type(value)?],
+                    span: *span,
+                })
             }
             Expr::List(items, _) => {
                 let inner = items.first().and_then(|i| self.infer_expr_type(i));
@@ -2787,7 +2834,7 @@ impl<'a> BodyChecker<'a> {
                 }
                 None
             }
-            Expr::Call { callee, .. } => {
+            Expr::Call { callee, args, .. } => {
                 // Constructor of `all` or `newtype`
                 if let Some(cid) = self.resolve_constructor_type(callee) {
                     return Some(TypeExpr::Named {
@@ -2829,27 +2876,14 @@ impl<'a> BodyChecker<'a> {
                         return m.ret.clone();
                     }
                 }
-                // Free function call
-                if let Expr::Ident(name, _) = callee.as_ref() {
-                    if let Some((_, ret)) = self.info.fn_sigs.get(name) {
-                        return ret.clone();
-                    }
-                    if let Some((sm, ss)) = self.info.imported_symbols.get(name)
-                        && let Some((_, ret)) =
-                            self.dep_infos.get(sm).and_then(|d| d.fn_sigs.get(ss))
-                    {
-                        return ret.clone();
-                    }
-                }
-                if let Expr::ModuleAccess { module, member, .. } = callee.as_ref()
-                    && let Some((_, ret)) = self
-                        .dep_infos
-                        .get(module)
-                        .and_then(|d| d.fn_sigs.get(member))
-                {
-                    return ret.clone();
-                }
-                None
+                let sig = self.free_function_signature(callee)?;
+                Some(crate::copyability::call_result(
+                    sig.ret.as_ref()?,
+                    &sig.generics,
+                    sig.params.iter().map(|(_, ty)| ty.as_ref()),
+                    args,
+                    |expr| self.infer_expr_type(expr),
+                ))
             }
             Expr::Unary { op, expr, .. } => match op {
                 UnaryOp::Not => Some(TypeExpr::Named {
@@ -2859,7 +2893,9 @@ impl<'a> BodyChecker<'a> {
                 }),
                 UnaryOp::Neg => self.infer_expr_type(expr),
             },
-            Expr::Binary { op, left, .. } => match op {
+            Expr::Binary {
+                op, left, right, ..
+            } => match op {
                 BinaryOp::Eq
                 | BinaryOp::Ne
                 | BinaryOp::Lt
@@ -2879,7 +2915,19 @@ impl<'a> BodyChecker<'a> {
                     args: vec![],
                     span: sp,
                 }),
-                _ => self.infer_expr_type(left),
+                _ => {
+                    let lhs = self.infer_expr_type(left);
+                    // A generic call can need the operand width before its argument
+                    // has been checked and the left literal has acquired a type.
+                    if wide::same_width(*op)
+                        && lhs.as_ref().and_then(WideIntKind::from_type).is_none()
+                        && let Some(rhs) = self.infer_expr_type(right)
+                        && WideIntKind::from_type(&rhs).is_some()
+                    {
+                        return Some(rhs);
+                    }
+                    lhs
+                }
             },
             Expr::OrElse { expr, fallback, .. } => self
                 .infer_expr_type(expr)
@@ -2894,30 +2942,30 @@ impl<'a> BodyChecker<'a> {
         }
     }
 
+    fn free_function_signature(&self, callee: &Expr) -> Option<&FnSigInfo> {
+        let (module, member) = match callee {
+            Expr::Ident(name, _) => {
+                if let Some(sig) = self.info.fn_sigs.get(name) {
+                    return Some(sig);
+                }
+                let (module, member) = self.info.imported_symbols.get(name)?;
+                (module, member)
+            }
+            Expr::ModuleAccess { module, member, .. } => (module, member),
+            _ => return None,
+        };
+        self.dep_infos.get(module)?.fn_sigs.get(member)
+    }
+
     fn is_known_void_call(&self, expr: &Expr) -> bool {
         let Expr::Call { callee, .. } = expr else {
             return false;
         };
         match callee.as_ref() {
-            Expr::Ident(name, _) => {
-                if name == "print" {
-                    return true;
-                }
-                if let Some((_, ret)) = self.info.fn_sigs.get(name) {
-                    return ret.is_none();
-                }
-                if let Some((sm, ss)) = self.info.imported_symbols.get(name)
-                    && let Some((_, ret)) = self.dep_infos.get(sm).and_then(|d| d.fn_sigs.get(ss))
-                {
-                    return ret.is_none();
-                }
-                false
-            }
-            Expr::ModuleAccess { module, member, .. } => self
-                .dep_infos
-                .get(module)
-                .and_then(|d| d.fn_sigs.get(member))
-                .is_some_and(|(_, ret)| ret.is_none()),
+            Expr::Ident(name, _) if name == "print" => true,
+            Expr::Ident(..) | Expr::ModuleAccess { .. } => self
+                .free_function_signature(callee)
+                .is_some_and(|sig| sig.ret.is_none()),
             Expr::Field { object, field, .. } => {
                 if let Some(obj_ty) = self.infer_expr_type(object)
                     && let Some(cid) = self.resolve_type_canonical(&obj_ty)
@@ -3196,24 +3244,8 @@ impl<'a> BodyChecker<'a> {
                 _ => None,
             };
         }
-        // Free function
-        if let Expr::Ident(name, _) = callee {
-            if let Some((ps, _)) = self.info.fn_sigs.get(name) {
-                return Some(ps.clone());
-            }
-            if let Some((sm, ss)) = self.info.imported_symbols.get(name)
-                && let Some((ps, _)) = self.dep_infos.get(sm).and_then(|d| d.fn_sigs.get(ss))
-            {
-                return Some(ps.clone());
-            }
-        }
-        if let Expr::ModuleAccess { module, member, .. } = callee
-            && let Some((ps, _)) = self
-                .dep_infos
-                .get(module)
-                .and_then(|d| d.fn_sigs.get(member))
-        {
-            return Some(ps.clone());
+        if let Some(sig) = self.free_function_signature(callee) {
+            return Some(sig.params.clone());
         }
         // Method / Type-function / Variant constructor
         if let Expr::Field {

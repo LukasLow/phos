@@ -2089,3 +2089,235 @@ def main():
 fn wide_values_follow_ownership_rules() {
     Project::new().rejects("def consume(word U256!take):\n    print(word)\n\ndef main():\n    value U256 := 1\n    consume(value)\n", "!take");
 }
+
+#[test]
+fn wide_review_shift_requires_an_integer_even_without_a_local_type() {
+    let p = Project::new();
+    fs::write(p.dir.join("flags.phos"), "ON Bool := true\n").unwrap();
+    let invalid = [
+        "FLAG Bool := true\ndef main():\n    word U256 := 1\n    print(word << FLAG)\n",
+        "import .flags\ndef main():\n    word U256 := 1\n    print(word >> flags:ON)\n",
+        "from .flags import ON as ACTIVE\ndef main():\n    word U256 := 1\n    print(word << ACTIVE)\n",
+        "def main():\n    word U256 := 1\n    count := match 1:\n        1: true\n        _: false\n    print(word << count)\n",
+    ];
+    let path = p.dir.join("main.phos");
+    for source in invalid {
+        fs::write(&path, source).unwrap();
+        for profile in ["dev", "prod"] {
+            let context = phos::comptime::BuildContext::for_host(profile);
+            let error = p.driver.check_with_context(&path, &context).unwrap_err();
+            assert!(
+                matches!(&error,CompileError::Frontend(message) if message.contains("Shift-Abstand")),
+                "{source}\n{}",
+                error.render()
+            );
+        }
+    }
+    p.both("def main():\n    word U256 := 3\n    count := match 1:\n        1: 2\n        _: 4\n    print(word << count)\n","12\n");
+}
+
+#[test]
+fn wide_review_nested_operands_are_contextual() {
+    Project::new().both(
+        r#"def main():
+    word U256 := 3
+    print((1 + 2) + word, 1 + (2 + word), 1 + (2 * (3 + word)))
+    print(6 == (3 + word), 1 + ((1 + word) << 2))
+"#,
+        "6 6 13\ntrue 17\n",
+    );
+}
+
+#[test]
+fn wide_review_imported_constants_retain_their_width() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("helper.phos"),
+        "LIMIT U256 := 340282366920938463463374607431768211456\n",
+    )
+    .unwrap();
+    fs::write(
+        p.dir.join("facade.phos"),
+        "from .helper include LIMIT as BOUND\n",
+    )
+    .unwrap();
+    for (header, name) in [
+        ("import .facade", "facade:BOUND"),
+        ("import .helper", "helper:LIMIT"),
+        ("from .helper import LIMIT", "LIMIT"),
+        ("from .helper import LIMIT as BOUND", "BOUND"),
+    ] {
+        p.both(
+            &format!("{header}\ndef main():\n    print({name} + 1, 2 + {name})\n"),
+            "340282366920938463463374607431768211457 340282366920938463463374607431768211458\n",
+        );
+    }
+}
+
+#[test]
+fn wide_review_loop_bindings_keep_their_types() {
+    Project::new().both(
+        r#"def main():
+    items List[U256] := [1, 2]
+    total U256 := 0
+    for item in items:
+        print(item + item)
+        total += item
+    for item in items!take:
+        total += item + 1
+    print(total)
+    pairs Map[I512, U256] := {-1: 2}
+    for key, amount in pairs:
+        print(key - 2, amount + 1)
+"#,
+        "2\n4\n8\n-3 3\n",
+    );
+}
+
+#[test]
+fn wide_review_borrowed_return_branches_become_owned() {
+    Project::new().both(
+        r#"def choose(word U256, flag Bool) -> U256:
+    return if flag:
+        word
+    else:
+        word + 1
+
+def by_number(word U256, number Int) -> U256:
+    return match number:
+        1: word
+        _: word + 1
+
+def main():
+    word U256 := 7
+    print(choose(word, true), choose(word, false), word)
+    print(by_number(word, 1), by_number(word, 2), word)
+"#,
+        "7 8 7\n7 8 7\n",
+    );
+}
+
+#[test]
+fn wide_review_explicit_copy_and_clone_bounds() {
+    Project::new().both(
+        r#"def duplicate[Item Clone](value Item) -> Item:
+    return value!copy
+
+def main():
+    word U256 := 7
+    second := word!copy
+    second += 1
+    print(word, second, duplicate(word), duplicate(word) + 1, 2 + duplicate(word))
+    print(1 + duplicate(1 + word), duplicate(1 + word) + 1)
+"#,
+        "7 8 7 8 9\n9 9\n",
+    );
+}
+
+#[test]
+fn wide_review_branch_can_return_a_borrowed_field() {
+    Project::new().both(
+        r#"type Packet all:
+    word U256
+
+def choose(packet Packet, flag Bool) -> U256:
+    return if flag:
+        packet.word
+    else:
+        packet.word + 1
+
+def main():
+    packet := Packet(word=5)
+    print(choose(packet, true), choose(packet, false), packet.word)
+"#,
+        "5 6 5\n",
+    );
+}
+
+#[test]
+fn wide_review_match_types_all_arms_and_materializes_reads() {
+    Project::new().both(
+        r#"def select(word U256, num Int) -> U256:
+    return match num:
+        1: 3
+        _: word!read
+
+def forward(word U256) -> U256:
+    return word!read
+
+def choose(word U256, flag Bool) -> U256:
+    return if flag:
+        word!read
+    else:
+        word + 1
+
+def main():
+    word U256 := 7
+    print(select(word, 1), select(word, 2), forward(word))
+    print(choose(word, true), choose(word, false), word)
+"#,
+        "3 7 7\n7 8 7\n",
+    );
+}
+
+#[test]
+fn wide_review_untyped_integer_constants_keep_literal_context() {
+    let p = Project::new();
+    fs::write(p.dir.join("numbers.phos"), "AMOUNT := 5\n").unwrap();
+    p.both(
+        r#"import .numbers
+from .numbers import AMOUNT as EXTRA
+LIMIT := 3
+
+def main():
+    OFFSET := -2
+    word U256 := LIMIT
+    signed I512 := OFFSET
+    print(word + numbers:AMOUNT, EXTRA + word, signed + LIMIT)
+    small U8 := LIMIT
+    print(small, word)
+"#,
+        "8 8 1\n3 3\n",
+    );
+    p.rejects(
+        "def main():\n    LIMIT := -1\n    word U256 := LIMIT\n    print(word)\n",
+        "U256-Bereich",
+    );
+    p.rejects(
+        "LIMIT U8 := 1\ndef main():\n    word U256 := LIMIT\n    print(word)\n",
+        "erhalten: U8",
+    );
+}
+
+#[test]
+fn wide_review_inferred_maps_keep_value_type() {
+    Project::new().both("def main():\n    word U256 := 3\n    pairs := {1: word!copy}\n    for key, amount in pairs:\n        print(key, amount + 1)\n", "1 4\n");
+}
+
+#[test]
+fn wide_review_known_zero_divisor_is_a_frontend_error() {
+    let p = Project::new();
+    for op in ["//", "%"] {
+        for divisor in [
+            "0",
+            "-0",
+            "(3 - 3)",
+            "(340282366920938463463374607431768211456 - 340282366920938463463374607431768211456)",
+            "(340282366920938463463374607431768211456 + -340282366920938463463374607431768211456)",
+        ] {
+            p.rejects(
+                &format!("def main():\n    word I4096 := 9\n    print(word {op} {divisor})\n"),
+                "Division durch 0",
+            );
+        }
+    }
+}
+
+#[test]
+fn wide_review_imported_zero_constant_is_rejected() {
+    let p = Project::new();
+    fs::write(p.dir.join("numbers.phos"), "ZERO U256 := 0\n").unwrap();
+    for op in ["//", "%"] {
+        p.rejects(&format!("import .numbers\ndef main():\n    word U256 := 3\n    print(word {op} numbers:ZERO)\n"),"Division durch 0");
+    }
+}

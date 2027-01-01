@@ -225,7 +225,6 @@ pub fn generate_with_context(
         enum_variants: Default::default(),
         method_sigs: Default::default(),
         typed_methods: Default::default(),
-        local_const_types: Default::default(),
         local_const_str_values: Default::default(),
         current_fn_ret: Default::default(),
         borrowed_vars: Default::default(),
@@ -314,7 +313,6 @@ struct Codegen {
     enum_variants: HashMap<String, HashMap<String, Vec<TypeExpr>>>,
     method_sigs: HashMap<String, MethodSig>,
     typed_methods: HashMap<(String, String), MethodSig>,
-    local_const_types: HashMap<String, TypeExpr>,
     local_const_str_values: HashMap<String, String>,
     current_fn_ret: Option<ReturnType>,
     borrowed_vars: Vec<HashSet<String>>,
@@ -495,7 +493,6 @@ impl Codegen {
             .collect();
         self.aliases = own.aliases;
         self.type_info = own.type_info;
-        self.local_const_types = own.const_types;
         self.local_const_str_values = own.const_str_values;
         for ext in self
             .resolved_imports
@@ -931,11 +928,11 @@ impl Codegen {
             }),
             Expr::Ident(n, _) => self
                 .lookup_var_type(n)
-                .or_else(|| self.local_const_types.get(n).cloned()),
+                .or_else(|| self.type_info.const_types.get(n).cloned()),
             Expr::ModuleAccess { module, member, .. } => self
                 .external_apis
                 .get(module)
-                .and_then(|api| api.const_types.get(member).cloned()),
+                .and_then(|api| api.type_info.const_types.get(member).cloned()),
             Expr::Field { object, field, .. } => {
                 if let Expr::Ident(n, _) = object.as_ref()
                     && !self.is_declared(n)
@@ -953,6 +950,14 @@ impl Codegen {
                     .and_then(|shape| shape.field(field))
                     .map(|f| f.ty.clone())
                     .or_else(|| self.lookup_struct_field_type(&obj_ty, field))
+            }
+            Expr::Map(pairs, span) => {
+                let (key, value) = pairs.first()?;
+                Some(TypeExpr::Named {
+                    path: vec!["Map".into()],
+                    args: vec![self.infer_expr_type(key)?, self.infer_expr_type(value)?],
+                    span: *span,
+                })
             }
             Expr::List(items, _) => Some(TypeExpr::Named {
                 path: vec!["List".into()],
@@ -1074,8 +1079,22 @@ impl Codegen {
                     }
                     _ => None,
                 };
-                key.and_then(|key| self.returns.get(&key).cloned())
-                    .or_else(|| self.lookup_call_return(callee).map(|r| r.ty))
+                let ret = key
+                    .and_then(|key| self.returns.get(&key).cloned())
+                    .or_else(|| self.lookup_call_return(callee).map(|r| r.ty))?;
+                if let Some(generics) = self.lookup_fn_generics(callee)
+                    && !generics.is_empty()
+                    && let Some(params) = self.lookup_fn_param_types(callee)
+                {
+                    return Some(crate::copyability::call_result(
+                        &ret,
+                        generics,
+                        params.iter().map(Option::as_ref),
+                        args,
+                        |expr| self.infer_expr_type(expr),
+                    ));
+                }
+                Some(ret)
             }
             Expr::Match {
                 scrutinee, arms, ..
@@ -1994,19 +2013,23 @@ impl Codegen {
         }
     }
     fn is_local_str_const(&self, name: &str) -> bool {
-        self.local_const_types.get(name).is_some_and(is_str_type)
+        self.type_info
+            .const_types
+            .get(name)
+            .is_some_and(is_str_type)
     }
 
     fn is_external_str_const(&self, module: &str, member: &str) -> bool {
         self.external_apis
             .get(module)
-            .and_then(|api| api.const_types.get(member))
+            .and_then(|api| api.type_info.const_types.get(member))
             .is_some_and(is_str_type)
     }
 
     fn emit_const(&mut self, c: &ConstDecl) {
         let ty = self
-            .local_const_types
+            .type_info
+            .const_types
             .get(&c.name)
             .cloned()
             .or_else(|| c.ty.clone())
@@ -2466,12 +2489,22 @@ impl Codegen {
                     .map_or_else(|| var.clone(), |v| format!("({var},{v})"));
                 self.emit_line(*span, &format!("for {binding} in {it} {{"));
                 self.indent += 1;
+                let (first_ty, second_ty) =
+                    iter.iteration_types(self.infer_expr_type(iter), second.is_some());
                 self.push_scope();
-                for name in std::iter::once(var).chain(second) {
-                    self.scopes
-                        .last_mut()
-                        .unwrap()
-                        .insert(name.clone(), borrowed);
+                for (name, ty) in std::iter::once(var)
+                    .chain(second)
+                    .zip([first_ty, second_ty])
+                {
+                    if borrowed && ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                        self.declare(name, ty, VarMode::BorrowRead);
+                    } else {
+                        self.declare(name, ty, VarMode::Owned);
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(name.clone(), borrowed);
+                    }
                 }
                 for s in body {
                     self.emit_stmt(s);
@@ -2620,17 +2653,9 @@ impl Codegen {
             return;
         };
 
-        // A borrowed fixed-width integer returns by value without
-        // consuming the caller's storage.
-        if r.attach.is_none()
-            && WideIntKind::from_type(&r.ty).is_some()
-            && let Expr::Ident(name, _) = v
-            && matches!(
-                self.lookup_var_mode(name),
-                VarMode::BorrowRead | VarMode::BorrowMut
-            )
-        {
-            self.emit_line(span, &format!("return (*{name}).clone();"));
+        if r.attach.is_none() && WideIntKind::from_type(&r.ty).is_some() {
+            let value = self.lower_expr_for_expected(v, Some(&r.ty));
+            self.emit_line(span, &format!("return {value};"));
             return;
         }
 
@@ -3224,7 +3249,14 @@ impl Codegen {
 
     fn lower_match_arm_expr(&mut self, expr: &Expr, result_mode: VarMode) -> String {
         match result_mode {
-            VarMode::Owned => self.lower_expr(expr),
+            VarMode::Owned => {
+                let ty = self.infer_expr_type(expr);
+                if ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                    self.lower_expr_for_expected(expr, ty.as_ref())
+                } else {
+                    self.lower_expr(expr)
+                }
+            }
             VarMode::BorrowRead => {
                 if matches!(
                     expr,
@@ -3430,6 +3462,36 @@ impl Codegen {
         let Some(exp_ty) = expected else {
             return self.lower_expr(expr);
         };
+        if WideIntKind::from_type(exp_ty).is_some() {
+            match expr {
+                Expr::Ident(name, _)
+                    if matches!(
+                        self.lookup_var_mode(name),
+                        VarMode::BorrowRead | VarMode::BorrowMut
+                    ) =>
+                {
+                    return format!("(*{name}).clone()");
+                }
+                Expr::Attach {
+                    kind: AttachKind::Read | AttachKind::Mut,
+                    ..
+                } => {
+                    return format!("(*({})).clone()", self.lower_expr(expr));
+                }
+                Expr::Field { .. } | Expr::Index { .. } => {
+                    return format!("({}).clone()", self.lower_expr(expr));
+                }
+                Expr::Call { callee, .. }
+                    if matches!(
+                        self.lookup_call_return(callee).and_then(|ret| ret.attach),
+                        Some(AttachKind::Read | AttachKind::Mut)
+                    ) =>
+                {
+                    return format!("(*({})).clone()", self.lower_expr(expr));
+                }
+                _ => {}
+            }
+        }
         if is_optional_type(exp_ty).is_some() && !is_nested_optional(exp_ty) {
             if is_none_literal(expr) {
                 return "None".to_string();
@@ -5227,7 +5289,7 @@ fn infer_const_type(
         Expr::Ident(n, _) => local_consts.get(n).cloned(),
         Expr::ModuleAccess { module, member, .. } => external_apis
             .get(module)
-            .and_then(|api| api.const_types.get(member).cloned()),
+            .and_then(|api| api.type_info.const_types.get(member).cloned()),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Not => Some(named("bool")),
             UnaryOp::Neg => infer_const_type(expr, local_consts, external_apis),

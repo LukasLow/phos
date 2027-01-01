@@ -238,7 +238,7 @@ pub mod prelude {
 
     // Distinct public concrete types, private shared magnitude implementation.
     // No Copy or primitive arithmetic implementation is introduced.
-    fn wide_shift_distance<C: TryInto<u128>>(count: C, width: usize) -> usize {
+    fn wide_shift_distance<C: Integer + TryInto<u128>>(count: C, width: usize) -> usize {
         let distance = count.try_into().ok().filter(|n| *n < width as u128)
             .unwrap_or_else(|| fail("Ungültiger Shift-Abstand"));
         distance as usize
@@ -376,7 +376,7 @@ pub mod prelude {
                     self.bitwise(other, |left, right| left ^ right)
                 }
 
-                pub fn shift_checked<C: TryInto<u128>>(&self, count: C, left: bool) -> Self {
+                pub fn shift_checked<C: Integer + TryInto<u128>>(&self, count: C, left: bool) -> Self {
                     let distance = wide_shift_distance(count, $limbs * 64);
                     let fill = if !left && self.negative { u64::MAX } else { 0 };
                     Self::from_bits(self.bits().shift_bits(distance, left, fill))
@@ -452,7 +452,7 @@ pub mod prelude {
                     Self(self.0.bitwise(&other.0, |left, right| left ^ right))
                 }
 
-                pub fn shift_checked<C: TryInto<u128>>(&self, count: C, left: bool) -> Self {
+                pub fn shift_checked<C: Integer + TryInto<u128>>(&self, count: C, left: bool) -> Self {
                     let distance = wide_shift_distance(count, $limbs * 64);
                     Self(self.0.shift_bits(distance, left, 0))
                 }

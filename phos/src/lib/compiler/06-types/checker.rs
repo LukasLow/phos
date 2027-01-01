@@ -265,7 +265,7 @@ impl<'a> Checker<'a> {
                 // Re-exports may change the spelling of a constant (ALPHABET as alphabet).
                 if api.map_or_else(
                     || is_const_name(name),
-                    |api| api.const_types.contains_key(name),
+                    |api| api.type_info.const_types.contains_key(name),
                 ) {
                     self.module_consts.insert(symbol.local_name().to_owned());
                 }

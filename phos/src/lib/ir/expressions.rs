@@ -301,6 +301,57 @@ impl ModuleDot {
 }
 
 impl Expr {
+    /// An unannotated fixed binding can supply its original literal at a use site.
+    pub(crate) fn integer_literal(&self) -> Option<(u128, bool)> {
+        match self {
+            Self::Int(value, _) => Some((*value, false)),
+            Self::Unary {
+                op: UnaryOp::Neg,
+                expr,
+                ..
+            } => match **expr {
+                Self::Int(value, _) => Some((value, true)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The iteration mode changes ownership, not the element types.
+    pub(crate) fn iteration_types(
+        &self,
+        iterable: Option<TypeExpr>,
+        pair: bool,
+    ) -> (Option<TypeExpr>, Option<TypeExpr>) {
+        let index = || {
+            Some(TypeExpr::Named {
+                path: vec!["Int".into()],
+                args: vec![],
+                span: self.span(),
+            })
+        };
+        if matches!(self, Self::Range { .. }) {
+            return (index(), None);
+        }
+        if let Some(TypeExpr::Named { path, args, .. }) = iterable
+            && let [name] = path.as_slice()
+        {
+            let mut types = args.into_iter();
+            match name.as_str() {
+                "Map" | "map" => return (types.next(), types.next()),
+                "List" | "list" | "Slice" => {
+                    return if pair {
+                        (index(), types.next())
+                    } else {
+                        (types.next(), None)
+                    };
+                }
+                _ => {}
+            }
+        }
+        (if pair { index() } else { None }, None)
+    }
+
     pub(crate) fn wide_shift_literal_distance(&self) -> Option<u128> {
         match self {
             Self::Int(value, _) => Some(*value),

@@ -666,17 +666,8 @@ impl<'a> OwnershipChecker<'a> {
                             ..
                         }
                 );
-                let (first_ty, second_ty) = match iter {
-                    Expr::Range { .. } => (
-                        Some(TypeExpr::Named {
-                            path: vec!["int".to_string()],
-                            args: vec![],
-                            span: iter.span(),
-                        }),
-                        None,
-                    ),
-                    _ => self.infer_iter_types(iter, second.is_some()),
-                };
+                let (first_ty, second_ty) =
+                    iter.iteration_types(self.infer_expr_type(iter), second.is_some());
                 let first_acc = if iter_owned || first_ty.as_ref().is_some_and(|t| self.copies(t)) {
                     VarAccess::Owned
                 } else {
@@ -2464,7 +2455,7 @@ impl<'a> OwnershipChecker<'a> {
                 if let Some(ty) = self.lookup(name).and_then(|v| v.ty.clone()) {
                     return Some(ty);
                 }
-                if let Some(ty) = self.own_api.const_types.get(name) {
+                if let Some(ty) = self.own_api.type_info.const_types.get(name) {
                     return Some(ty.clone());
                 }
                 if self.own_api.empty_structs.contains(name) {
@@ -2474,7 +2465,7 @@ impl<'a> OwnershipChecker<'a> {
             }
             Expr::ModuleAccess { module, member, .. } => {
                 let api = self.external_apis.get(module)?;
-                if let Some(ty) = api.const_types.get(member) {
+                if let Some(ty) = api.type_info.const_types.get(member) {
                     return Some(ty.clone());
                 }
                 if api.empty_structs.contains(member) {
@@ -2737,42 +2728,6 @@ impl<'a> OwnershipChecker<'a> {
             return api.field_type(Some(&path[0]), &path[1], args, field);
         }
         None
-    }
-
-    fn infer_iter_types(
-        &self,
-        iter: &Expr,
-        has_second: bool,
-    ) -> (Option<TypeExpr>, Option<TypeExpr>) {
-        let Some(ty) = self.infer_expr_type(iter) else {
-            return if has_second {
-                (Some(named_ty("Int", iter.span())), None)
-            } else {
-                (None, None)
-            };
-        };
-        if let TypeExpr::Named { path, args, .. } = ty
-            && path.len() == 1
-        {
-            if path[0] == "Map" || path[0] == "map" {
-                let k = args.first().cloned();
-                let v = args.get(1).cloned();
-                return if has_second { (k, v) } else { (k, None) };
-            }
-            if path[0] == "List" || path[0] == "list" {
-                let elem = args.into_iter().next();
-                return if has_second {
-                    (Some(named_ty("Int", iter.span())), elem)
-                } else {
-                    (elem, None)
-                };
-            }
-        }
-        if has_second {
-            (Some(named_ty("Int", iter.span())), None)
-        } else {
-            (None, None)
-        }
     }
 
     fn mark_mut_binding_name(&mut self, name: &str) {

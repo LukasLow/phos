@@ -31,7 +31,12 @@ Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung v
 
 ### Breite Ganzzahlen mit fester Bitbreite
 
-Ab 256 Bit sind Ganzzahlen eigenständige Werte ohne automatische Kopie.
+Ab 256 Bit sind Ganzzahlen eigenständige Werte. Eine einfache Bindung leiht
+einen vorhandenen Wert aus. Mit `word!copy` entsteht eine unabhängige Kopie.
+Die Typen erfüllen die generische Anforderung `Clone`. Gibt eine Funktion
+einen geliehenen Wert als eigene breite Ganzzahl zurück, erhält der Aufrufer
+eine Kopie. Das gilt auch für den gewählten Zweig von `if` und `match`.
+
 Für N Bit reicht der Wertebereich von −2^(N−1) bis 2^(N−1)−1 mit Vorzeichen
 und von 0 bis 2^N−1 ohne Vorzeichen. `Int` bleibt ein Alias für `I64`.
 
