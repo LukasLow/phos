@@ -993,7 +993,7 @@ test "same":
 fn explicit_parallel_jobs_overlap_and_preserve_test_output() {
     let p = Project::new("parallel-process-jobs");
     p.write(
-        "main.phos",
+        ".tests/parallel.phos",
         r#"def!rs rendezvous(mine Str, peer Str) -> Bool:
     return rs(mine, peer) -> Bool {
         use std::{fs, path::Path, thread, time::{Duration, Instant}};
@@ -1020,7 +1020,7 @@ test "second":
     let out = p.invoke(
         "test",
         &[
-            "main.phos",
+            ".tests",
             "--jobs",
             "2",
             "--timeout",
