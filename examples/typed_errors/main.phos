@@ -1,6 +1,6 @@
-from "io_stream" import IoErr
-from "text_string" import DecodeErr
-from "text_string" import from_utf8_typed
+from "phos_libs":io_stream import IoErr
+from "phos_libs":text_string import DecodeErr
+from "phos_libs":text_string import from_utf8_typed
 
 type LoadErr one:
     from IoErr

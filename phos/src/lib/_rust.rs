@@ -38,6 +38,8 @@ pub mod errors_opt;
 pub mod fingerprint;
 #[path = "formatter/fmt.rs"]
 pub mod fmt;
+#[path = "greenthreads/_rust.rs"]
+mod greenthreads;
 #[path = "compiler/07-comptime/hygiene.rs"]
 mod hygiene;
 #[path = "compiler/07-comptime/interpreter.rs"]
@@ -48,7 +50,7 @@ pub mod json_mini;
 pub mod lexer;
 #[path = "lint/lint.rs"]
 pub mod lint;
-#[path = "manifest/manifest.rs"]
+#[path = "manifest/_rust.rs"]
 pub mod manifest;
 #[path = "compiler/08-ownership/mutation.rs"]
 mod mutation;
@@ -56,7 +58,7 @@ mod mutation;
 pub mod object_blocks;
 #[path = "compiler/08-ownership/ownership.rs"]
 pub mod ownership;
-#[path = "module/resolver.rs"]
+#[path = "module/_rust.rs"]
 pub mod packages;
 #[path = "parser/parser.rs"]
 pub mod parser;

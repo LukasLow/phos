@@ -93,6 +93,20 @@ impl Driver {
                 .map_err(CompileError::Frontend)?;
                 evaluate_program(&mut module.program, ctx, &module.hl_display)
                     .map_err(|e| CompileError::Frontend(e.render(&module.hl_source)))?;
+            }
+        }
+        // Only the final expansion may enter the cache. Work across modules
+        // or inside one large module, never both at the same time.
+        // A module is one job regardless of the number of declarations.
+        if parallel_module_work(&ordered) {
+            let hashes = crate::greenthreads::map(ordered.len(), |index| {
+                crate::fingerprint::with_workers(&ordered[index].program, 1)
+            });
+            for (module, hash) in ordered.iter_mut().zip(hashes) {
+                module.fingerprint = hash;
+            }
+        } else {
+            for module in &mut ordered {
                 module.fingerprint = compute_module_fingerprint(&module.program);
             }
         }
@@ -135,6 +149,15 @@ impl Driver {
         }
         evaluate_program(&mut program, ctx, &hl_display)
             .map_err(|e| CompileError::Frontend(e.render(&hl_source)))?;
+        crate::source::expand_reexports(&mut program, hl_path, &owner.manifest.root_dir, |name| {
+            let package = if name == owner.manifest.name {
+                owner
+            } else {
+                graph.dependency(owner, name)?
+            };
+            Some(package.manifest.root_dir.clone())
+        })
+        .map_err(CompileError::Frontend)?;
         let mut local_deps = Vec::new();
         let mut std_deps = Vec::new();
         let mut resolved_imports = ResolvedImports::default();
@@ -221,13 +244,12 @@ impl Driver {
                 }
             };
             resolved_imports.from_imports.push(ResolvedFromImport {
+                exported: fimp.exported,
                 target,
                 symbols: fimp.symbols.clone(),
                 span: fimp.span,
             });
         }
-
-        let fingerprint = compute_module_fingerprint(&program);
 
         visiting.remove(mod_id);
         visited.insert(mod_id.to_string());
@@ -237,7 +259,8 @@ impl Driver {
             hl_display,
             hl_source,
             program,
-            fingerprint,
+            // Filled after registry readers have been expanded again.
+            fingerprint: ModuleFingerprint::default(),
             resolved_imports,
             local_deps,
             std_deps,

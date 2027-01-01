@@ -125,7 +125,7 @@
     "imports": {
       "patterns": [
         {
-          "match": "^\\s*(from)\\s+((?:\"[^\":\\r\\n]+\"|[.]*[\\p{L}_][\\p{L}\\p{N}_]*)(?::[\\p{L}_][\\p{L}\\p{N}_]*)*)\\s+(import)\\b",
+          "match": "^\\s*(from)\\s+((?:\"[^\":\\r\\n]+\"|[.]*[\\p{L}_][\\p{L}\\p{N}_]*)(?::[\\p{L}_][\\p{L}\\p{N}_]*)*)\\s+(import|include)\\b",
           "captures": {
             "1": {
               "name": "keyword.control.import.phos"
@@ -139,7 +139,7 @@
           }
         },
         {
-          "match": "^\\s*(import)\\s+((?:\"[^\":\\r\\n]+\"|[.]*[\\p{L}_][\\p{L}\\p{N}_]*)(?::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "match": "^\\s*(import|include)\\s+((?:\"[^\":\\r\\n]+\"|[.]*[\\p{L}_][\\p{L}\\p{N}_]*)(?::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
           "captures": {
             "1": {
               "name": "keyword.control.import.phos"
@@ -308,7 +308,7 @@
         },
         {
           "name": "keyword.control.import.phos",
-          "match": "\\b(import|from)\\b"
+          "match": "\\b(import|include|from)\\b"
         },
         {
           "name": "keyword.operator.logical.phos",

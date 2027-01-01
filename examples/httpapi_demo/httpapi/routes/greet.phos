@@ -1,4 +1,4 @@
-import "math_numerics" as m
+import "phos_libs":math_numerics as m
 from ..types:user import User, Role
 
 def greet(account User) -> Str:
