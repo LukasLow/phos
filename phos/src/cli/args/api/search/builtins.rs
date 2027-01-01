@@ -1,7 +1,28 @@
 use super::{Hit, Source};
 
-// Names understood by codegen and the runtime prelude without an import.
+// Built-in modules and the runtime prelude are available without the stdlib.
 pub(super) fn collect(add: &mut impl FnMut(Hit)) {
+    let program = &*phos::compute::DECLARATIONS;
+    if let Some(module) = &program.module_docs {
+        add(Hit {
+            source: Source::Core,
+            kind: "module",
+            name: phos::compute::NAME.into(),
+            description: module.docs.searchable_text(),
+            file: "<Compiler>".into(),
+            line: 0,
+        });
+    }
+    for api in &program.apis {
+        add(Hit {
+            source: Source::Core,
+            kind: "def",
+            name: format!("{}:{}", phos::compute::NAME, api.name),
+            description: api.docs.searchable_text(),
+            file: "<Compiler>".into(),
+            line: 0,
+        });
+    }
     for (kind, name, description) in [
         ("type", "Int", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
         ("type", "I32", "Vorzeichenbehaftete Ganzzahl mit 32 Bit."),

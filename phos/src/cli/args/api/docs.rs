@@ -17,6 +17,7 @@ Ein Punkt beginnt im aktuellen Ordner, zwei Punkte im übergeordneten.
 Doppelte Anführungszeichen kennzeichnen Projekte oder Abhängigkeiten.
 In der Shell erhalten einfache Anführungszeichen diese Zeichen.
 
+phos api docs core:compute:popcount
 phos api docs .utils
 phos api docs '"data_list"'   (bei eingetragenem Paket)
 phos api docs '"myproj":main'
@@ -133,6 +134,24 @@ fn show(
     declarations: bool,
 ) -> Result<bool, String> {
     let (source, program) = read(path)?;
+    Ok(show_source(
+        output,
+        &source,
+        &program,
+        name,
+        errors,
+        declarations,
+    ))
+}
+
+fn show_source(
+    output: &mut String,
+    source: &str,
+    program: &phos::ast::Program,
+    name: Option<&str>,
+    errors: bool,
+    declarations: bool,
+) -> bool {
     let apis = &program.apis;
     let mut found = false;
     let lines = source.lines().collect::<Vec<_>>();
@@ -159,7 +178,7 @@ fn show(
     }
     // A module may contain public definitions without explicit API blocks.
     if declarations && !errors {
-        for symbol in symbols::scan(&source, apis) {
+        for symbol in symbols::scan(source, apis) {
             if !symbol.name.starts_with('_')
                 && name.is_none_or(|n| n == symbol.name)
                 && !apis.iter().any(|a| a.name == symbol.name)
@@ -170,7 +189,7 @@ fn show(
             }
         }
     }
-    Ok(found)
+    found
 }
 
 fn show_exports(
@@ -241,6 +260,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 found |= show(&mut output, &path, Some(name), errors, false)?;
             }
         }
+    } else if let Some(rest) = query.strip_prefix(phos::compute::NAME)
+        && (rest.is_empty() || rest.starts_with(':'))
+    {
+        let name = rest.strip_prefix(':');
+        found = show_source(
+            &mut output,
+            phos::compute::SOURCE,
+            &phos::compute::DECLARATIONS,
+            name,
+            errors,
+            false,
+        );
     } else {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let mut stdlib = None;

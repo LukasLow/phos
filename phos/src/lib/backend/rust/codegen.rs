@@ -119,6 +119,7 @@ impl CUnit {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResolvedTarget {
     Core,
+    Compute,
     /// Stdlib package name, e.g. `"math"` -> Rust crate `phos_std_math`
     Std(String),
     /// Local module canonical Rust id, e.g. `"httpapi__types__user"`, `"httpapi"`, `"model"`
@@ -128,7 +129,7 @@ pub enum ResolvedTarget {
 impl ResolvedTarget {
     pub fn rust_crate_name(&self) -> Option<String> {
         match self {
-            ResolvedTarget::Core => None,
+            ResolvedTarget::Core | ResolvedTarget::Compute => None,
             ResolvedTarget::Std(pkg) => Some(format!("phos_std_{pkg}")),
             ResolvedTarget::Local(id) => Some(id.clone()),
         }
@@ -137,6 +138,7 @@ impl ResolvedTarget {
     pub fn hmod_ident(&self) -> Option<String> {
         match self {
             ResolvedTarget::Core => None,
+            ResolvedTarget::Compute => Some("phos_runtime::compute".into()),
             ResolvedTarget::Std(pkg) => Some(format!("__hmod_std_{pkg}")),
             ResolvedTarget::Local(id) => Some(format!("__hmod_local_{id}")),
         }
@@ -1235,11 +1237,9 @@ impl Codegen {
                 for imp in &resolved.modules {
                     match &imp.target {
                         ResolvedTarget::Core => {}
-                        ResolvedTarget::Std(pkg) => {
-                            self.emit_line(
-                                imp.span,
-                                &format!("use __hmod_std_{pkg} as {};", imp.local_name),
-                            );
+                        ResolvedTarget::Compute | ResolvedTarget::Std(_) => {
+                            let path = imp.target.hmod_ident().unwrap();
+                            self.emit_line(imp.span, &format!("use {path} as {};", imp.local_name));
                         }
                         ResolvedTarget::Local(sub) => {
                             self.emit_line(
@@ -1253,7 +1253,9 @@ impl Codegen {
                     let vis = if fimp.exported { "pub " } else { "" };
                     let base = match &fimp.target {
                         ResolvedTarget::Core => continue,
-                        ResolvedTarget::Std(pkg) => format!("__hmod_std_{pkg}"),
+                        ResolvedTarget::Compute | ResolvedTarget::Std(_) => {
+                            fimp.target.hmod_ident().unwrap()
+                        }
                         ResolvedTarget::Local(sub)
                             if matches!(self.emit_kind, EmitKind::StdRoot) =>
                         {

@@ -14,6 +14,8 @@ pub mod checker;
 pub mod codegen;
 #[path = "compiler/07-comptime/comptime.rs"]
 pub mod comptime;
+#[path = "compiler/compute.rs"]
+pub mod compute;
 #[path = "compiler/08-ownership/concurrency.rs"]
 pub mod concurrency_check;
 #[path = "compiler/08-ownership/copyability.rs"]

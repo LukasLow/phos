@@ -12,6 +12,7 @@ bleibt auch bei fehlenden Dateien eindeutig.
 | `import "shop":orders` | Projektwurzel, wenn das Manifest den Namen `shop` hat |
 | `import "db":client` | Paket mit dem lokalen Alias `db` aus `[deps]` |
 | `import web:http` | Modul `http` im Stdlib-Namensraum `web`, sofern vorhanden |
+| `import core:compute` | Eingebaute [skalare Bitoperationen](13-backends-tooling.md#eingebaute-rechenoperationen) |
 | `import build` | Eingebautes Modul für die [Build-Konfiguration](13-backends-tooling.md) |
 
 Nur der Name des Projekts oder der Abhängigkeit steht in doppelten
@@ -19,6 +20,12 @@ Anführungszeichen. Ein unbekannter Alias ist ein Fehler. Tragen Projekt
 und Abhängigkeit denselben Namen, muss einer der Namen geändert werden.
 Ein unzitierter Name fällt nie auf eine gleichnamige Projektdatei zurück.
 Das Präfix `std:` ist ungültig.
+
+Der Pfad `core:compute` ist für den Compiler reserviert. Der Import ist
+unabhängig vom Inhalt von `PHOS_STDLIB`. Eine lokale Datei `core/compute.phos`
+bleibt über `import .core:compute` erreichbar. Der eingebaute Pfad unterstützt
+wie andere Module Aliasse und Einzelimporte, etwa
+`from core:compute import popcount as ones`.
 
 ## Namen binden
 

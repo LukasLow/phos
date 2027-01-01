@@ -62,6 +62,7 @@ impl Module {
                 )
             }
             Self::Core => ("stdlib", "core".into(), "builtin".into()),
+            Self::Compute => ("stdlib", crate::compute::NAME.into(), "builtin".into()),
             Self::Remote { repo, version } => (
                 "unresolved",
                 repo.clone(),

@@ -1,6 +1,6 @@
 # Phos-Standardbibliothek
 
-Der [Index](.index/) enthält **44 Libs und 338 mögliche Module**. Er ist eine
+Der [Index](.index/) enthält **45 Libs und 339 mögliche Module**. Er ist eine
 Sammlung von Ideen. Namen, Zuschnitte und Zuordnungen können sich während der
 Entwicklung ändern. Die folgenden Themenüberschriften dienen nur der Übersicht.
 Sie kommen in keinem Importpfad vor.
@@ -18,6 +18,19 @@ Wenn das Modul implementiert ist, lädt `import web:http` es unter dem Namen
 `phos api docs web:http` liest die Dokumentation aus den Phos-Quellen.
 Die [Importregeln](../09-modules-stdlib.md) und die [API-Syntax](../15-api.md)
 beschreiben den Übergang von der Planung zum ausführbaren Modul.
+
+### Eingebaute Module
+
+Die Lib [`core:`](.index/core/+self.toml) bündelt Compiler-Hooks und Intrinsics.
+Ihr erstes Modul [`core:compute`](.index/core/compute.toml) verarbeitet einzelne
+U64-Werte. Seine [API-Verträge](../../phos/src/lib/compiler/compute.phos)
+gehören zum Compiler und sind auch ohne installierte Stdlib verfügbar.
+`phos api search --source core core:compute` listet die eingebauten Funktionen.
+
+Die geplante Lib [`compute:`](.index/compute/+self.toml) beschreibt
+datenparallele Berechnungen mit Vektoren, Puffern und Geräten.
+[`prim:bit`](.index/prim/bit.toml) kann die eingebauten Operationen etwa
+für Bitlängen, Zweierpotenzen und geprüfte Rotationen verwenden.
 
 ## Vom externen Paket zum Kern
 
@@ -139,6 +152,7 @@ derselben Lib. So ergibt `macos:window` den Pfad `bindings:macos:window`.
 
 | Lib | Bereich | Anzahl | Module |
 | --- | --- | ---: | --- |
+| [`core:`](.index/core/+self.toml) | Eingebaute Compiler-Hooks und Intrinsics | 1 | [`compute`](.index/core/compute.toml) |
 | [`prim:`](.index/prim/+self.toml) | Bitoperationen, Byte-Reihenfolge und Zahlenbereiche | 3 | [`bit`](.index/prim/bit.toml), [`endian`](.index/prim/endian.toml), [`limits`](.index/prim/limits.toml) |
 | [`data:`](.index/data/+self.toml) | Sammlungen und Datenstrukturen | 17 | [`access`](.index/data/access.toml), [`array`](.index/data/array.toml), [`bisect`](.index/data/bisect.toml), [`deque`](.index/data/deque.toml), [`graph`](.index/data/graph.toml), [`handlemap`](.index/data/handlemap.toml), [`iter`](.index/data/iter.toml), [`linked_list`](.index/data/linked_list.toml), [`list`](.index/data/list.toml), [`map`](.index/data/map.toml), [`metadata`](.index/data/metadata.toml), [`ranges`](.index/data/ranges.toml), [`set`](.index/data/set.toml), [`transducer`](.index/data/transducer.toml), [`tree`](.index/data/tree.toml), [`tuple`](.index/data/tuple.toml), [`zipper`](.index/data/zipper.toml) |
 | [`algo:`](.index/algo/+self.toml) | Algorithmen und Suche | 5 | [`complexity`](.index/algo/complexity.toml), [`graph`](.index/algo/graph.toml), [`pathfind`](.index/algo/pathfind.toml), [`search`](.index/algo/search.toml), [`sort`](.index/algo/sort.toml) |

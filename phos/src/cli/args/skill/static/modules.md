@@ -122,3 +122,22 @@ Fehler. Bei gleicher Benennung von Projekt und Abhängigkeit braucht die
 Abhängigkeit einen anderen Alias. Der Compiler wechselt bei der Suche nie
 die Herkunft. Entferne bei älterem Code das Präfix `std:` und ergänze bei
 lokalen Dateien den führenden Punkt.
+
+## Eingebaute Bitoperationen
+
+`core:compute` stellt Compiler-Hooks und Intrinsics für einzelne U64-Werte
+bereit. Der Import funktioniert ohne installierte Standardbibliothek.
+`phos api docs core:compute` zeigt alle sieben Signaturen und Beispiele.
+
+```phos
+import core:compute
+
+def main():
+    word U64 := 13
+    print(compute:popcount(word))
+    print(compute:rotate_left(word, 1))
+```
+
+Die Ausgabe ist `3` und dann `26`. Zählfunktionen liefern `Int`, die übrigen
+Funktionen `U64`. Rotationen verwenden den Abstand modulo 64. Negative
+Abstände drehen in die Gegenrichtung.

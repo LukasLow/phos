@@ -295,10 +295,18 @@ fn stdlib_aliases_and_unimported_files() {
         .unwrap();
     assert!(out.status.success());
     let json = String::from_utf8(out.stdout).unwrap();
+    // Built-in modules also have qualified names. Check the source instead
+    // of assuming every colon belongs to a file-backed package.
+    let parsed = parse_json(&json).unwrap();
+    let hits = parsed.as_array().unwrap();
+    assert!(hits.iter().any(
+        |h| h.get("source").and_then(JsonValue::as_str) == Some("core")
+            && h.get("name").and_then(JsonValue::as_str) == Some("core:compute:popcount")
+    ));
     assert_eq!(
-        names(&json)
-            .into_iter()
-            .filter(|n| n.contains(':'))
+        hits.iter()
+            .filter(|h| h.get("source").and_then(JsonValue::as_str) != Some("core"))
+            .map(|h| h.get("name").unwrap().as_str().unwrap())
             .collect::<Vec<_>>(),
         ["web:net:Socket", "web:net:Socket.open", "web:net:Status"]
     );

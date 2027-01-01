@@ -92,18 +92,13 @@ fn is_builtin_core(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -
     path.is_bare() && path.segments == ["core"] && !std_names.contains("core")
 }
 
-fn dependency(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -> Option<String> {
-    if !path.is_bare() || is_builtin_core(path, std_names) {
-        return None;
-    }
-    Some(path.segments.join("__"))
-}
-
 fn import_target(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -> ResolvedTarget {
-    if is_builtin_core(path, std_names) {
+    if crate::compute::matches(path) {
+        ResolvedTarget::Compute
+    } else if is_builtin_core(path, std_names) {
         ResolvedTarget::Core
-    } else if let Some(dep) = dependency(path, std_names) {
-        ResolvedTarget::Std(dep)
+    } else if path.is_bare() {
+        ResolvedTarget::Std(path.segments.join("__"))
     } else {
         ResolvedTarget::Local(path.last_segment().to_owned())
     }
@@ -239,6 +234,9 @@ fn build(
         .map_err(|e| CompileError::Frontend(e.render(&init_src)))?;
     let mut sub_order: Vec<String> = Vec::new();
     for fimp in &init_prog.from_imports {
+        if crate::compute::matches(&fimp.path) && !fimp.exported {
+            continue;
+        }
         if fimp.path.relative_dots != 1 || fimp.path.segments.len() != 1 {
             return Err(CompileError::Frontend(format!(
                 "Stdlib-Reexport muss ein direktes relatives Modul benennen: {}",
@@ -276,8 +274,15 @@ fn build(
                     path.display_str()
                 )));
             }
-            let Some(dep) = dependency(path, &std_names) else {
-                continue;
+            let dep = match import_target(path, &std_names) {
+                ResolvedTarget::Compute => {
+                    all_apis
+                        .entry(ResolvedTarget::Compute)
+                        .or_insert_with(|| crate::compute::API.clone());
+                    continue;
+                }
+                ResolvedTarget::Std(dep) => dep,
+                _ => continue,
             };
             if !std_names.contains(&dep) {
                 return Err(CompileError::Frontend(format!(
@@ -378,11 +383,20 @@ fn build(
     };
     for imp in &init_prog.imports {
         let target = import_target(&imp.path, &std_names);
-        if let ResolvedTarget::Std(dep) = &target {
-            let built = &graph.packages[dep];
+        let dependency = match &target {
+            ResolvedTarget::Std(name) => {
+                let built = &graph.packages[name];
+                Some((&built.api, &built.type_info))
+            }
+            ResolvedTarget::Compute => {
+                Some((&*crate::compute::API, &crate::compute::API.type_info))
+            }
+            _ => None,
+        };
+        if let Some((api, types)) = dependency {
             let alias = imp.local_name().to_owned();
-            sibling_apis.insert(alias.clone(), built.api.clone());
-            sibling_types.insert(alias, built.type_info.clone());
+            sibling_apis.insert(alias.clone(), api.clone());
+            sibling_types.insert(alias, types.clone());
         }
         if !matches!(target, ResolvedTarget::Local(_)) {
             entry_imports.modules.push(ResolvedModuleImport {
