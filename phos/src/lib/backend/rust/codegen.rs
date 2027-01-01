@@ -2736,7 +2736,7 @@ impl Codegen {
                 if is_none_type(ok_ty) && is_none_literal(&arg.value) {
                     self.emit_line(span, "return Ok(());");
                 } else {
-                    let inner = self.lower_expr(&arg.value);
+                    let inner = self.lower_expr_for_expected(&arg.value, Some(ok_ty));
                     self.emit_line(span, &format!("return Ok({inner});"));
                 }
                 return;
@@ -2755,14 +2755,7 @@ impl Codegen {
                 self.emit_line(span, &format!("return Ok({inner_expr});"));
                 return;
             }
-            let e = if let Expr::Match {
-                scrutinee, arms, ..
-            } = v
-            {
-                self.lower_match_expr(scrutinee.as_deref(), arms, VarMode::Owned)
-            } else {
-                self.lower_expr(v)
-            };
+            let e = self.lower_expr_for_expected(v, Some(ok_ty));
             self.emit_line(span, &format!("return Ok({e});"));
             return;
         }
@@ -3523,11 +3516,22 @@ impl Codegen {
                 _ => {}
             }
         }
-        if is_optional_type(exp_ty).is_some() && !is_nested_optional(exp_ty) {
+        if let Some(payload) = is_optional_type(exp_ty)
+            && !is_nested_optional(exp_ty)
+        {
             if is_none_literal(expr) {
                 return "None".to_string();
             }
             if is_explicit_some(expr) {
+                if WideNumberKind::from_type(payload).is_some()
+                    && let Expr::Call { args, .. } = expr
+                    && let [arg] = args.as_slice()
+                {
+                    return format!(
+                        "Some({})",
+                        self.lower_expr_for_expected(&arg.value, Some(payload))
+                    );
+                }
                 return self.lower_expr(expr);
             }
             if self
@@ -3543,7 +3547,9 @@ impl Codegen {
                     self.lower_expr(expr)
                 };
             }
-            let inner = if let Expr::Match {
+            let inner = if WideNumberKind::from_type(payload).is_some() {
+                self.lower_expr_for_expected(expr, Some(payload))
+            } else if let Expr::Match {
                 scrutinee, arms, ..
             } = expr
             {

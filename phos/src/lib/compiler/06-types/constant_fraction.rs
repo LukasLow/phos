@@ -56,34 +56,56 @@ impl Fraction {
         self
     }
 
-    fn eval(expr: &Expr) -> Option<Self> {
+    fn eval<'a>(expr: &Expr, lookup: &impl Fn(&Expr) -> Option<&'a WideLiteral>) -> Option<Self> {
         match expr {
-            Expr::WideNumber(
-                WideLiteral::Fraction {
+            Expr::WideNumber(..) | Expr::Ident(..) | Expr::ModuleAccess { .. } => {
+                let literal = match expr {
+                    Expr::WideNumber(literal, _) => literal,
+                    other => {
+                        let value = lookup(other)?;
+                        // Avoid exponential growth when a sequence of fixed bindings
+                        // repeatedly squares previous results. Dynamic checks remain.
+                        if let WideLiteral::Fraction {
+                            numerator,
+                            denominator,
+                            ..
+                        } = value
+                            && numerator.len() + denominator.len() > 1024
+                            && !numerator.is_empty()
+                        {
+                            return None;
+                        }
+                        value
+                    }
+                };
+                let WideLiteral::Fraction {
                     negative,
                     numerator,
                     denominator,
-                },
-                _,
-            ) => Some(Self {
-                negative: *negative,
-                num: numerator.to_vec(),
-                den: denominator.to_vec(),
-            }),
+                } = literal
+                else {
+                    return None;
+                };
+                Some(Self {
+                    negative: *negative,
+                    num: numerator.to_vec(),
+                    den: denominator.to_vec(),
+                })
+            }
             Expr::Unary {
                 op: UnaryOp::Neg,
                 expr,
                 ..
             } => {
-                let mut value = Self::eval(expr)?;
+                let mut value = Self::eval(expr, lookup)?;
                 value.negative = !value.negative;
                 Some(value)
             }
             Expr::Binary {
                 op, left, right, ..
             } => {
-                let lhs = Self::eval(left)?;
-                let mut rhs = Self::eval(right)?;
+                let lhs = Self::eval(left, lookup)?;
+                let mut rhs = Self::eval(right, lookup)?;
                 match op {
                     BinaryOp::Add | BinaryOp::Sub => {
                         rhs.negative ^= *op == BinaryOp::Sub;
@@ -110,6 +132,14 @@ impl Fraction {
     }
 }
 
-pub(super) fn zero(expr: &Expr) -> bool {
-    Fraction::eval(expr).is_some_and(|value| value.num.is_empty())
+pub(super) fn evaluate<'a>(
+    expr: &Expr,
+    lookup: impl Fn(&Expr) -> Option<&'a WideLiteral>,
+) -> Option<WideLiteral> {
+    let value = Fraction::eval(expr, &lookup)?;
+    Some(WideLiteral::Fraction {
+        negative: value.negative && !value.num.is_empty(),
+        numerator: value.num.into(),
+        denominator: value.den.into(),
+    })
 }

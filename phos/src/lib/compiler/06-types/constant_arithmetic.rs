@@ -122,9 +122,6 @@ macro_rules! evaluate_float {
 evaluate_float!(eval_f32, f32);
 evaluate_float!(eval_f64, f64);
 
-#[path = "constant_fraction.rs"]
-mod constant_fraction;
-
 // Exact cancellation does not require narrowing a 4096-bit literal to i128.
 fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
     let (
@@ -180,7 +177,6 @@ pub(crate) fn zero(e: &Expr) -> bool {
             op, left, right, ..
         } => {
             wide_terms_cancel(*op, left, right)
-                || constant_fraction::zero(e)
                 || integer_value(e) == Some(0)
                 || (eval_f32(e) == Some(0.0) && eval_f64(e) == Some(0.0))
         }

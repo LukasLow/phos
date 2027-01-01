@@ -346,6 +346,11 @@ impl ModuleApi {
                             .untyped_numbers
                             .insert(c.name.clone(), literal);
                     }
+                    if let Expr::WideNumber(literal @ WideLiteral::Fraction { .. }, _) = &c.value {
+                        api.type_info
+                            .rational_constants
+                            .insert(c.name.clone(), literal.clone());
+                    }
                     if crate::data_types_check::zero(&c.value) {
                         api.type_info.zero_constants.insert(c.name.clone());
                     }
@@ -586,6 +591,11 @@ impl ModuleApi {
         );
         if src.type_info.zero_constants.contains(symbol) {
             self.type_info.zero_constants.insert(local.to_owned());
+        }
+        if let Some(literal) = src.type_info.rational_constants.get(symbol) {
+            self.type_info
+                .rational_constants
+                .insert(local.to_owned(), literal.clone());
         }
         if let Some(literal) = src.type_info.untyped_numbers.get(symbol) {
             self.type_info

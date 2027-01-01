@@ -2565,3 +2565,48 @@ def main():
         "1/10 2/25 1/4\n",
     );
 }
+
+#[test]
+fn rational_named_constants_cancel_in_divisors() {
+    let p = Project::new();
+    fs::write(p.dir.join("prices.phos"), "HALF Rational := 1 / 2\n").unwrap();
+    for scope in [
+        "from .prices import HALF\ndef main():\n",
+        "def main():\n    HALF Rational := 1 / 2\n",
+        "def main():\n    HALF Rational := 0.1 + 0.4\n",
+    ] {
+        for operation in ["print(amount / (HALF - 0.5))", "amount /= HALF - 0.5"] {
+            p.rejects(
+                &format!("{scope}    amount Rational := 3\n    {operation}\n"),
+                "Division durch 0",
+            );
+        }
+    }
+}
+
+#[test]
+fn rational_borrowed_values_and_fallbacks() {
+    Project::new().both(
+        r#"def maybe(value Rational) -> Rational?:
+    return value
+
+def explicit(value Rational) -> Rational?:
+    return Some(value)
+
+def price() -> Result[Rational, Str]:
+    return Err("unavailable")
+
+def success(value Rational) -> Result[Rational, Str]:
+    return Ok(value)
+
+def main():
+    empty Rational? := None
+    part := empty || 1 / 3
+    amount Rational := price() || 0.1
+    other := price() || 1 / 4
+    kept := success(0.7) || 0.1
+    print(maybe(0.1), explicit(0.2), part, amount, other, kept)
+"#,
+        "Some(1/10) Some(1/5) 1/3 1/10 1/4 7/10\n",
+    );
+}

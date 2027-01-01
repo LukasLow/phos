@@ -108,7 +108,10 @@ pub(super) fn same_width(op: BinaryOp) -> bool {
 }
 
 impl BodyChecker<'_> {
-    fn imported_constant<'b>(&'b self, expr: &'b Expr) -> Option<(&'b ModuleTypeInfo, &'b str)> {
+    fn imported_constant<'b, 'c>(&'b self, expr: &'c Expr) -> Option<(&'b ModuleTypeInfo, &'c str)>
+    where
+        'b: 'c,
+    {
         let (module, member) = match expr {
             Expr::Ident(name, _)
                 if !self.var_types.iter().any(|scope| scope.contains_key(name)) =>
@@ -137,6 +140,14 @@ impl BodyChecker<'_> {
         info.untyped_numbers.get(member).cloned()
     }
 
+    pub(super) fn rational_constant(&self, expr: &Expr) -> Option<&WideLiteral> {
+        if let Some(binding) = self.local_constant(expr) {
+            return binding.rational.as_ref();
+        }
+        let (info, member) = self.imported_constant(expr)?;
+        info.rational_constants.get(member)
+    }
+
     pub(super) fn check_zero_divisor(&self, expr: &Expr) -> Result<(), PhosError> {
         let mut value = expr;
         while let Expr::Unary {
@@ -147,7 +158,9 @@ impl BodyChecker<'_> {
         {
             value = inner;
         }
-        if self.local_constant(value).is_some_and(|b| b.known_zero)
+        if matches!(constant_fraction::evaluate(expr, |term| self.rational_constant(term)),
+            Some(WideLiteral::Fraction { numerator, .. }) if numerator.is_empty())
+            || self.local_constant(value).is_some_and(|b| b.known_zero)
             || self
                 .imported_constant(value)
                 .is_some_and(|(info, name)| info.zero_constants.contains(name))
