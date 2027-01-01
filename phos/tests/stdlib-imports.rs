@@ -379,3 +379,21 @@ fn stdlib_entry_alias_tracks_dependency_changes_and_cycles() {
         "{out:?}"
     );
 }
+
+#[test]
+fn flat_stdlib_import_preserves_unit_metadata() {
+    let p = Project::new("stdlib-flat-unit-metadata");
+    p.write(
+        "lib/measure/__init__.phos",
+        "type Money unit I64:\n    base Cent \"ct\"\n    Euro := 100 Cent \"€\"\n",
+    );
+    p.write(
+        "main.phos",
+        "import measure\ndef main():\n    print(2 Money.Euro)\n",
+    );
+    for profile in ["dev", "prod"] {
+        let out = p.invoke_with_lib("run", &["main.phos", "-p", profile]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "200\n");
+    }
+}
