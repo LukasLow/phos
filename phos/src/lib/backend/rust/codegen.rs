@@ -2061,6 +2061,12 @@ impl Codegen {
         else {
             return "compile_error!(\"Breites Literal ohne Typ\")".into();
         };
+        if *kind == WideIntKind::BigInt {
+            return format!(
+                "{}::BigInt::from_words({negative}, &{magnitude:?})",
+                self.prelude_path()
+            );
+        }
         let sign = if kind.signed() {
             format!("{negative}, ")
         } else {
@@ -2329,7 +2335,21 @@ impl Codegen {
                         _ => self.lower_lvalue(target),
                     };
                     // Evaluate the RHS before borrowing the destination (also for x += x).
-                    self.emit_line(*span, &format!("{{ let __hl_rhs = (*({arg})).clone(); let __hl_slot = &mut {place}; *__hl_slot = {}::{}::{method}(__hl_slot, &__hl_rhs); }}", self.prelude_path(),kind.name()));
+                    let update = if kind == WideIntKind::BigInt
+                        && matches!(op, CompoundOp::Add | CompoundOp::Sub)
+                    {
+                        format!(
+                            "__hl_slot.accumulate(&__hl_rhs, {});",
+                            *op == CompoundOp::Sub
+                        )
+                    } else {
+                        format!(
+                            "*__hl_slot = {}::{}::{method}(__hl_slot, &__hl_rhs);",
+                            self.prelude_path(),
+                            kind.name()
+                        )
+                    };
+                    self.emit_line(*span, &format!("{{ let __hl_rhs = (*({arg})).clone(); let __hl_slot = &mut {place}; {update} }}"));
                     return;
                 }
                 let rhs = self.lower_expr(value);

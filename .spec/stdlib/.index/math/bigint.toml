@@ -1,12 +1,8 @@
-description = "Arbitrary precision integers."
-
-[types]
-BigInt = "An arbitrary-precision signed integer."
+description = "Additional operations for the built-in BigInt type."
 
 [functions]
 parse = "Read a signed integer in the selected radix."
 format = "Render digits without reducing precision."
 div_rem = "Return an arbitrary-precision quotient and remainder."
 pow = "Raise an arbitrary-precision integer to a nonnegative exponent."
-bitwise = "Combine corresponding bits of arbitrary-width integers."
 big_integer_conversion = "Convert to and from fixed-width integers with checked or wrapping behavior."
