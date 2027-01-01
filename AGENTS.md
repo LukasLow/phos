@@ -44,6 +44,7 @@ an Go und beim Sicherheitsmodell an Rust.
 - Öffne neue PRs als Draft (`gh pr create --draft`). Wähle **Ready for review**
   (`gh pr ready`), sobald die Änderung geprüft ist und Lukas über den Merge
   entscheiden kann. Bei weiterer Arbeit setze den PR zurück auf Draft.
+- Merge PRs immer mit **Squash and merge** (`gh pr merge --squash`).
 - Öffne vor jedem Merge mit `code-show pr <Nummer>` den vollständigen
   PR-Diff in VS Code und warte auf das ausdrückliche Okay von Lukas.
   Ändert sich der PR danach, zeige den aktuellen Diff erneut und hole
