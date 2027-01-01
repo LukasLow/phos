@@ -832,7 +832,7 @@ fn detect_inline_block(line: &LineInfo<'_>, in_match_arm: bool) -> Option<Inline
         return None;
     }
     let tokens = &line.tokens;
-    if matches!(tokens.as_slice(), [Tok {kind: TokKind::Word(word), ..}, Tok {kind: TokKind::Colon, ..}] if word == "import")
+    if matches!(tokens.as_slice(), [Tok {kind: TokKind::Word(word), ..}, Tok {kind: TokKind::Colon, ..}] if word == "import" || word == "include")
     {
         return Some(InlineBlock {
             kind: BlockKind::Simple,
@@ -891,6 +891,7 @@ fn detect_expr_block_in_slice(tokens: &[Tok], allow_direct: bool) -> Option<(Blo
                 | "test"
                 | "templ"
                 | "import"
+                | "include"
                 | "from"
                 | "extern"
                 | "if"
