@@ -67,7 +67,8 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_import(&mut self) -> Result<Vec<ImportDecl>, PhosError> {
-        let start = self.expect(&TokenKind::Import, "`import`")?.span;
+        let exported = self.check(&TokenKind::Include);
+        let start = self.bump().span;
 
         // Indented `import:` block
         if self.eat(&TokenKind::Colon) {
@@ -85,6 +86,7 @@ impl Parser<'_> {
                     (None, pspan)
                 };
                 decls.push(ImportDecl {
+                    exported,
                     path,
                     alias,
                     span: pspan.merge(end),
@@ -119,6 +121,7 @@ impl Parser<'_> {
             }
             let _ = self.eat(&TokenKind::Newline);
             return Ok(vec![ImportDecl {
+                exported,
                 span: start.merge(aspan),
                 path: first,
                 alias: Some(alias),
@@ -126,6 +129,7 @@ impl Parser<'_> {
         }
 
         let mut decls = vec![ImportDecl {
+            exported,
             span: start.merge(first.span),
             path: first,
             alias: None,
@@ -157,6 +161,7 @@ impl Parser<'_> {
                 .with_hint("Nutze einen eingerückten `import:`-Block für mehrere Imports mit Alias."));
             }
             decls.push(ImportDecl {
+                exported,
                 span: next.span,
                 path: next,
                 alias: None,
@@ -169,7 +174,10 @@ impl Parser<'_> {
     pub(super) fn parse_from_import(&mut self) -> Result<FromImportDecl, PhosError> {
         let start = self.expect(&TokenKind::From, "`from`")?.span;
         let path = self.parse_module_path()?;
-        self.expect(&TokenKind::Import, "`import`")?;
+        let exported = self.eat(&TokenKind::Include);
+        if !exported {
+            self.expect(&TokenKind::Import, "`import` oder `include`")?;
+        }
 
         if self.check(&TokenKind::Star) {
             return Err(PhosError::new(
@@ -218,6 +226,7 @@ impl Parser<'_> {
         }
         let _ = self.eat(&TokenKind::Newline);
         Ok(FromImportDecl {
+            exported,
             path,
             symbols,
             span: start.merge(end),

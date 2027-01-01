@@ -10,7 +10,7 @@ fn transitive_std_imports_track_changes_and_reject_cycles() {
     for name in ["outer/parent", "outer/child", "inner/base"] {
         p.write(
             &format!("lib/{name}/__init__.phos"),
-            "from .value import answer\n",
+            "from .value include answer\n",
         );
     }
     p.write("lib/outer/child/value.phos", "from outer:parent import answer as parent_answer\n\ndef answer() -> Int:\n    return parent_answer()\n");
@@ -50,7 +50,7 @@ fn namespaces_cannot_shadow_builtin_core() {
     );
     p.write(
         "lib/test/dependent/__init__.phos",
-        "from .value import answer\n",
+        "from .value include answer\n",
     );
     let run = |profile: &str| p.invoke_with_lib("run", &["main.phos", "-p", profile]);
     // An override without a core package continues to accept the built-in
@@ -64,7 +64,7 @@ fn namespaces_cannot_shadow_builtin_core() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(String::from_utf8_lossy(&out.stdout), "40\n");
     }
-    p.write("lib/core/__init__.phos", "from .value import number\n");
+    p.write("lib/core/__init__.phos", "from .value include number\n");
     p.write(
         "lib/core/value.phos",
         "def number() -> Int:\n    return 41\n",
@@ -87,7 +87,7 @@ fn namespace_is_not_an_importable_module() {
     );
     p.write(
         "lib/outer/child/__init__.phos",
-        "from .value import answer\n",
+        "from .value include answer\n",
     );
     p.write(
         "lib/outer/child/value.phos",
@@ -175,7 +175,7 @@ fn stdlib_bounds_are_checked_in_entries_and_reexported_files() {
     let path = "lib/demo/probe/__init__.phos";
     let unchecked = "def read(items List[Int], index Int) -> Int:\n    return items[index]\n";
     for file in [path, "lib/demo/probe/logic.phos"] {
-        p.write(path, "from .logic import read\n");
+        p.write(path, "from .logic include read\n");
         p.write(file, unchecked);
         for profile in ["dev", "prod"] {
             let out = p.invoke_with_lib("check", &["main.phos", "-p", profile]);

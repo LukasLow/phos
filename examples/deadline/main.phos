@@ -1,7 +1,7 @@
-import "time_clock" as time
-import "time_duration" as duration
-import "time_deadline" as deadline
-from "time_deadline" import Limit
+import "phos_libs":time_clock as time
+import "phos_libs":time_duration as duration
+import "phos_libs":time_deadline as deadline
+from "phos_libs":time_deadline import Limit
 
 def main() -> Result[None, deadline:DeadlineErr]:
     beginning := time:Instant(100, 7)
