@@ -3,7 +3,8 @@
 Phos is an experimental language with indentation-based syntax. Its compiler
 translates `.phos` sources to Rust, invokes `rustc` and caches compiled modules.
 The compiler includes the runtime and built-in operations.
-The core standard library is still pending. Experimental packages live in
+The standard library includes [prim:bit](stdlib/prim/bit/__init__.phos) for
+64-bit unsigned integers. Experimental modules live in
 [phos_libs](https://github.com/LukasLow/phos_libs). See the
 [admission queue](QUEUE.md) and [library plan](.spec/stdlib/README.md).
 

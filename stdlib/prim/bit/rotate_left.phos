@@ -1,0 +1,28 @@
+api def rotate_left:
+    version "0.1.0"
+    docs:
+        summary "Rotiert um amount Bits nach links. Negative Werte sind ungültig, sonst gilt der Rest modulo 64."
+    input:
+        value U64
+        amount Int
+    output U64
+    errors Str
+    permission None
+
+def rotate_left(value U64, amount Int) -> Result[U64, Str]:
+    if amount < 0:
+        return Err("Negative Rotation")
+    width := 64
+    shift := amount % width
+    if shift == 0:
+        return value
+    return (value << shift) | (value >> (width - shift))
+
+test "rotate_left für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert rotate_left(1, 0) == Ok(1)
+    assert rotate_left(high, 1) == Ok(1)
+    assert rotate_left(1, 63) == Ok(high)
+    assert rotate_left(1, 64) == Ok(1)
+    assert rotate_left(1, 65) == Ok(2)
+    assert rotate_left(1, -1) == Err("Negative Rotation")

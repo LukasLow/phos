@@ -1,0 +1,25 @@
+api def trailing_zeros:
+    version "0.1.0"
+    docs:
+        summary "Zählt Nullen vom niedrigstwertigen Bit aus, bei null 64."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def trailing_zeros(value U64) -> Int:
+    if value == 0:
+        return 64
+    remaining := value
+    count := 0
+    while (remaining & 1) == 0:
+        remaining = remaining >> 1
+        count += 1
+    return count
+
+test "trailing_zeros für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert trailing_zeros(0) == 64
+    assert trailing_zeros(12) == 2
+    assert trailing_zeros(high) == 63

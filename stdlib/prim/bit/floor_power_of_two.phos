@@ -1,0 +1,27 @@
+api def floor_power_of_two:
+    version "0.1.0"
+    docs:
+        summary "Rundet zur nächsten Zweierpotenz ab. Null liefert einen Fehler."
+    input:
+        value U64
+    output U64
+    errors Str
+    permission None
+
+def floor_power_of_two(value U64) -> Result[U64, Str]:
+    if value == 0:
+        return Err("Keine positive Zweierpotenz")
+    remaining := value
+    result U64 := 1
+    while remaining > 1:
+        remaining = remaining >> 1
+        result = result << 1
+    return result
+
+test "floor_power_of_two für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert floor_power_of_two(0) == Err("Keine positive Zweierpotenz")
+    assert floor_power_of_two(1) == Ok(1)
+    assert floor_power_of_two(13) == Ok(8)
+    assert floor_power_of_two(full) == Ok(high)

@@ -97,7 +97,20 @@ Methodenaufruf. `phos fmt` entscheidet nicht über die Namensauflösung.
 
 Ein Name ohne führenden Punkt oder Anführungszeichen bezeichnet ein eingebautes
 Modul wie `build` oder einen Pfad der Standardbibliothek.
-Dieser Entwicklungsstand liefert noch keine Standardbibliothek mit.
+Mit `import prim:bit` kannst du Bits in einem U64 zählen oder verschieben.
+
+```phos
+import prim:bit
+
+def main():
+    word U64 := 13
+    print(bit:count_ones(word))
+    print(bit:shift_left(word, 2))
+```
+
+Die Ausgabe ist `3` und `Ok(52)`. Ein Abstand außerhalb von 0 bis 63
+liefert bei beiden Shift-Funktionen ein `Err`. Alle Funktionen findest
+du mit `phos api docs prim:bit`.
 
 Die erste Ebene der Standardbibliothek dient nur der Gruppierung. Beim
 geplanten Pfad `web:http` ist `web` der Namensraum und `http` das Modul.

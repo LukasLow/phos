@@ -1,0 +1,44 @@
+api module:
+    docs:
+        summary "Bits und Bitfelder in einem U64 lesen und verändern."
+        description """
+            Verwendung mit `import prim:bit`. Position 0 ist das niederwertigste
+            Bit. Positionen und Abstände zählen in Bits.
+            Alle Funktionen arbeiten mit Werten und lassen die Eingaben
+            unverändert. Sie benötigen konstanten Zusatzspeicher und höchstens
+            64 Schritte pro Schleife. Fehler werden als Str in Err zurückgegeben.
+
+            shift_left und shift_right schieben Nullen nach und verwerfen Bits
+            am Rand. rotate_left und rotate_right führen sie am anderen Ende
+            wieder ein. Nur Rotationen reduzieren den Abstand modulo 64.
+
+            Bitfelder beginnen bei offset und enthalten count Bits. Ein leeres
+            Feld darf direkt hinter dem Wort beginnen. extract schiebt das Feld
+            an Position 0, insert erwartet den Feldwert dort.
+        """
+        example:
+            word U64 := 225
+            print(bit:extract(word, 5, 3))
+            print(bit:shift_right(word, 5))
+
+from .bit_len include bit_len
+from .ceil_power_of_two include ceil_power_of_two
+from .clear include clear
+from .count_ones include count_ones
+from .count_zeros include count_zeros
+from .extract include extract
+from .floor_power_of_two include floor_power_of_two
+from .insert include insert
+from .is_power_of_two include is_power_of_two
+from .is_set include is_set
+from .leading_zeros include leading_zeros
+from .mask include mask
+from .swap_bytes include swap_bytes
+from .reverse include reverse
+from .rotate_left include rotate_left
+from .rotate_right include rotate_right
+from .set include set
+from .shift_left include shift_left
+from .shift_right include shift_right
+from .toggle include toggle
+from .trailing_zeros include trailing_zeros

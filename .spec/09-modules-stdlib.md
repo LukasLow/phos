@@ -197,7 +197,10 @@ und der Ordnereinstieg `web/http/__init__.phos` haben beide den Importpfad
 Doppelte Unterstriche sind in den Segmenten eines Stdlib-Paketnamens
 unzulässig.
 
-Die aktuelle Distribution enthält noch keine Stdlib-Module. Für lokale
+Mit `import prim:bit` lädst du die [Bitoperationen für U64](../stdlib/prim/bit/__init__.phos).
+`bit:shift_left(word, distance)` und `bit:shift_right(word, distance)` liefern
+bei Abständen außerhalb von 0 bis 63 ein `Err`. Die Operatoren `<<` und `>>`
+behalten ihre bisherige Fehlerbehandlung. Für lokale
 Prüfungen kann `PHOS_STDLIB` auf einen passenden Quellbaum verweisen.
 Eingebaute Typen und Funktionen wie `Int` und `print` bleiben direkt
 verfügbar. [API-Abfragen](15-api.md) verwenden dieselben Herkunftsregeln

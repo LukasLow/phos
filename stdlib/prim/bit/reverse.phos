@@ -1,0 +1,33 @@
+from .swap_bytes import swap_bytes
+
+api def reverse:
+    version "0.1.0"
+    docs:
+        summary "Kehrt die Reihenfolge aller 64 Bits um."
+    input:
+        value U64
+    output U64
+    errors None
+    permission None
+
+def reverse(value U64) -> U64:
+    width := 64
+    one U64 := 1
+    high := one << (width - 1)
+    full := high | (high - 1)
+    # Wiederhole die Masken 01010101, 00110011 und 00001111.
+    pairs := full // 3
+    groups := full // 5
+    halves := full // 17
+    swapped := ((value & pairs) << 1) | ((value >> 1) & pairs)
+    swapped = ((swapped & groups) << 2) | ((swapped >> 2) & groups)
+    swapped = ((swapped & halves) << 4) | ((swapped >> 4) & halves)
+    return swap_bytes(swapped)
+
+test "reverse für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert reverse(0) == 0
+    assert reverse(1) == high
+    assert reverse(high) == 1
+    assert reverse(full) == full

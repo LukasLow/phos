@@ -21,15 +21,16 @@ beschreiben den Übergang von der Planung zum ausführbaren Modul.
 
 ## Vom externen Paket zum Kern
 
-Phos liefert einen kleinen stabilen Kern mit. Weitere Bibliotheken werden
-im eigenen Repository [phos_libs](https://github.com/LukasLow/phos_libs)
-entwickelt. Die Paketnamen folgen dem Muster `gruppe_modul`. Alle Pakete
-liegen direkt im Repo-Stamm. Zum Beispiel lädt `import "web_http" as http`
-das Paket aus `web_http/__init__.phos`. Der Gruppenname dient der Orientierung.
-Bei einer Aufnahme in den Kern legen wir den endgültigen Importpfad gemeinsam
-fest, etwa `web:http`. Jedes Paket hat einen eigenen
-Einstieg, Tests und versionierte Git-Tags. Über `phos mod get` und
-`phos mod update` lässt sich ein Paket zuerst in realen Projekten erproben.
+Die erste Aufnahme ist [`prim:bit`](../../stdlib/prim/bit/__init__.phos).
+Das Modul arbeitet mit U64. Der Index beschreibt auch Ideen für spätere
+Erweiterungen. Die verfügbaren Funktionen zeigt `phos api docs prim:bit`.
+
+Weitere Module entstehen in [phos_libs](https://github.com/LukasLow/phos_libs).
+Dort liegen sie unter `lib/gruppe_modul/` und teilen sich das Manifest
+und die Version des Repositorys. Der Einstieg im Stamm reicht die Module
+unter kurzen Namen weiter. So lädt `import "phos_libs":web_http as http`
+das externe HTTP-Modul. Bei der Aufnahme in den Kern legen wir den
+Importpfad gemeinsam fest, etwa `web:http`.
 
 Die [Queue im Projektstamm](../../QUEUE.md) führt höchstens drei gleichzeitige
 Aufnahmen mit jeweils einem verlinkten PR. Jeder neue Ordner und jede Datei

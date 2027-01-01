@@ -1,0 +1,3 @@
+kind: Added
+body: Import `prim:bit` for U64 bit operations, checked shifts, rotations and bit fields.
+time: 2027-01-01T14:44:31.188399+01:00

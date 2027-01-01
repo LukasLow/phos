@@ -101,7 +101,11 @@ fn offline() {
         .collect::<Vec<_>>();
     let mut groups = sources;
     groups.dedup();
-    assert_eq!(groups, ["core", "deps", "project"]);
+    if phos::embedded_stdlib::bundled_files().is_empty() {
+        assert_eq!(groups, ["core", "deps", "project"]);
+    } else {
+        assert_eq!(groups, ["core", "stdlib", "deps", "project"]);
+    }
     assert_eq!(hits[0].get("line").unwrap().as_u64(), Some(0));
     let local = names(&json)
         .into_iter()
