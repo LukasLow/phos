@@ -9,33 +9,34 @@ Sie kommen in keinem Importpfad vor.
 
 | Schreibweise | Bedeutung |
 | --- | --- |
-| [`web:`](.index/web/+self.toml) | Die Lib ist ein Namensraum. Sie stellt selbst keine API bereit. |
-| [`web:http`](.index/web/http.toml) | `http` ist ein Modul der Lib `web:`. |
-| `web:http:request` | Möglicher API-Eintrag des Moduls. |
+| [`bit`](../../stdlib/bit/__init__.phos) | Ein Modul direkt unter `stdlib/`. |
+| [`core:compute`](../../stdlib/core/compute/__init__.phos) | Ein Modul mit einem mehrteiligen Pfad. |
+| `bit:insert` | Eine öffentliche Funktion aus `bit`. |
 
-Wenn das Modul implementiert ist, lädt `import web:http` es unter dem Namen
-`http`. Ein Aufruf lautet dann etwa `http:request(...)`. Die Abfrage
-`phos api docs web:http` liest die Dokumentation aus den Phos-Quellen.
-Die [Importregeln](../09-modules-stdlib.md) und die [API-Syntax](../15-api.md)
-beschreiben den Übergang von der Planung zum ausführbaren Modul.
+Die Gruppen im Planungsindex dienen der Orientierung. Den Importpfad
+bestimmt der Modulpfad unter `stdlib/`. Die [Importregeln](../09-modules-stdlib.md)
+und die [API-Syntax](../15-api.md) beschreiben den Übergang von der Planung
+zum ausführbaren Modul.
 
 [`core:compute`](.index/core/compute.toml) nutzt Rust-Intrinsics für U64-Bitoperationen.
 Die geplante Lib [`compute:`](.index/compute/+self.toml) ist für SIMD und GPU vorgesehen.
 
 ## Vom externen Paket zum Kern
 
-Phos liefert einen kleinen stabilen Kern mit. Weitere Bibliotheken werden
-im eigenen Repository [phos_libs](https://github.com/LukasLow/phos_libs)
-entwickelt. Die Paketnamen folgen dem Muster `gruppe_modul`. Alle Pakete
-liegen direkt im Repo-Stamm. Zum Beispiel lädt `import "web_http" as http`
-das Paket aus `web_http/__init__.phos`. Der Gruppenname dient der Orientierung.
-Bei einer Aufnahme in den Kern legen wir den endgültigen Importpfad gemeinsam
-fest, etwa `web:http`. Jedes Paket hat einen eigenen
-Einstieg, Tests und versionierte Git-Tags. Über `phos mod get` und
-`phos mod update` lässt sich ein Paket zuerst in realen Projekten erproben.
+[`bit`](../../stdlib/bit/__init__.phos) nutzt `core:compute` für
+U64-Bitoperationen und ergänzt geprüfte Shifts, Rotationen und Bitfelder.
+Die verfügbaren Funktionen zeigt `phos api docs bit`.
 
-Die [Queue im Projektstamm](../../QUEUE.md) führt höchstens drei gleichzeitige
-Aufnahmen mit jeweils einem verlinkten PR. Jeder neue Ordner und jede Datei
+Weitere Module entstehen in [phos_libs](https://github.com/LukasLow/phos_libs).
+Dort liegen sie unter `lib/gruppe_modul/` und teilen sich das Manifest
+und die Version des Repositorys. Der Einstieg im Stamm reicht die Module
+unter kurzen Namen weiter. So lädt `import "phos_libs":web_http as http`
+das externe HTTP-Modul. Bei der Aufnahme in den Kern legen wir den
+Importpfad gemeinsam fest, etwa `http`.
+
+Im Projektstamm zeigt [`python3 currentque.py`](../../currentque.py) bis zu
+drei aktive Aufnahme-PRs (mit `--json` auch maschinenlesbar).
+Jeder neue Ordner und jede Datei
 unter `stdlib/` werden vorab gemeinsam festgelegt. Der Aufnahme-PR
 erklärt, warum das Modul in den Kern gehört und welche Abhängigkeiten es braucht.
 

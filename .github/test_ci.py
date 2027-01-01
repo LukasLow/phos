@@ -9,10 +9,47 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci import affected_files, check_stdlib, matrix, packages, route, run_library, stdlib_matrix
+from ci import affected_files, check_stdlib, library_shards, matrix, packages, route, run_library, stdlib_matrix
 from compiler_tests import partition
 from release import validate
 from local_tests import baseline, changed
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import currentque
+
+
+class AdmissionQueue(unittest.TestCase):
+    def test_only_newest_three_owner_assigned_prs(self):
+        def event(actor, action="labeled", label=currentque.LABEL):
+            return {"event": action, "actor": {"id": actor}, "label": {"name": label}}
+
+        owner = event(currentque.OWNER_ID)
+        history = {6: [owner, event(7, "unlabeled"), event(7)],
+                   5: [event(7), event(7, "unlabeled"), owner, event(7, label="other")],
+                   4: [owner, event(7, "unlabeled")], 3: [owner], 2: [owner]}
+
+        def pages(path, **filters):
+            if path == "issues":
+                self.assertEqual(filters, dict(state="open", labels="stdlib:admission",
+                                               sort="created", direction="desc"))
+                yield {"number": 8}
+                for n in range(7, 0, -1):
+                    yield {"number": n, "title": f"module {n}", "html_url": f"url/{n}",
+                           "pull_request": {}, "draft": n == 5}
+            else:
+                number = int(path.split("/")[1])
+                self.assertNotEqual(number, 1)
+                yield from history.get(number, [])
+
+        with patch.object(currentque, "pages", pages):
+            self.assertEqual([pr["number"] for pr in currentque.current_queue()], [5, 3, 2])
+
+    def test_empty_and_unavailable_are_distinct(self):
+        with patch.object(currentque, "pages", return_value=[]):
+            self.assertEqual(currentque.current_queue(), [])
+        with patch.object(currentque, "pages", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                currentque.current_queue()
 
 
 class CommandLine(unittest.TestCase):
@@ -119,13 +156,38 @@ class Selection(unittest.TestCase):
             root = Path(tmp)
             (root / "web").mkdir()
             (root / "web/__init__.phos").touch()
-            with self.assertRaises(ValueError):
+            (root / "web/helper.phos").touch()
+            self.assertEqual(list(packages(root)), [root / "web"])
+            (root / "web.phos").touch()
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
                 packages(root)
-            (root / "web/__init__.phos").unlink()
-            (root / "web/http").mkdir()
-            (root / "web/http/handler.phos").touch()
-            with self.assertRaises(ValueError):
-                packages(root)
+
+    def test_flat_file_and_folder_share_a_shard_and_consumers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bit = root / "bit.phos"
+            bit.touch()
+            (root / "client.phos").write_text("import bit as flags")
+            (root / "other.phos").write_text("import:\n    client")
+            (root / "unused.phos").touch()
+            expected = [{"lib": name} for name in ("bit", "client", "other")]
+            self.assertEqual(library_shards(root, [bit]), expected)
+            with patch("ci.subprocess.run") as run:
+                run_library(root, {"lib": "bit"}, Path("phos"))
+                self.assertEqual(run.call_count, 2)
+            (root / "bit").mkdir()
+            bit.rename(root / "bit/__init__.phos")
+            (root / "bit/__init__.phos").write_text("from ._internal:value include read")
+            (root / "bit/_internal").mkdir()
+            leaf = root / "bit/_internal/value.phos"
+            leaf.touch()
+            self.assertIn(leaf, packages(root)[root / "bit"])
+            self.assertEqual(library_shards(root, [leaf]), expected)
+            folder = leaf.with_suffix("")
+            folder.mkdir()
+            moved = leaf.rename(folder / "__init__.phos")
+            self.assertIn(moved, packages(root)[root / "bit"])
+            self.assertEqual(library_shards(root, [moved]), expected)
 
 
 class CompilerTests(unittest.TestCase):
@@ -200,8 +262,8 @@ class StandardLibraryChecks(unittest.TestCase):
                 "core/compute/popcount": "",
                 "core/compute/rotate": "",
                 "core/compute/__init__": "from .popcount include popcount",
-                "prim/bit": "import core:compute",
-                "web/http": "from prim:bit import length",
+                "bit": "import core:compute",
+                "web/http": "from bit import length",
                 "web/path": "",
                 "fs/file": "",
             }.items():
@@ -212,14 +274,15 @@ class StandardLibraryChecks(unittest.TestCase):
             cli = Path("phos/src/cli/args/api/search.rs")
             partial = stdlib_matrix(root, [edit, cli], False)
             self.assertEqual(partial, {"os": ["ubuntu-latest"], "shard": [
+                {"lib": "bit"},
                 {"lib": "core", "files": ["compute/__init__.phos", "compute/popcount.phos"]},
-                {"lib": "prim"}, {"lib": "web", "files": ["http.phos"]}]})
+                {"lib": "web", "files": ["http.phos"]}]})
             self.assertIsNone(matrix("stdlib", False))
             self.assertIsNone(stdlib_matrix(root, [cli], False))
             self.assertIsNone(stdlib_matrix(root, [Path("README.md")], False))
             full = stdlib_matrix(root, [edit], True)
             self.assertEqual(len(full["os"]), 3)
-            self.assertEqual(full["shard"], [{"lib": n} for n in ("core", "fs", "prim", "web")])
+            self.assertEqual(full["shard"], [{"lib": n} for n in ("bit", "core", "fs", "web")])
             for paths in ([], [root / "old/deleted.phos"], [Path("phos/src/lib/_rust.rs")],
                           [Path(".github/ci.py"), edit]):
                 self.assertEqual(stdlib_matrix(root, paths, False)["shard"], full["shard"])

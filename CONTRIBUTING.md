@@ -10,8 +10,11 @@ public signatures before implementing them.
 
 Keep one Phos module per file. Use `__init__.phos` for a directory API,
 `import` for local bindings and `include` for public bindings. Test both
-the public path and the absence of private names from that API. Keep
-the Rust directory entry in `_rust.rs` and register new integration tests
+the public path and the absence of private names from that API. Only code
+in the parent directory of `_internal/` or its descendants in the same package
+can import its contents directly. Use `include` to expose selected names.
+
+Keep the Rust directory entry in `_rust.rs` and register new integration tests
 in `phos/tests/suite.rs`. See [module rules](.spec/09-modules-stdlib.md).
 
 ## Pull request stages
@@ -115,12 +118,20 @@ calls, errors, boundary conditions and dependent packages in both profiles.
 The [package guide](https://github.com/LukasLow/phos_libs#prüfen-und-weiterentwickeln)
 describes the package regression runner.
 
-Check the [library plan](.spec/stdlib/README.md) and [queue](QUEUE.md) on
-`main` before proposing admission. The queue holds at most three modules
-across all namespaces. Agree on each new file and directory under `stdlib/`
-with Lukas first. Link one admission PR per module in the queue and link
-back to the queue from the PR. A namespace such as `web:` has no API of its
-own. The final module path, for example `web:http`, is agreed during review.
+Check the [library plan](.spec/stdlib/README.md) and run
+[`python3 currentque.py`](currentque.py) before proposing admission.
+Agree on each new file and directory under `stdlib/` with Lukas first.
+Open one PR per module and put the full module path in the title.
+
+The script lists the three newest open PRs across all namespaces whose
+`stdlib:admission` label was last applied by LukasLow. Drafts count.
+Slots follow PR creation time and are recalculated on each run.
+This list does not block merges.
+
+Agree on the public import path during review. A category in the plan does
+not add a prefix to the import. For example, use `import bit` for the
+module in `stdlib/bit/__init__.phos` and `import core:compute` for
+`stdlib/core/compute/__init__.phos`.
 
 Keep reference programs, benchmarks and verification data in the owning
 package's `.dev/` directory. Put local measurements in `.dev/results/`.

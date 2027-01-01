@@ -973,6 +973,7 @@ fn repository_module_reexports_and_two_independent_programs() {
         "cmd/server/__init__.phos",
         "import \"repo\":http as h\n\ndef main():\n    print(h:value()+1)\n",
     );
+    f.write("_internal/tool.phos", "def main():\n    print(7)\n");
     let sha = f.tag("v1.0.0");
     let local = f.call_at(&f.0.0.join("repo"), &["run", ".", "--bin", "cmd:client"]);
     assert_eq!(local.stdout, b"42\n", "{local:?}");
@@ -1000,7 +1001,13 @@ fn repository_module_reexports_and_two_independent_programs() {
         let output = Command::new(f.0.0.join("bin").join(name)).output().unwrap();
         assert_eq!(output.stdout, expected.as_bytes());
     }
-    for invalid in ["cmd:..", "cmd:", "../other", "cmd:missing"] {
+    for invalid in [
+        "cmd:..",
+        "cmd:",
+        "../other",
+        "cmd:missing",
+        "_internal:tool",
+    ] {
         assert!(
             !f.call(&["mod", "install", &spec, "--bin", invalid])
                 .status

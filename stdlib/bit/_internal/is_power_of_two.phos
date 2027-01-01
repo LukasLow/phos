@@ -1,0 +1,19 @@
+api def is_power_of_two:
+    version "0.1.0"
+    docs:
+        summary "Prüft, ob genau ein Bit gesetzt ist. Null ergibt false."
+    input:
+        value U64
+    output Bool
+    errors None
+    permission None
+
+def is_power_of_two(value U64) -> Bool:
+    return value != 0 and (value & (value - 1)) == 0
+
+test "is_power_of_two für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert is_power_of_two(0) == false
+    assert is_power_of_two(1) == true
+    assert is_power_of_two(3) == false
+    assert is_power_of_two(high) == true

@@ -93,20 +93,26 @@ def check_docs(local_changes=None):
 
 def packages(root, lib=None):
     folder = root / lib if lib else root
-    sources = [p for p in folder.rglob("*.phos")
-               if not any(s.startswith(".") for s in p.relative_to(root).parts)]
-    modules = {p.parent for p in sources if p.name == "__init__.phos"}
-    singles = {p.with_suffix(""): p for p in sources
-               if len(p.relative_to(root).parts) == 2 and p.name != "__init__.phos"}
-    conflict = modules.intersection(singles)
+    sources = {p for p in folder.rglob("*.phos")
+               if not any(s.startswith(".") for s in p.relative_to(root).parts)}
+    if lib and (single := root / f"{lib}.phos").is_file():
+        sources.add(single)
+    # A nested entry in _internal is still part of the owning public module.
+    entries = {p.parent for p in sources if p.name == "__init__.phos"}
+    public = {p for p in sources if "_internal" not in p.relative_to(root).with_suffix("").parts}
+    modules = {p.parent for p in public if p.name == "__init__.phos"}
+    singles = {p.with_suffix(""): p for p in public
+               if p.parent not in modules and p.name != "__init__.phos"}
+    conflict = {m for m in entries if m.with_suffix(".phos") in sources}
     if conflict:
         raise ValueError(f"{min(conflict)}: ambiguous file and folder module")
     for module in modules.union(singles):
         parts = module.relative_to(root).parts
-        if len(parts) < 2 or any("__" in s or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s) for s in parts):
-            raise ValueError(f"{module}: expected stdlib/<lib>/<module>/__init__.phos")
+        if not parts or parts in {("core",), ("build",)} or any(
+                "__" in s or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s) for s in parts):
+            raise ValueError(f"{module}: invalid or reserved stdlib module path")
     files = {m: [] for m in sorted(modules)}
-    files.update({stem: [path] for stem, path in singles.items()})
+    files.update({stem: [singles[stem]] for stem in sorted(singles)})
     for path in sorted(sources):
         if path.with_suffix("") in singles:
             continue
@@ -133,7 +139,12 @@ def imports(text):
             block = indent
         elif block is not None or re.match(r"(?:from|import|include)\s", line):
             line = re.sub(r"\s*:\s*", ":", line)
-            yield from re.findall(r"(?<!\S)(?:\.+\w+(?::\w+)*|\w+(?::\w+)+)(?=\s|$)", line)
+            if line.split()[0] == "from":
+                yield line.split()[1]
+                continue
+            targets = re.sub(r"^(?:import|include)\s+", "", line)
+            targets = re.sub(r"\s+as\s+\w+", "", targets)
+            yield from targets.split()
 
 
 def affected_files(root, files, changes):
@@ -185,8 +196,9 @@ def library_shards(root, paths):
         selected = sources & affected
         if selected:
             shard = {"lib": lib}
-            # Omit the list on full runs to keep matrix outputs small.
-            if selected != sources:
+            # Partial lists are relative to the shard directory. A top-level
+            # file lives beside it, so run its entire shard when it changes.
+            if selected != sources and root / f"{lib}.phos" not in selected:
                 shard["files"] = sorted(p.relative_to(root / lib).as_posix() for p in selected)
             shards.append(shard)
     return shards

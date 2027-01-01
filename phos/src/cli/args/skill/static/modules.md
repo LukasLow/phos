@@ -33,6 +33,9 @@ Vermeide es, gleichzeitig `gruss.phos` und `gruss/__init__.phos` anzulegen.
 Das macht die Auflösung mehrdeutig. Beim Bauen verwendest du `phos build meinproj:gruss`.
 Für `run` und `mod graph` bleibt der Schrägstrich als Modultrenner erhalten.
 
+Direkt auf `web/_internal/` zugreifen dürfen nur Module unter `web/` im
+selben Paket. Mit `include` in `web/__init__.phos` gibst du einzelne Namen frei.
+
 ## Modul oder Wert?
 
 Ein Doppelpunkt wählt einen Namen aus einem importierten Modul. Ein Punkt
@@ -97,12 +100,13 @@ Methodenaufruf. `phos fmt` entscheidet nicht über die Namensauflösung.
 
 Ein Name ohne führenden Punkt oder Anführungszeichen bezeichnet ein eingebautes
 Modul wie `build` oder einen Pfad der Standardbibliothek.
-Dieser Entwicklungsstand liefert noch keine Standardbibliothek mit.
+Die verfügbaren Module zeigt `phos api search --source stdlib --kind module`.
 
-Die erste Ebene der Standardbibliothek dient nur der Gruppierung. Beim
-geplanten Pfad `web:http` ist `web` der Namensraum und `http` das Modul.
-Nur das Modul kann APIs exportieren. Für eine lokale Datei `math.phos`
-schreibst du `import .math`. Zwei Punkte wie in `..common` gehen einen Ordner höher.
+Ein Stdlib-Modul kann direkt unter `stdlib/` oder in einer Gruppe liegen.
+`import bit` lädt `bit.phos` oder `bit/__init__.phos`. Ein mehrteiliger
+Pfad wie `import core:compute` bindet `compute`. Für eine lokale Datei
+`bit.phos` schreibst du `import .bit`. Zwei Punkte wie in `..common`
+gehen einen Ordner höher.
 
 Nur der Projektname oder ein Alias aus `[deps]` in `phos.toml` steht in
 doppelten Anführungszeichen. Nach dem Doppelpunkt folgen die Untermodule.
