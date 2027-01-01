@@ -177,9 +177,9 @@ class Selection(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
             (root / "bit").mkdir()
             bit.rename(root / "bit/__init__.phos")
-            (root / "bit/__init__.phos").write_text("from ._api:value include read")
-            (root / "bit/_api").mkdir()
-            leaf = root / "bit/_api/value.phos"
+            (root / "bit/__init__.phos").write_text("from ._internal:value include read")
+            (root / "bit/_internal").mkdir()
+            leaf = root / "bit/_internal/value.phos"
             leaf.touch()
             self.assertIn(leaf, packages(root)[root / "bit"])
             self.assertEqual(library_shards(root, [leaf]), expected)

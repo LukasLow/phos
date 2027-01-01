@@ -272,6 +272,8 @@ fn build(
                 fimp.path.display_str()
             )));
         }
+        crate::source::check_internal(&fimp.path.segments, &pkg_dir, Some(&pkg_dir))
+            .map_err(CompileError::Frontend)?;
         let segments = fimp.path.segments.clone();
         qualify_local(&mut fimp.path, &[])?;
         let id = fimp.path.last_segment();

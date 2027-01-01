@@ -221,6 +221,9 @@ fn walk(
             {
                 module = name.join(module.strip_prefix(base).unwrap());
             }
+            // Keep explicitly exported names, but never advertise a private
+            // implementation path as an importable public module.
+            let public = public && !module.iter().any(|part| part == "_internal");
             let prefix = std::iter::once(alias)
                 .filter(|s| !s.is_empty())
                 .map(|alias| format!("{alias:?}"))
@@ -235,7 +238,7 @@ fn walk(
                 Source::Stdlib => format!("stdlib/{relative}"),
                 _ => relative,
             };
-            if public && phos::source::is_init(&path) && data.contains("include") {
+            if phos::source::is_init(&path) && data.contains("include") {
                 let aliases = if source == Source::Stdlib {
                     BTreeMap::new()
                 } else {
@@ -246,6 +249,7 @@ fn walk(
                     routes.insert(target, module.join(name));
                 }
                 for (segments, symbols) in super::super::sources::exports(&data) {
+                    phos::source::check_internal(&segments, &dir, Some(&dir))?;
                     let mut target = physical.clone();
                     if let Some(route) = aliases.get(&segments[0]) {
                         target.extend(route);
@@ -253,13 +257,15 @@ fn walk(
                     } else {
                         target.extend(segments);
                     }
-                    for (original, public) in symbols {
+                    for (original, exposed) in symbols {
                         // Propagate re-exports from ancestors through this router.
                         let mut names = includes
-                            .get(&physical.join(&public))
+                            .get(&physical.join(&exposed))
                             .cloned()
                             .unwrap_or_default();
-                        names.push(format!("{prefix}{public}"));
+                        if public {
+                            names.push(format!("{prefix}{exposed}"));
+                        }
                         includes
                             .entry(target.join(original))
                             .or_default()

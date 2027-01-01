@@ -33,6 +33,9 @@ Vermeide es, gleichzeitig `gruss.phos` und `gruss/__init__.phos` anzulegen.
 Das macht die Auflösung mehrdeutig. Beim Bauen verwendest du `phos build meinproj:gruss`.
 Für `run` und `mod graph` bleibt der Schrägstrich als Modultrenner erhalten.
 
+Direkt auf `web/_internal/` zugreifen dürfen nur Module unter `web/` im
+selben Paket. Mit `include` in `web/__init__.phos` gibst du einzelne Namen frei.
+
 ## Modul oder Wert?
 
 Ein Doppelpunkt wählt einen Namen aus einem importierten Modul. Ein Punkt

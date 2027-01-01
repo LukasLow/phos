@@ -10,8 +10,11 @@ public signatures before implementing them.
 
 Keep one Phos module per file. Use `__init__.phos` for a directory API,
 `import` for local bindings and `include` for public bindings. Test both
-the public path and the absence of private names from that API. Keep
-the Rust directory entry in `_rust.rs` and register new integration tests
+the public path and the absence of private names from that API. Only code
+in the parent directory of `_internal/` or its descendants in the same package
+can import its contents directly. Use `include` to expose selected names.
+
+Keep the Rust directory entry in `_rust.rs` and register new integration tests
 in `phos/tests/suite.rs`. See [module rules](.spec/09-modules-stdlib.md).
 
 ## Pull request stages

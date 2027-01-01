@@ -180,14 +180,14 @@ fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() 
     let p = Project::new("stdlib-flat");
     p.write(
         "lib/bit/__init__.phos",
-        "from ._api:helper include answer\n",
+        "from ._internal:helper include answer\n",
     );
     p.write(
-        "lib/bit/_api/helper.phos",
+        "lib/bit/_internal/helper.phos",
         "def answer() -> Int:\n    return 41\n",
     );
     p.write(
-        "lib/bit/_api/private.phos",
+        "lib/bit/_internal/private.phos",
         "def hidden() -> Int:\n    return 9\n",
     );
     p.write("bit.phos", "def local() -> Int:\n    return 1\n");
@@ -197,10 +197,10 @@ fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() 
         assert!(out.status.success(), "{out:?}");
         assert_eq!(out.stdout, b"42\n");
     }
-    std::fs::create_dir(p.0.join("lib/bit/_api/helper")).unwrap();
+    std::fs::create_dir(p.0.join("lib/bit/_internal/helper")).unwrap();
     std::fs::rename(
-        p.0.join("lib/bit/_api/helper.phos"),
-        p.0.join("lib/bit/_api/helper/__init__.phos"),
+        p.0.join("lib/bit/_internal/helper.phos"),
+        p.0.join("lib/bit/_internal/helper/__init__.phos"),
     )
     .unwrap();
     let packages = phos::stdlib_loader::available_std_packages(&p.0.join("lib"));
@@ -210,9 +210,9 @@ fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() 
     assert_eq!(out.stdout, b"42\n");
     for target in [
         "bit:helper",
-        "bit:_api",
-        "bit:_api:helper",
-        "bit:_api:private",
+        "bit:_internal",
+        "bit:_internal:helper",
+        "bit:_internal:private",
     ] {
         p.write(
             "main.phos",
@@ -232,19 +232,19 @@ fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() 
 #[test]
 fn nested_stdlib_reexports_distinguish_same_named_leaves() {
     let p = Project::new("stdlib-private-leaves");
-    p.write("lib/bit/__init__.phos", "from ._api:count include ones\nfrom ._api:other:count include zeros\nfrom ._api:total include total\n");
+    p.write("lib/bit/__init__.phos", "from ._internal:count include ones\nfrom ._internal:other:count include zeros\nfrom ._internal:total include total\n");
     p.write(
-        "lib/bit/_api/other/count.phos",
+        "lib/bit/_internal/other/count.phos",
         "def zeros() -> Int:\n    return 1\n",
     );
-    p.write("lib/bit/_api/total.phos", "from .count import ones\nfrom .other:count import zeros\n\ndef total() -> Int:\n    return ones() + zeros()\n");
+    p.write("lib/bit/_internal/total.phos", "from .count import ones\nfrom .other:count import zeros\n\ndef total() -> Int:\n    return ones() + zeros()\n");
     p.write(
         "main.phos",
         "import bit\n\ndef main():\n    print(bit:total() + bit:zeros())\n",
     );
     for expected in [42, 43] {
         p.write(
-            "lib/bit/_api/count.phos",
+            "lib/bit/_internal/count.phos",
             &format!("def ones() -> Int:\n    return {}\n", expected - 2),
         );
         let out = p.invoke_with_lib("run", &["main.phos"]);

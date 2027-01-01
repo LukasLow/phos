@@ -13,9 +13,11 @@ an Go und beim Sicherheitsmodell an Rust.
 - Dateien im selben Ordner werden nie automatisch zusammengeführt.
   Nur eigene Definitionen und explizite Reexporte gehören zum Ordnermodul.
   Ein Ordner ohne `__init__.phos` stellt selbst keine API bereit.
-- Lege interne Implementierungen neuer Stdlib-Module unter `_api/` ab.
+- Direkte Importe aus `_internal/` sind in jedem Phos-Paket auf den
+  übergeordneten Ordner und dessen Unterordner beschränkt.
+- Lege interne Implementierungen neuer Stdlib-Module unter `_internal/` ab.
   Der Einstieg exportiert die gewünschten Namen explizit, zum Beispiel
-  mit `from ._api:insert include insert` in `stdlib/bit/__init__.phos`.
+  mit `from ._internal:insert include insert` in `stdlib/bit/__init__.phos`.
 - Sichere diese Regeln bei Änderungen an der Modulauflösung mit Regressionstests ab.
 
 ## Code und Tests

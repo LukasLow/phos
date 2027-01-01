@@ -289,9 +289,12 @@ fn stdlib_aliases_and_unimported_files() {
         "stdlib/web/net/types.phos",
         "struct Raw:\n    def open(self):\nenum State:",
     );
-    tree.write("stdlib/bit/__init__.phos", "from ._api:count include ones");
-    tree.write("stdlib/bit/_api/count.phos", "def ones():");
-    tree.write("stdlib/bit/_api/unlisted.phos", "def forbidden():");
+    tree.write(
+        "stdlib/bit/__init__.phos",
+        "from ._internal:count include ones",
+    );
+    tree.write("stdlib/bit/_internal/count.phos", "def ones():");
+    tree.write("stdlib/bit/_internal/unlisted.phos", "def forbidden():");
     tree.write("stdlib/web/net/unlisted.phos", "def!rs helper(");
     let out = Command::new(env!("CARGO_BIN_EXE_phos"))
         .current_dir(&tree.0)

@@ -12,6 +12,27 @@ pub fn is_init(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == INIT_FILE)
 }
 
+/// Check the requested path, not the implementation behind a public include.
+/// Only code in the owning package and below the parent of each _internal
+/// segment can name it directly. The innermost boundary is the narrowest.
+pub fn check_internal(
+    segments: &[String],
+    base: &Path,
+    caller: Option<&Path>,
+) -> Result<(), String> {
+    let Some(index) = segments.iter().rposition(|part| part == "_internal") else {
+        return Ok(());
+    };
+    let owner = base.join(segments[..index].iter().collect::<PathBuf>());
+    if caller.is_some_and(|dir| dir.starts_with(&owner)) {
+        return Ok(());
+    }
+    Err(format!(
+        "Interner Modulpfad `{}`: Zugriff nur innerhalb des übergeordneten Ordners im selben Paket",
+        segments.join(":")
+    ))
+}
+
 /// Candidate ID before filtering out a folder module's implementation files.
 pub fn stdlib_file_id(relative: &Path) -> Option<String> {
     if !is_source(relative) {
@@ -27,7 +48,7 @@ pub fn stdlib_file_id(relative: &Path) -> Option<String> {
         .map(|part| part.to_str())
         .collect::<Option<Vec<_>>>()?;
     // Implementation paths stay private even after file -> folder moves.
-    if parts.is_empty() || parts.contains(&"_api") {
+    if parts.is_empty() || parts.contains(&"_internal") {
         return None;
     }
     parts

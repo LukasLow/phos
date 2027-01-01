@@ -123,6 +123,22 @@ fehlerhaftes Manifest bleibt ein Fehler.
 `run` verlangt ein Ziel mit einem eigenen parameterlosen `def main():`.
 Eine importierte Funktion namens `main` reicht dafür nicht.
 
+## Interne Module
+
+Das Pfadsegment `_internal` begrenzt direkte Importe auf den übergeordneten
+Ordner und dessen Unterordner im selben Paket. Bei verschachtelten Grenzen
+gilt die innerste. Andere Namen mit führendem Unterstrich bleiben unverändert.
+
+So darf `web/client.phos` mit `from ._internal:headers import parse` direkt
+auf `web/_internal/headers.phos` zugreifen. In einer Datei neben `web/`
+ist `from .web:_internal:headers import parse` unzulässig. Das gilt auch
+für Importe mit Paketnamen und für Abhängigkeiten.
+
+Mit `from ._internal:headers include parse` in `web/__init__.phos` kann
+das Modul gezielt `web:parse` veröffentlichen. Die Prüfung erfolgt am Ort
+des Reexports. Diese Regel betrifft die Modulauflösung. Sie schränkt den
+Dateizugriff des Betriebssystems nicht ein.
+
 ## Manifest und Abhängigkeiten
 
 ```toml
@@ -198,12 +214,12 @@ Doppelte Unterstriche sind in den Segmenten eines Stdlib-Paketnamens
 unzulässig.
 
 Die Dateien direkt neben `__init__.phos` werden nicht automatisch öffentliche
-Stdlib-Module. Unter `_api/` liegen interne Implementierungen. Der Einstieg
+Stdlib-Module. Unter `_internal/` liegen interne Implementierungen. Der Einstieg
 bestimmt, welche Namen öffentlich sind. So stellt
-`from ._api:insert include insert` in `bit/__init__.phos` die Funktion
-`bit:insert` bereit. Ein direkter Import von `bit:_api:insert` ist ungültig.
-Das bleibt auch beim Wechsel von `_api/insert.phos` zu
-`_api/insert/__init__.phos` so.
+`from ._internal:insert include insert` in `bit/__init__.phos` die Funktion
+`bit:insert` bereit. Ein direkter Import von `bit:_internal:insert` ist ungültig.
+Das bleibt auch beim Wechsel von `_internal/insert.phos` zu
+`_internal/insert/__init__.phos` so.
 
 Ein absoluter Import wie `import core:compute` bleibt beim Verschieben
 gleich. Relative Pfade beginnen immer im Ordner der importierenden Datei.

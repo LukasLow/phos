@@ -97,9 +97,9 @@ def packages(root, lib=None):
                if not any(s.startswith(".") for s in p.relative_to(root).parts)}
     if lib and (single := root / f"{lib}.phos").is_file():
         sources.add(single)
-    # A nested entry in _api is still part of the owning public module.
+    # A nested entry in _internal is still part of the owning public module.
     entries = {p.parent for p in sources if p.name == "__init__.phos"}
-    public = {p for p in sources if "_api" not in p.relative_to(root).with_suffix("").parts}
+    public = {p for p in sources if "_internal" not in p.relative_to(root).with_suffix("").parts}
     modules = {p.parent for p in public if p.name == "__init__.phos"}
     singles = {p.with_suffix(""): p for p in public
                if p.parent not in modules and p.name != "__init__.phos"}

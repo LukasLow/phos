@@ -23,24 +23,24 @@ api module:
             print(bit:extract(word, 5, 3))
             print(bit:shift_right(word, 5))
 
-from ._api:bit_len include bit_len
-from ._api:ceil_power_of_two include ceil_power_of_two
-from ._api:clear include clear
-from ._api:count_ones include count_ones
-from ._api:count_zeros include count_zeros
-from ._api:extract include extract
-from ._api:floor_power_of_two include floor_power_of_two
-from ._api:insert include insert
-from ._api:is_power_of_two include is_power_of_two
-from ._api:is_set include is_set
-from ._api:leading_zeros include leading_zeros
-from ._api:mask include mask
-from ._api:swap_bytes include swap_bytes
-from ._api:reverse include reverse
-from ._api:rotate_left include rotate_left
-from ._api:rotate_right include rotate_right
-from ._api:set include set
-from ._api:shift_left include shift_left
-from ._api:shift_right include shift_right
-from ._api:toggle include toggle
-from ._api:trailing_zeros include trailing_zeros
+from ._internal:bit_len include bit_len
+from ._internal:ceil_power_of_two include ceil_power_of_two
+from ._internal:clear include clear
+from ._internal:count_ones include count_ones
+from ._internal:count_zeros include count_zeros
+from ._internal:extract include extract
+from ._internal:floor_power_of_two include floor_power_of_two
+from ._internal:insert include insert
+from ._internal:is_power_of_two include is_power_of_two
+from ._internal:is_set include is_set
+from ._internal:leading_zeros include leading_zeros
+from ._internal:mask include mask
+from ._internal:swap_bytes include swap_bytes
+from ._internal:reverse include reverse
+from ._internal:rotate_left include rotate_left
+from ._internal:rotate_right include rotate_right
+from ._internal:set include set
+from ._internal:shift_left include shift_left
+from ._internal:shift_right include shift_right
+from ._internal:toggle include toggle
+from ._internal:trailing_zeros include trailing_zeros
