@@ -2,4 +2,4 @@
 name = "http_server"
 
 [deps]
-web_http = { path = "../../../phos_libs/web_http" }
+phos_libs = { path = "../../../phos_libs" }

@@ -98,6 +98,16 @@ fn dependency_dir(root: &Path, base: &Path, path: &Path) -> Result<PathBuf, Stri
     Ok(dir)
 }
 
+// Only the library subtree contributes public import paths. Bare source
+// directories without a project manifest remain valid for --dep.
+fn library_dir(dir: &Path) -> Result<PathBuf, String> {
+    let path = dir.join("phos.toml");
+    if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return phos::manifest::parse_manifest(&path).map(|p| p.lib_dir);
+    }
+    Ok(dir.to_owned())
+}
+
 type Libraries = BTreeMap<(PathBuf, Option<String>), String>;
 
 fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
@@ -110,7 +120,10 @@ fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
             let mut offline = None;
             manifest::read(&text, |alias, value| {
                 let (dir, context) = if let Some(value) = value {
-                    (dependency_dir(root, root, Path::new(value))?, None)
+                    (
+                        library_dir(&dependency_dir(root, root, Path::new(value))?)?,
+                        None,
+                    )
                 } else {
                     let entries = offline.get_or_insert_with(|| {
                         phos::packages::offline_entries_with_identity(&path).unwrap_or_default()
@@ -144,6 +157,7 @@ fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
                 .ok_or("Abhängigkeit ohne Namen")?
                 .to_string_lossy()
                 .into_owned();
+            let dir = library_dir(&dir)?;
             if !libs.keys().any(|(path, _)| path == &dir) {
                 libs.entry((dir, None)).or_insert(name);
             }
@@ -317,14 +331,14 @@ pub(super) fn search(opts: &Options<'_>, mut add: impl FnMut(Hit)) -> Result<(),
                 excluded.insert(dir);
             }
             let manifest = root.join("phos.toml");
-            let project = manifest
+            let (project, library) = manifest
                 .symlink_metadata()
                 .ok()
                 .filter(|m| m.is_file())
                 .and_then(|_| phos::manifest::parse_manifest(&manifest).ok())
-                .map(|m| m.name)
-                .unwrap_or_default();
-            walk(&root, Source::Project, &project, &excluded, &mut add)?;
+                .map(|m| (m.name, m.lib_dir))
+                .unwrap_or_else(|| (String::new(), root));
+            walk(&library, Source::Project, &project, &excluded, &mut add)?;
         }
     }
     Ok(())
@@ -364,7 +378,14 @@ path = "../lib"
             "def double(value Int) -> Int:\n    return value * 2",
         )
         .unwrap();
-        fs::write(dependency.join("__init__.phos"), "def connect():").unwrap();
+        fs::write(
+            dependency.join("phos.toml"),
+            "name='wire'\n[lib]\npath='src'\n",
+        )
+        .unwrap();
+        fs::create_dir(dependency.join("src")).unwrap();
+        fs::write(dependency.join("src/__init__.phos"), "def connect():").unwrap();
+        fs::write(dependency.join("main.phos"), "def hidden():").unwrap();
         let mut names = Vec::new();
         let opts = Options {
             root: Some(&project),
