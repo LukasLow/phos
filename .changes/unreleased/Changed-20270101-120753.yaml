@@ -1,0 +1,3 @@
+kind: Changed
+body: Lint multiple explicit source files with ordered diagnostics and parallel planning for substantial Linux batches.
+time: 2027-01-01T12:07:53.101956925+01:00
