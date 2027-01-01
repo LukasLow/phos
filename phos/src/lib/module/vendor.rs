@@ -65,7 +65,7 @@ fn inventory(dir: &Path, copy: Option<&Path>) -> Result<String> {
 }
 
 fn base(root: &Path, r: &Request, create: bool) -> Result<PathBuf> {
-    let (source, _) = r.id.split_once('#').unwrap();
+    let source = r.id.split('#').next().unwrap();
     let mut path = root.to_owned();
     let package = r.directory();
     for segment in source.split('/').chain(std::iter::once(package.as_str())) {
@@ -98,7 +98,7 @@ pub fn vendor(manifest: PackageManifest, cache: &Path) -> Result<usize> {
     resolver.locked = true;
     let graph = resolver.resolve(Package::local(manifest), &text)?;
     let mut count = 0;
-    for ((req, _), (sha, pkg)) in resolver.downloads {
+    for (req, (sha, pkg)) in resolver.downloads {
         if !graph.edges.values().any(|e| e.prefix == pkg.prefix) {
             continue;
         }

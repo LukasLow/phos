@@ -37,7 +37,6 @@
         "id": "toml",
         "filenames": [
           "phos.toml",
-          "phos.repo.toml",
           "phos.lock"
         ],
         "icon": {

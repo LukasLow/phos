@@ -1,5 +1,5 @@
 //! Read Git objects directly. No checkout hooks, smudge filters or submodules.
-use super::{Request, Result, manifest, store, version, workspace};
+use super::{Request, Result, manifest, store, version};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -40,7 +40,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
 // Resolve the advertised default branch once. Every subsequent fetch uses
 // the full object id, even if HEAD moves during dependency resolution.
 pub(super) fn head(cache: &Path, id: &str) -> Result<String> {
-    let (source, _) = id.split_once('#').ok_or("Git-Quelle fehlt")?;
+    let source = id.split('#').next().unwrap();
     fs::create_dir_all(cache)?;
     let output = git(
         cache,
@@ -60,9 +60,13 @@ pub(super) fn head(cache: &Path, id: &str) -> Result<String> {
 }
 
 pub(super) fn latest(cache: &Path, id: &str) -> Result<String> {
-    let (source, name) = id.split_once('#').unwrap();
+    let (source, name) = id.split_once('#').unwrap_or((id, ""));
     fs::create_dir_all(cache)?;
-    let prefix = format!("refs/tags/{name}@v");
+    let prefix = if name.is_empty() {
+        "refs/tags/v".into()
+    } else {
+        format!("refs/tags/{name}@v")
+    };
     let output = git(
         cache,
         &[
@@ -109,7 +113,7 @@ pub(super) fn snapshot(
 ) -> Result<store::Snapshot> {
     let id = &request.id;
     let v = &request.version;
-    let (source, name) = id.split_once('#').unwrap();
+    let (source, name) = id.split_once('#').unwrap_or((id, ""));
     let relative = Path::new(source).join(request.directory());
     let base = store::root(cache).join(&relative);
     let spec = format!("{id}@{v}");
@@ -122,7 +126,7 @@ pub(super) fn snapshot(
             }
         }
         let legacy = cache.join("packages").join(relative).join(sha);
-        if legacy.is_dir() {
+        if !name.is_empty() && legacy.is_dir() {
             return Ok(store::Snapshot {
                 sha: sha.into(),
                 tree: legacy.canonicalize()?,
@@ -146,7 +150,11 @@ pub(super) fn snapshot(
             &tmp,
             &["config", "remote.origin.partialclonefilter", "blob:none"],
         )?;
-        let tag = format!("refs/tags/{name}@v{v}");
+        let tag = if name.is_empty() {
+            format!("refs/tags/v{v}")
+        } else {
+            format!("refs/tags/{name}@v{v}")
+        };
         git(
             &tmp,
             &[
@@ -189,8 +197,7 @@ pub(super) fn snapshot(
     result
 }
 
-// First read only tree metadata and the workspace index. Every dependency
-// re-enters snapshot independently after the local manifest has been parsed.
+// Read the root manifest before requesting library blobs.
 fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     use std::io::Write;
     let listing = git(repo, &["ls-tree", "-rz", sha])?;
@@ -204,12 +211,8 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         }
         entries.insert(Path::new(path), meta);
     }
-    let index = Path::new(workspace::INDEX);
-    let source_index = workspace::SNAPSHOT_INDICES
-        .into_iter()
-        .map(Path::new)
-        .find(|path| entries.contains_key(path))
-        .ok_or("phos.repo.toml fehlt im Git-Baum")?;
+    let legacy = !name.is_empty();
+    let index = Path::new(if legacy { "phos.mod.toml" } else { "phos.toml" });
     let blob = |meta: &str| -> Result<String> {
         Ok(meta
             .strip_prefix("100644 blob ")
@@ -217,34 +220,37 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
             .ok_or("Symlinks und Submodule sind nicht erlaubt")?
             .to_owned())
     };
-    let oid = blob(entries[source_index])?;
+    let oid = blob(
+        entries
+            .get(index)
+            .ok_or_else(|| format!("{} fehlt im Git-Baum", index.display()))?,
+    )?;
     let data = git(repo, &["cat-file", "blob", &oid])?;
-    let target: PathBuf = Path::new(&manifest::mapping(std::str::from_utf8(&data)?, name)?)
+    fs::File::create_new(tree.join(index))?.write_all(&data)?;
+    let target = if legacy {
+        PathBuf::from(manifest::mapping(std::str::from_utf8(&data)?, name)?)
+    } else {
+        let project = crate::manifest::parse_manifest(&tree.join(index))?;
+        project.lib_dir.strip_prefix(&project.root_dir)?.to_owned()
+    };
+    let target: PathBuf = target
         .components()
         .filter(|c| !matches!(c, std::path::Component::CurDir))
         .collect();
-    let file = entries.contains_key(target.as_path());
-    let root = if file {
+    let root = if legacy && entries.contains_key(target.as_path()) {
         target.parent().ok_or("Paketpfad fehlt")?
     } else {
         target.as_path()
     };
-    if root
-        .ancestors()
-        .any(|dir| !dir.as_os_str().is_empty() && entries.contains_key(dir.join(index).as_path()))
-    {
-        return Err("Verschachtelter Workspace im Git-Paket".into());
-    }
     let mut files = Vec::new();
     for (path, meta) in entries {
-        if path == source_index {
+        if path == index {
             continue;
         }
-        if let Ok(relative) = path.strip_prefix(root) {
-            if relative.as_os_str().is_empty() || relative == index {
-                return Err("Ungültiger Paketordner".into());
-            }
-            files.push((relative, blob(meta)?));
+        if path.starts_with(root)
+            || (!legacy && (path == Path::new("phos.lock") || path == Path::new("main.phos")))
+        {
+            files.push((path, blob(meta)?));
         }
     }
     // Batch the missing objects instead of spawning one network request per file.
@@ -260,33 +266,7 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         args.extend(chunk.iter().map(|(_, oid)| oid.as_str()));
         git(repo, &args)?;
     }
-    let entry = if file {
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("Paketdatei fehlt")?
-    } else {
-        "."
-    };
-    if entry.contains(['"', '\\']) {
-        return Err("Ungültige Paketdatei".into());
-    }
-    // A legacy manifest can reference registered siblings by relative path.
-    // Preserve its original coordinates, but still fetch only this directory.
-    let legacy = source_index == Path::new(workspace::LEGACY);
-    let mapping = if legacy {
-        data
-    } else {
-        format!("{name} = \"{entry}\"\n").into_bytes()
-    };
-    let output_index = if legacy { source_index } else { index };
-    fs::File::create_new(tree.join(output_index))?.write_all(&mapping)?;
-    let tree = if legacy {
-        tree.join(root)
-    } else {
-        tree.to_owned()
-    };
-    let mut bytes = mapping.len() as u64;
+    let mut bytes = data.len() as u64;
     for (relative, oid) in files {
         let dest = tree.join(relative);
         fs::create_dir_all(dest.parent().unwrap())?;
@@ -294,6 +274,13 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         fs::File::create_new(dest)?.write_all(&data)?;
         bytes += data.len() as u64;
     }
-    super::package_entry(&workspace::program_entry(tree.join(entry))?)?;
+    let entry = if legacy {
+        tree.join(target)
+    } else {
+        tree.to_owned()
+    };
+    if !entry.join("main.phos").is_file() {
+        super::package_entry(&entry)?;
+    }
     Ok(bytes)
 }

@@ -14,7 +14,6 @@ pub fn list() -> Result<Vec<String>, String> {
         .into_iter()
         .map(|(alias, dep)| {
             Ok(match dep {
-                Dependency::Current => format!("{alias} = current"),
                 Dependency::Path(path) => format!("{alias} = {path}"),
                 Dependency::Git(request) => format!("{alias} = {request}"),
             })
@@ -52,7 +51,6 @@ pub fn offline_entries_with_identity(
     for (alias, dep) in deps {
         // An unavailable dependency must not hide other usable packages.
         let package = match dep {
-            Dependency::Current => super::workspace::local(root, &alias),
             Dependency::Path(path) => Package::load(root.join(path), None, "path", None),
             Dependency::Git(request) => {
                 let Ok(mut r) = resolver.exact(request) else {
@@ -65,7 +63,7 @@ pub fn offline_entries_with_identity(
                     continue;
                 }
                 r.version = version.clone();
-                resolver.fetch(&r, None)
+                resolver.fetch(&r)
             }
         };
         if let Ok(pkg) = package

@@ -1,15 +1,9 @@
 use super::{Request, Result, git};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    io::Write,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs, io::Write, path::Path};
 
 #[derive(Default)]
 pub(super) struct Lock {
     pub pins: BTreeMap<String, (String, String)>,
-    pub current: BTreeMap<String, BTreeSet<String>>,
     pub latest: BTreeMap<String, String>,
     pub text: String,
 }
@@ -69,34 +63,6 @@ impl Lock {
                 .strip_prefix('"')
                 .and_then(|s| s.split_once('"'))
                 .ok_or("Ungültige phos.lock")?;
-            if let Some(id) = spec.strip_suffix("@current") {
-                if !Request::parse(id)?.version.is_empty() {
-                    return Err("Ungültiger current-Pin".into());
-                }
-                let raw = raw
-                    .trim()
-                    .strip_prefix('=')
-                    .map(str::trim)
-                    .ok_or("Ungültiger current-Pin")?;
-                let mut commits = BTreeSet::new();
-                for item in raw
-                    .strip_prefix('[')
-                    .and_then(|s| s.strip_suffix(']'))
-                    .unwrap_or(raw)
-                    .split(',')
-                {
-                    let sha = crate::manifest::string_value(item.trim())
-                        .filter(|s| git::valid_sha(s))
-                        .ok_or("Ungültiger current-Pin")?;
-                    if !commits.insert(sha.to_owned()) {
-                        return Err("Doppelter current-Pin".into());
-                    }
-                }
-                if lock.current.insert(id.into(), commits).is_some() {
-                    return Err("Doppelter current-Pin".into());
-                }
-                continue;
-            }
             let val = raw
                 .trim()
                 .strip_prefix('=')
@@ -115,39 +81,6 @@ impl Lock {
             }
         }
         Ok(lock)
-    }
-    pub fn replace_current(&mut self, current: BTreeMap<String, BTreeSet<String>>) {
-        if current == self.current {
-            return;
-        }
-        self.text = self
-            .text
-            .split_inclusive('\n')
-            .filter(|line| {
-                !line.trim_start().starts_with('"')
-                    || !line
-                        .split_once('"')
-                        .and_then(|(_, s)| s.split_once('"'))
-                        .is_some_and(|(key, _)| key.ends_with("@current"))
-            })
-            .collect();
-        for (id, commits) in &current {
-            let values = commits
-                .iter()
-                .map(|sha| format!("\"{sha}\""))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if !self.text.is_empty() && !self.text.ends_with('\n') {
-                self.text.push('\n');
-            }
-            let value = if commits.len() == 1 {
-                values
-            } else {
-                format!("[{values}]")
-            };
-            self.text.push_str(&format!("\"{id}@current\" = {value}\n"));
-        }
-        self.current = current;
     }
     pub fn append(&mut self, key: &str, val: &str) {
         if !self.text.is_empty() && !self.text.ends_with('\n') {

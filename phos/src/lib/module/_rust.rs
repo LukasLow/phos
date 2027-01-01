@@ -6,7 +6,7 @@ mod request;
 pub(crate) mod store;
 mod vendor;
 mod version;
-mod workspace;
+
 use crate::{
     cache::hash_hex,
     manifest::{PackageManifest, parse_manifest},
@@ -20,7 +20,6 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use vendor::vendor;
-pub(crate) use workspace::local as local_member;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn safe_path(s: &str) -> bool {
@@ -34,7 +33,13 @@ fn safe_path(s: &str) -> bool {
 
 pub(crate) fn package_entry(target: &Path) -> Result<(PathBuf, PathBuf)> {
     let (root, entry) = if target.is_dir() {
-        let entry = crate::source::init_file(target).ok_or_else(|| {
+        let path = target.join("phos.toml");
+        // A depth-limited graph may name an entry before expanding its
+        // manifest. Package::load validates the manifest when it is used.
+        let dir = parse_manifest(&path)
+            .map(|p| p.lib_dir)
+            .unwrap_or_else(|_| target.to_owned());
+        let entry = crate::source::init_file(&dir).ok_or_else(|| {
             format!(
                 "Kein Phos-Modul: {} benötigt __init__.phos",
                 target.display()
@@ -75,7 +80,7 @@ impl Package {
     }
 
     fn local(manifest: PackageManifest) -> Self {
-        let entry = manifest.root_dir.join(crate::source::INIT_FILE);
+        let entry = manifest.lib_dir.join(crate::source::INIT_FILE);
 
         Self {
             manifest,
@@ -118,6 +123,7 @@ impl Package {
                     .map(|x| x.1.split('@').next().unwrap())
                     .unwrap_or("package")
                     .to_owned(),
+                lib_dir: root.clone(),
                 root_dir: root,
                 manifest_path: path,
                 default_profile: None,
@@ -167,6 +173,7 @@ impl Graph {
             name: "phos_tests".into(),
             default_profile: None,
             prod: Default::default(),
+            lib_dir: root.into(),
             root_dir: root.into(),
             manifest_path: root.join("phos.toml"),
         };
@@ -196,7 +203,7 @@ impl Graph {
     }
 }
 
-type Downloads = BTreeMap<(Request, Option<String>), (String, Package)>;
+type Downloads = BTreeMap<Request, (String, Package)>;
 struct Resolver<'a> {
     cache: &'a Path,
     lock: Lock,
@@ -232,30 +239,25 @@ impl<'a> Resolver<'a> {
         }
         Ok(req)
     }
-    fn fetch(&mut self, r: &Request, current: Option<&str>) -> Result<Package> {
-        let key = (r.clone(), current.map(str::to_owned));
+    fn fetch(&mut self, r: &Request) -> Result<Package> {
+        let key = r.clone();
         if let Some((_, pkg)) = self.downloads.get(&key) {
             return Ok(pkg.clone());
         }
-        let (sha, pkg) = self.load_snapshot(r, current, false)?;
+        let (sha, pkg) = self.load_snapshot(r, false)?;
         self.downloads.insert(key, (sha, pkg.clone()));
         Ok(pkg)
     }
 
-    fn load_snapshot(
-        &self,
-        r: &Request,
-        current: Option<&str>,
-        program: bool,
-    ) -> Result<(String, Package)> {
+    fn load_snapshot(&self, r: &Request, program: bool) -> Result<(String, Package)> {
         let spec = r.to_string();
-        let pin = current.or_else(|| {
+        let pin = {
             if git::valid_sha(&r.version) {
                 Some(r.version.as_str())
             } else {
                 self.lock.pins.get(&r.key()).map(|p| p.1.as_str())
             }
-        });
+        };
         let store::Snapshot {
             sha,
             tree: repo,
@@ -273,13 +275,17 @@ impl<'a> Resolver<'a> {
         } else {
             git::snapshot(self.cache, r, pin, self.offline)?
         };
-        let index = workspace::snapshot_index(&repo)?;
-        let target = repo.join(manifest::mapping(&fs::read_to_string(index)?, r.name())?);
-        let target = if program {
-            workspace::program_entry(target)?
+        let mut target = if let Some((_, name)) = r.id.split_once('#') {
+            repo.join(manifest::mapping(
+                &fs::read_to_string(repo.join("phos.mod.toml"))?,
+                name,
+            )?)
         } else {
-            target
+            repo.clone()
         };
+        if program && target.join("main.phos").is_file() {
+            target.push("main.phos");
+        }
         let origin = GitOrigin {
             spec: spec.clone(),
             commit: sha.clone(),
@@ -292,7 +298,6 @@ impl<'a> Resolver<'a> {
     fn resolve(&mut self, root: Package, source: &str) -> Result<Graph> {
         let mut selected = BTreeMap::<String, String>::new();
         for _ in 0..128 {
-            let mut current = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
             let mut requested = BTreeMap::<String, String>::new();
             let mut edges = BTreeMap::new();
             let mut queue = vec![root.clone()];
@@ -309,54 +314,7 @@ impl<'a> Resolver<'a> {
                     String::new()
                 };
                 for (alias, dep) in manifest::dependencies(&text)? {
-                    let legacy = if let Dependency::Path(path) = &dep {
-                        workspace::legacy_sibling(&owner, path)?
-                    } else {
-                        None
-                    };
-                    let dep = if legacy.is_some() {
-                        Dependency::Current
-                    } else {
-                        dep
-                    };
                     let package = match dep {
-                        Dependency::Current => {
-                            if let Some(origin) = &owner.git_origin {
-                                let (source, _) =
-                                    origin.spec.split_once('#').ok_or("Git-Quelle fehlt")?;
-                                let member = legacy.as_ref().unwrap_or(&alias);
-                                let id = format!("{source}#{member}");
-                                let sha = &origin.commit;
-                                if self.locked
-                                    && legacy.is_none()
-                                    && !self
-                                        .lock
-                                        .current
-                                        .get(&id)
-                                        .is_some_and(|pins| pins.contains(sha))
-                                {
-                                    return Err(format!(
-                                        "{id}@current für {sha} fehlt in phos.lock"
-                                    )
-                                    .into());
-                                }
-                                current.entry(id.clone()).or_default().insert(sha.clone());
-                                self.fetch(
-                                    &Request {
-                                        id,
-                                        version: "current".into(),
-                                    },
-                                    Some(sha),
-                                )?
-                            } else {
-                                let child = workspace::local(&owner.manifest.root_dir, &alias)?;
-                                if child.manifest.root_dir == root.manifest.root_dir {
-                                    root.clone()
-                                } else {
-                                    child
-                                }
-                            }
-                        }
                         Dependency::Path(path) => {
                             if owner.boundary.is_some() && Path::new(&path).is_absolute() {
                                 return Err("Absolute path-Abhängigkeit im Git-Paket".into());
@@ -410,7 +368,7 @@ impl<'a> Resolver<'a> {
                             } else {
                                 continue;
                             }
-                            self.fetch(&r, None)?
+                            self.fetch(&r)?
                         }
                     };
                     queue.push(package.clone());
@@ -419,13 +377,9 @@ impl<'a> Resolver<'a> {
             }
             if selected == requested {
                 if !self.locked {
-                    self.lock.replace_current(current);
                     self.lock.prune_unused_commits(&selected);
                 }
-                for ((r, parent), (sha, _)) in &self.downloads {
-                    if parent.is_some() {
-                        continue;
-                    }
+                for (r, (sha, _)) in &self.downloads {
                     if selected.get(&r.key()) == Some(&r.version)
                         && !self.lock.pins.contains_key(&r.key())
                     {
@@ -456,23 +410,11 @@ pub fn get(manifest: PackageManifest, cache: &Path, spec: &str) -> Result<String
     {
         return add_path(manifest, cache, path);
     }
-    if let Some(name) = workspace::selector(spec) {
-        let root = manifest.root_dir.clone();
-        let package = workspace::local(&root, name)?;
-        if name == manifest.name || package.manifest.root_dir == root.canonicalize()? {
-            return Err(format!("Paketname {name} kollidiert mit dem eigenen Projekt").into());
-        }
-        let original = fs::read_to_string(&manifest.manifest_path)?;
-        let text = match manifest::dependencies(&original)?.get(name) {
-            Some(Dependency::Current) => original.clone(),
-            Some(_) => return Err(format!("Alias {name} ist bereits belegt").into()),
-            None => manifest::append_dependency(&original, name, "\"current\""),
-        };
-        publish_selection(manifest, cache, &original, &text, None)?;
-        return Ok(format!("{name} = current"));
-    }
     let req = Request::from_cli(cache, spec)?;
     let alias = req.name().to_owned();
+    if alias == manifest.name {
+        return Err(format!("Paketname {alias} kollidiert mit dem eigenen Projekt").into());
+    }
     select_dependency(manifest, cache, &alias, Some(req))
 }
 
@@ -581,18 +523,9 @@ fn publish_selection(
     Ok(())
 }
 pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
-    if let Some(name) = workspace::selector(spec) {
-        let root = workspace::program(name)?;
-        let dir = &root.manifest.root_dir;
-        let mut resolver = Resolver::new(cache, Lock::read(dir)?);
-        resolver.vendored = vendor::root(dir)?;
-        resolver.locked = true;
-        let source = fs::read_to_string(&root.manifest.manifest_path)?;
-        return Ok((name.into(), resolver.resolve(root, &source)?));
-    }
     let mut resolver = Resolver::new(cache, Lock::default());
     let req = resolver.exact(Request::from_cli(cache, spec)?)?;
-    let (_, root) = resolver.load_snapshot(&req, None, true)?;
+    let (_, root) = resolver.load_snapshot(&req, true)?;
     resolver.lock = Lock::read(&root.manifest.root_dir)?;
     let source = if root.manifest.manifest_path.exists() {
         fs::read_to_string(&root.manifest.manifest_path)?

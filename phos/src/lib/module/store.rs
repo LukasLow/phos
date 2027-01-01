@@ -145,7 +145,11 @@ pub(crate) fn collect(cache: &Path, time: u64) {
             let source = source
                 .to_string_lossy()
                 .replace(std::path::MAIN_SEPARATOR, "/");
-            let id = format!("{source}#{package}");
+            let id = if package.is_empty() {
+                source
+            } else {
+                format!("{source}#{package}")
+            };
             if Request::parse(&id).is_err() {
                 continue;
             }
@@ -159,7 +163,6 @@ pub(crate) fn collect(cache: &Path, time: u64) {
                     continue;
                 }
                 let selector = match version {
-                    "current" => "current",
                     "commit" => sha,
                     other => {
                         let Some(v) = other

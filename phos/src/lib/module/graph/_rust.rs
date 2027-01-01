@@ -57,17 +57,6 @@ impl Package {
     fn external(&self, name: &str, context: Option<&String>) -> Module {
         let root = &self.manifest.root_dir;
         let dep = self.deps.get(name).cloned().unwrap_or_default();
-        if dep.repo == "current"
-            && context.is_none()
-            && let Ok(member) = crate::packages::local_member(root, name)
-        {
-            return Module::File {
-                root: member.manifest.root_dir,
-                file: member.entry.clone(),
-                entry: Some(member.entry),
-                context: None,
-            };
-        }
         if !dep.path.is_empty() {
             let target = root.join(&dep.path);
             if let Ok(target) = target.canonicalize()
@@ -85,7 +74,7 @@ impl Package {
         }
         // A declared repo and version identify the same unavailable package
         // across manifests. Bare or missing path mappings stay owner-scoped.
-        if dep.path.is_empty() && !dep.repo.is_empty() && dep.repo != "current" {
+        if dep.path.is_empty() && !dep.repo.is_empty() {
             return Module::Remote {
                 repo: dep.repo,
                 version: dep.version,
@@ -191,8 +180,14 @@ impl Reader<'_> {
                         root, file: entry, ..
                     } = &mut target
                 {
-                    *entry =
-                        super::rooted_module_file(root, &path, &file.to_string_lossy(), path.span)?;
+                    *entry = super::rooted_module_file(
+                        &crate::manifest::parse_manifest(&root.join("phos.toml"))
+                            .map(|m| m.lib_dir)
+                            .unwrap_or_else(|_| root.clone()),
+                        &path,
+                        &file.to_string_lossy(),
+                        path.span,
+                    )?;
                 }
                 target
             } else {
@@ -320,6 +315,7 @@ pub fn render(
     let std_manifest = PackageManifest {
         name: "std".into(),
         root_dir: std_dir.clone(),
+        lib_dir: std_dir.clone(),
         manifest_path: PathBuf::new(),
         default_profile: None,
         prod: BTreeMap::new(),

@@ -117,15 +117,16 @@ db = { path = "../database" }
 ```
 
 Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
-beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.repo.toml`
-im Repository-Stamm die Zuordnung von Paketnamen zu relativen Pfaden.
-Für einen registrierten Ordner verwenden `run` und `mod install` eine
-vorhandene `main.phos`. Der Import eines Ordners erfordert weiterhin
-`__init__.phos`. Dies gilt für lokale und heruntergeladene Pakete.
-Der Paketname und die Version bilden den Tag, beispielsweise
-`database@v0.5.0`.
+beginnen am Manifest. Ein Git-Repository veröffentlicht eine Bibliothek.
+Die `phos.toml` im Stamm bestimmt mit `[lib]` und `path = "lib"` optional
+einen relativen Bibliotheksordner. Ohne Angabe ist es der Projektstamm.
+Der Einstieg ist dessen `__init__.phos`. Projektabsolute Importe beginnen
+dort, relative Importe weiterhin an der importierenden Datei. Beide Formen
+bezeichnen bei gleicher Datei dasselbe Modul. Für Programme können
+`run` und `mod install` die `main.phos` im Repository-Stamm verwenden.
+Die Quelle `example.org/team/database@0.5.0` wählt den Tag `v0.5.0`.
 
-`phos mod get ../phos_libs/prim_bit` trägt den lokalen Pfad relativ zum
+`phos mod get ../phos_libs` trägt den lokalen Pfad relativ zum
 Projektmanifest ein. Der Paketname wird zum Alias. Der Aufruf erfolgt
 ohne Netzwerkzugriff. Für Git-Quellen ergänzt `phos mod get` das Manifest
 und fixiert Commits in `phos.lock`. `phos mod update ALIAS` wählt den
@@ -135,13 +136,7 @@ Im Manifest verlangt eine Git-Quelle eine konkrete Version oder einen
 vollständigen Commit. Die CLI löst `@latest` einmalig zum neuesten stabilen
 Tag auf. Ein vorhandener Pin bleibt auch bei verschobenem Tag verbindlich.
 
-`name = "current"` unter `[deps]` bezeichnet ein Mitglied desselben
-Workspaces. Lokal zählt der Arbeitsstand. Bei einem Git-Paket gilt der
-Commit des anfordernden Pakets. Der Lock hält die aufgelösten Commits für
-`quelle#name@current` fest. Im Manifest ist eine
-Git-Quelle mit `@current` ungültig. Auf der Kommandozeile wählen
-`mod get`, `run` und `mod install` bei `name@current` das lokale Mitglied.
-Bei `quelle#name@current` lösen sie den Standardbranch einmalig zu einem
+Bei `quelle@current` lösen `mod get`, `run` und `mod install` den Standardbranch einmalig zu einem
 Commit auf. `mod get` speichert diesen Commit in Manifest und Lockdatei.
 `run` und `mod install` verändern die Dateien des aufrufenden Projekts nicht.
 Der Store hält jede Git-Abhängigkeit separat. Ein relativer Pfad in einem

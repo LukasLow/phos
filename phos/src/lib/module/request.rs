@@ -33,9 +33,10 @@ impl Request {
         };
         let (source, name) = id
             .split_once('#')
-            .ok_or("Erwartet Quelle#Paket[@Version]")?;
+            .unwrap_or((id, id.rsplit('/').next().unwrap()));
         let host = source.split('/').next().unwrap();
-        if !valid_name(name)
+        if (!source.contains('/') && !id.contains('#'))
+            || !valid_name(name)
             || !host.contains('.')
             || !host.split('.').all(|p| {
                 !p.is_empty()
@@ -59,10 +60,8 @@ impl Request {
     }
     pub(super) fn directory(&self) -> String {
         let version = &self.version;
-        let name = self.name();
-        if version == "current" {
-            format!("{name}@current")
-        } else if super::git::valid_sha(version) {
+        let name = self.id.split_once('#').map_or("", |(_, name)| name);
+        if super::git::valid_sha(version) {
             format!("{name}@commit")
         } else {
             format!("{name}@v{version}")
@@ -72,7 +71,7 @@ impl Request {
         format!("{}@{}", self.id, version::group(&self.version).unwrap())
     }
     pub(super) fn name(&self) -> &str {
-        self.id.split_once('#').unwrap().1
+        self.id.rsplit(['#', '/']).next().unwrap()
     }
 }
 impl std::fmt::Display for Request {

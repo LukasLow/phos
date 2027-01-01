@@ -3,7 +3,6 @@ use crate::manifest::{string_value, valid_name};
 use std::collections::BTreeMap;
 
 pub(super) enum Dependency {
-    Current,
     Path(String),
     Git(Request),
 }
@@ -24,11 +23,9 @@ pub(super) fn members(text: &str) -> Result<BTreeMap<&str, &str>> {
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
     {
         let (key, value) = pair(line)?;
-        let path = string_value(value).ok_or("Ungültige phos.repo.toml")?;
+        let path = string_value(value).ok_or("Ungültige phos.mod.toml")?;
         if !super::safe_path(path) || entries.insert(key, path).is_some() {
-            return Err(
-                format!("Unsicherer oder doppelter Eintrag {key} in phos.repo.toml").into(),
-            );
+            return Err(format!("Unsicherer oder doppelter Eintrag {key} in phos.mod.toml").into());
         }
     }
     Ok(entries)
@@ -37,7 +34,7 @@ pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
     members(text)?
         .get(name)
         .map(|p| p.to_string())
-        .ok_or_else(|| format!("{name} fehlt in phos.repo.toml").into())
+        .ok_or_else(|| format!("{name} fehlt in phos.mod.toml").into())
 }
 
 pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
@@ -65,17 +62,13 @@ pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
         let (key, dep) = if section == "deps" {
             let (key, value) = pair(line)?;
             if let Some(spec) = string_value(value) {
-                if spec == "current" {
-                    (key, Dependency::Current)
-                } else {
-                    let request = Request::parse(spec)?;
-                    if request.version.is_empty() {
-                        return Err(
-                            "Git-Abhängigkeit benötigt Version oder vollständigen Commit".into(),
-                        );
-                    }
-                    (key, Dependency::Git(request))
+                let request = Request::parse(spec)?;
+                if request.version.is_empty() {
+                    return Err(
+                        "Git-Abhängigkeit benötigt Version oder vollständigen Commit".into(),
+                    );
                 }
+                (key, Dependency::Git(request))
             } else {
                 let (body, rest) = value
                     .strip_prefix('{')
@@ -100,7 +93,7 @@ pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
 fn path_dep(line: &str) -> Result<Dependency> {
     let (key, value) = pair(line)?;
     if key != "path" {
-        return Err("Erwartet path oder Quelle#Paket@Version".into());
+        return Err("Erwartet path oder Quelle@Version".into());
     }
     Ok(Dependency::Path(
         string_value(value).ok_or("Ungültiger path")?.into(),

@@ -179,7 +179,7 @@ pub(super) fn resolve_module_path(
 ) -> Result<ResolvedPathResult, CompileError> {
     if !path.is_bare() {
         let base = if path.root.is_some() {
-            &manifest.root_dir
+            &manifest.lib_dir
         } else {
             current_file.ancestors().nth(path.relative_dots)
                 .filter(|dir| dir.starts_with(&manifest.root_dir))
@@ -230,17 +230,17 @@ pub(crate) fn local_import_suggestion(
         return None;
     }
     let dir = current.parent()?;
-    let depth = dir
-        .strip_prefix(&manifest.root_dir)
-        .ok()?
-        .components()
-        .count();
     let (segments, dots, file) = match path.segments.as_slice() {
         [first, rest @ ..] if first == &manifest.name && !rest.is_empty() => {
             // A bare `project:helper` may mean a project prefix or a real
             // local `project/helper` module. Never choose between different
             // targets, or prefer one interpretation over an ambiguous other.
-            let project = local_module_file(&manifest.root_dir, rest, String::new).ok()?;
+            let depth = dir
+                .strip_prefix(&manifest.lib_dir)
+                .ok()?
+                .components()
+                .count();
+            let project = local_module_file(&manifest.lib_dir, rest, String::new).ok()?;
             let relative = local_module_file(dir, &path.segments, String::new).ok()?;
             let file = project?;
             if relative.is_some_and(|other| other != file) {

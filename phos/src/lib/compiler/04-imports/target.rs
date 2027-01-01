@@ -16,7 +16,14 @@ pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileEr
 
     let name = target.to_string_lossy();
     if command == "build" && name == "." {
-        return crate::source::init_file(target)
+        let dir = if target.join("phos.toml").is_file() {
+            parse_manifest(&target.join("phos.toml"))
+                .map_err(CompileError::Frontend)?
+                .lib_dir
+        } else {
+            target.to_owned()
+        };
+        return crate::source::init_file(&dir)
             .ok_or_else(|| CompileError::Frontend(
                 "Fehler: `phos build .` benötigt im aktuellen Ordner eine `__init__.phos`. Gib alternativ eine Quelldatei oder ein Projektmodul an.\n".into(),
             ));
@@ -45,7 +52,7 @@ pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileEr
             manifest.name
         )));
     }
-    local_module_file(&manifest.root_dir, &segments, || {
+    local_module_file(&manifest.lib_dir, &segments, || {
         format!("Fehler: Mehrdeutiges {command}-Ziel `{name}`")
     })?
     .filter(|file| file.is_file())

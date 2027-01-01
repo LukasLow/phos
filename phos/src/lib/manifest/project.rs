@@ -8,6 +8,7 @@ pub struct PackageManifest {
     pub default_profile: Option<String>,
     pub prod: BTreeMap<String, ProdTarget>,
     pub root_dir: PathBuf,
+    pub lib_dir: PathBuf,
     pub manifest_path: PathBuf,
 }
 
@@ -40,6 +41,7 @@ pub(crate) fn standalone_manifest(entry: &Path) -> PackageManifest {
         ),
         default_profile: None,
         prod: BTreeMap::new(),
+        lib_dir: root_dir.clone(),
         manifest_path: root_dir.join("phos.toml"),
         root_dir,
     }
@@ -112,6 +114,7 @@ pub fn parse_manifest(path: &Path) -> Result<PackageManifest, String> {
     let mut name = None;
     let mut namespace = None;
 
+    let mut library = None;
     let mut default_profile = None;
     let mut prod = BTreeMap::new();
     let mut section = "";
@@ -166,7 +169,12 @@ pub fn parse_manifest(path: &Path) -> Result<PackageManifest, String> {
             }
             continue;
         }
-        let slot = if let Some(target) = section.strip_prefix("prod.") {
+        let slot = if section == "lib" {
+            if key != "path" {
+                return Err(error("Erwartet [lib] path."));
+            }
+            &mut library
+        } else if let Some(target) = section.strip_prefix("prod.") {
             let entry = prod.get_mut(target).unwrap();
             match key {
                 "main" => &mut entry.main,
@@ -212,7 +220,25 @@ pub fn parse_manifest(path: &Path) -> Result<PackageManifest, String> {
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf();
 
+    let mut lib_dir = root_dir.clone();
+    if let Some(path) = library {
+        if path.contains(['\\', ':'])
+            || path.chars().any(char::is_control)
+            || path
+                .split('/')
+                .any(|p| matches!(p, "" | "." | "..") || p.eq_ignore_ascii_case(".git"))
+        {
+            return Err("Ungültiger relativer Bibliothekspfad in [lib]".into());
+        }
+        for part in path.split('/') {
+            lib_dir.push(part);
+            if lib_dir.is_symlink() {
+                return Err("Symlink im Bibliothekspfad".into());
+            }
+        }
+    }
     Ok(PackageManifest {
+        lib_dir,
         name,
         default_profile,
         prod,
