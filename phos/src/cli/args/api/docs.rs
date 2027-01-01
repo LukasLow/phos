@@ -58,7 +58,7 @@ fn resolve(
         let deps = packages::offline_entries(&project.manifest_path)?;
         match (project.name == *alias, deps.get(alias)) {
             (true, Some(_)) => return Err(format!("Mehrdeutiger Paketname {alias:?}")),
-            (true, None) => project.lib_dir,
+            (true, None) => project.root_dir,
             (false, Some(file)) => {
                 entry = Some(file.clone());
                 file.parent().ok_or("Paketpfad fehlt")?.to_owned()

@@ -89,7 +89,11 @@ impl Package {
     }
 }
 
-fn imports(file: &Path, ctx: &BuildContext) -> Result<Vec<ModulePath>, CompileError> {
+fn imports(
+    file: &Path,
+    ctx: &BuildContext,
+    lookup: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<Vec<ModulePath>, CompileError> {
     let display = file.to_string_lossy();
     let source =
         fs::read_to_string(file).map_err(|e| CompileError::Io(format!("{display}: {e}")))?;
@@ -98,6 +102,7 @@ fn imports(file: &Path, ctx: &BuildContext) -> Result<Vec<ModulePath>, CompileEr
         .map_err(|e| CompileError::Frontend(e.render(&source)))?;
     evaluate_program(&mut program, ctx, &display)
         .map_err(|e| CompileError::Frontend(e.render(&source)))?;
+    crate::source::expand_reexports(&mut program, lookup).map_err(CompileError::Frontend)?;
     Ok(program
         .imports
         .into_iter()
@@ -140,7 +145,21 @@ impl Reader<'_> {
         }
         let pkg = &self.packages[&owner_key];
         let mut links = Links::new();
-        for path in imports(file, self.ctx)? {
+        for path in imports(file, self.ctx, |name| {
+            if name == pkg.manifest.name {
+                return Some(root.clone());
+            }
+            let key = (owner_key.clone(), name.to_owned());
+            match self
+                .resolved
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| pkg.external(name, context))
+            {
+                Module::File { root, .. } => Some(root),
+                _ => None,
+            }
+        })? {
             let label = path.display_str();
             let target = if let Some(name) = &path.root
                 && name != &pkg.manifest.name
@@ -180,14 +199,8 @@ impl Reader<'_> {
                         root, file: entry, ..
                     } = &mut target
                 {
-                    *entry = super::rooted_module_file(
-                        &crate::manifest::parse_manifest(&root.join("phos.toml"))
-                            .map(|m| m.lib_dir)
-                            .unwrap_or_else(|_| root.clone()),
-                        &path,
-                        &file.to_string_lossy(),
-                        path.span,
-                    )?;
+                    *entry =
+                        super::rooted_module_file(root, &path, &file.to_string_lossy(), path.span)?;
                 }
                 target
             } else {
@@ -315,7 +328,6 @@ pub fn render(
     let std_manifest = PackageManifest {
         name: "std".into(),
         root_dir: std_dir.clone(),
-        lib_dir: std_dir.clone(),
         manifest_path: PathBuf::new(),
         default_profile: None,
         prod: BTreeMap::new(),

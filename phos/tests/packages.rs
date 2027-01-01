@@ -897,11 +897,12 @@ fn only_cli_resolves_latest_and_explicit_commits_are_exact() {
 fn repository_library_resolves_self_relative_and_external_imports() {
     let f = Fixture::new("pkg-library");
     fs::remove_file(f.0.0.join("repo/phos.mod.toml")).unwrap();
-    f.write("phos.toml", "[package]\nname='repo'\n[lib]\npath='lib'\n");
+    f.write("phos.toml", "[package]\nname='repo'\n");
+    f.write("__init__.phos", "import .lib:net\nimport .lib:ip\n");
     f.write("lib/__init__.phos", "");
     f.write("lib/ip.phos", "def value() -> Int:\n    return 21\n");
     f.write("lib/net/__init__.phos","import \"repo\":ip as a\nimport ..ip as b\n\ndef total() -> Int:\n    return a:value() + b:value()\n");
-    f.write("examples/unused.phos", "invalid");
+    f.write(".dev/unused.phos", "invalid");
     f.write(
         "main.phos",
         "import \"repo\":net as n\n\ndef main():\n    print(n:total())\n",
@@ -914,7 +915,7 @@ fn repository_library_resolves_self_relative_and_external_imports() {
         "external-modules-v0.1/{SOURCE}/@v1.0.0/{sha}/package"
     ));
     assert!(dir.join("lib/ip.phos").is_file());
-    assert!(!dir.join("examples").exists());
+    assert!(!dir.join(".dev").exists());
     f.0.write(
         "main.phos",
         "import \"repo\":net as n\n\ndef main():\n    print(n:total())\n",
@@ -936,7 +937,7 @@ fn repository_current_pins_head_and_rejects_escape() {
     f.ok(&["mod", "get", &format!("https://{SOURCE}@current")]);
     assert!(f.read("phos.toml").contains(&sha));
     assert!(f.read("phos.lock").contains(&sha));
-    f.write("phos.toml", "name='repo'\n[lib]\npath='../bad'\n");
+    f.write("phos.toml", "name='repo'\n[deps]\nbad={ path='../bad' }\n");
     f.tag("v2.0.0");
     assert!(
         !f.call(&["mod", "get", &format!("{SOURCE}@2.0.0")])
@@ -944,4 +945,67 @@ fn repository_current_pins_head_and_rejects_escape() {
             .success()
     );
     assert!(f.read("phos.toml").contains(&sha));
+}
+
+#[test]
+fn repository_module_reexports_and_two_independent_programs() {
+    let f = Fixture::new("pkg-reexports");
+    f.write("phos.toml", "name='repo'\n");
+    f.write(
+        "__init__.phos",
+        "import:\n    .libs:net_http as http\n\ndef answer() -> Int:\n    return 7\n\ndef main():\n    print(answer())\n",
+    );
+    f.write(
+        "libs/net_http/__init__.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    f.write(
+        "cmd/client.phos",
+        "from \"repo\" import http as api, answer\n\ndef main():\n    print(api:value()+answer()-7)\n",
+    );
+    f.write(
+        "cmd/server/__init__.phos",
+        "import \"repo\":http as h\n\ndef main():\n    print(h:value()+1)\n",
+    );
+    let sha = f.tag("v1.0.0");
+    let local = f.call_at(&f.0.0.join("repo"), &["run", ".", "--bin", "cmd:client"]);
+    assert_eq!(local.stdout, b"42\n", "{local:?}");
+    let install = f.call_at(
+        &f.0.0.join("repo"),
+        &["mod", "install", ".", "--bin", "cmd:client"],
+    );
+    assert!(install.status.success(), "{install:?}");
+    assert_eq!(
+        Command::new(f.0.0.join("bin/client"))
+            .output()
+            .unwrap()
+            .stdout,
+        b"42\n"
+    );
+    let spec = format!("{SOURCE}@{sha}");
+    assert_eq!(f.ok(&["run", &spec]), "7\n");
+    for (name, expected) in [("client", "42\n"), ("server", "43\n")] {
+        let target = format!("https://{SOURCE}@1.0.0");
+        let bin = format!("cmd:{name}");
+        assert_eq!(f.ok(&["run", &target, "--bin", &bin]), expected);
+        f.ok(&["mod", "install", &target, "--bin", &bin]);
+    }
+    for (name, expected) in [("client", "42\n"), ("server", "43\n")] {
+        let output = Command::new(f.0.0.join("bin").join(name)).output().unwrap();
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+    for invalid in ["cmd:..", "cmd:", "../other", "cmd:missing"] {
+        assert!(
+            !f.call(&["mod", "install", &spec, "--bin", invalid])
+                .status
+                .success()
+        );
+    }
+    f.ok(&["mod", "get", &spec]);
+    f.0.write(
+        "main.phos",
+        "from \"repo\" import http as h\n\ndef main():\n    print(h:value())\n",
+    );
+    assert_eq!(f.ok(&["run", "main.phos", "-p", "prod"]), "42\n");
+    assert!(f.ok(&["mod", "graph", "main.phos"]).contains("net_http"));
 }

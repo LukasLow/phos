@@ -33,13 +33,7 @@ fn safe_path(s: &str) -> bool {
 
 pub(crate) fn package_entry(target: &Path) -> Result<(PathBuf, PathBuf)> {
     let (root, entry) = if target.is_dir() {
-        let path = target.join("phos.toml");
-        // A depth-limited graph may name an entry before expanding its
-        // manifest. Package::load validates the manifest when it is used.
-        let dir = parse_manifest(&path)
-            .map(|p| p.lib_dir)
-            .unwrap_or_else(|_| target.to_owned());
-        let entry = crate::source::init_file(&dir).ok_or_else(|| {
+        let entry = crate::source::init_file(target).ok_or_else(|| {
             format!(
                 "Kein Phos-Modul: {} benötigt __init__.phos",
                 target.display()
@@ -80,7 +74,7 @@ impl Package {
     }
 
     fn local(manifest: PackageManifest) -> Self {
-        let entry = manifest.lib_dir.join(crate::source::INIT_FILE);
+        let entry = manifest.root_dir.join(crate::source::INIT_FILE);
 
         Self {
             manifest,
@@ -123,7 +117,6 @@ impl Package {
                     .map(|x| x.1.split('@').next().unwrap())
                     .unwrap_or("package")
                     .to_owned(),
-                lib_dir: root.clone(),
                 root_dir: root,
                 manifest_path: path,
                 default_profile: None,
@@ -173,7 +166,6 @@ impl Graph {
             name: "phos_tests".into(),
             default_profile: None,
             prod: Default::default(),
-            lib_dir: root.into(),
             root_dir: root.into(),
             manifest_path: root.join("phos.toml"),
         };
@@ -244,12 +236,12 @@ impl<'a> Resolver<'a> {
         if let Some((_, pkg)) = self.downloads.get(&key) {
             return Ok(pkg.clone());
         }
-        let (sha, pkg) = self.load_snapshot(r, false)?;
+        let (sha, pkg) = self.load_snapshot(r, None)?;
         self.downloads.insert(key, (sha, pkg.clone()));
         Ok(pkg)
     }
 
-    fn load_snapshot(&self, r: &Request, program: bool) -> Result<(String, Package)> {
+    fn load_snapshot(&self, r: &Request, program: Option<&[String]>) -> Result<(String, Package)> {
         let spec = r.to_string();
         let pin = {
             if git::valid_sha(&r.version) {
@@ -283,8 +275,8 @@ impl<'a> Resolver<'a> {
         } else {
             repo.clone()
         };
-        if program && target.join("main.phos").is_file() {
-            target.push("main.phos");
+        if let Some(path) = program {
+            target = program_entry(&target, path)?;
         }
         let origin = GitOrigin {
             spec: spec.clone(),
@@ -522,17 +514,61 @@ fn publish_selection(
     }
     Ok(())
 }
+fn program_entry(root: &Path, path: &[String]) -> Result<PathBuf> {
+    if path.is_empty() {
+        if root.is_file() {
+            return Ok(root.to_owned());
+        }
+        if root.join("main.phos").is_file() {
+            return Ok(root.join("main.phos"));
+        }
+    }
+    crate::source::module_file(root, path, || {
+        format!("Mehrdeutiges Programm {}", path.join(":"))
+    })?
+    .ok_or_else(|| format!("Programm {} fehlt", path.join(":")).into())
+}
+
 pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
+    program(cache, spec, None)
+}
+
+pub fn program(cache: &Path, spec: &str, bin: Option<&str>) -> Result<(String, Graph)> {
+    let modules: Vec<String> = bin
+        .into_iter()
+        .flat_map(|s| s.split(':'))
+        .map(str::to_owned)
+        .collect();
+    if (!modules.is_empty() && spec.contains('#'))
+        || modules.iter().any(|s| !crate::manifest::valid_name(s))
+    {
+        return Err("Ungültiger Programmpfad".into());
+    }
+    if spec == "." {
+        let manifest = crate::manifest::parse_manifest(Path::new("phos.toml"))?;
+        let name = modules
+            .last()
+            .cloned()
+            .unwrap_or_else(|| manifest.name.clone());
+        if !crate::manifest::valid_name(&name) {
+            return Err("Ungültiger Programmname".into());
+        }
+        let entry = program_entry(&manifest.root_dir, &modules)?;
+        let mut graph = local(manifest, cache, false)?;
+        graph.root.entry = entry;
+        return Ok((name, graph));
+    }
     let mut resolver = Resolver::new(cache, Lock::default());
     let req = resolver.exact(Request::from_cli(cache, spec)?)?;
-    let (_, root) = resolver.load_snapshot(&req, true)?;
+    let (_, root) = resolver.load_snapshot(&req, Some(&modules))?;
     resolver.lock = Lock::read(&root.manifest.root_dir)?;
     let source = if root.manifest.manifest_path.exists() {
         fs::read_to_string(&root.manifest.manifest_path)?
     } else {
         String::new()
     };
-    Ok((req.name().into(), resolver.resolve(root, &source)?))
+    let name = modules.last().cloned().unwrap_or_else(|| req.name().into());
+    Ok((name, resolver.resolve(root, &source)?))
 }
 
 mod inventory;

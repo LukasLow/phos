@@ -75,24 +75,34 @@ Tag, auch über eine Hauptversion hinweg.
 
 ## Eine Bibliothek pro Repository
 
-Im Stamm steht eine `phos.toml`. Standardmäßig liegt dort auch
-`__init__.phos`. Für eine separate Bibliothek genügt dieses Manifest.
+Die `phos.toml` im Stamm benennt das Projekt. Die Datei `__init__.phos`
+kann Module aus Unterordnern unter einem kurzen Namen anbieten.
 
-```toml
-[package]
-name = "phos_libs"
-
-[lib]
-path = "lib"
+```phos
+import .lib:net_ip
+import .lib:web_http as http
 ```
 
-Der Einstieg ist jetzt `lib/__init__.phos`. Ein Import wie
-`import "phos_libs":net_ip as ip` nutzt `lib/net_ip.phos` oder
-`lib/net_ip/__init__.phos`. Innerhalb der Bibliothek funktionieren
-auch relative Importe. Alle Module teilen sich eine Version und brauchen
-untereinander keine Einträge in `[deps]`. Programme wie
-`cmd/demo/main.phos` können lokal dieselbe Bibliothek importieren.
-Für einen externen Programmaufruf dient eine `main.phos` im Stamm.
+Für das Projekt `phos_libs` funktionieren damit `import "phos_libs":net_ip as ip`
+und `from "phos_libs" import http`. Der ursprüngliche Pfad wie
+`"phos_libs":lib:web_http` bleibt gültig. Die Module teilen sich eine
+Version und brauchen untereinander keine Einträge in `[deps]`.
+
+## Mehrere Programme installieren
+
+Lege etwa `cmd/server.phos` und `cmd/client/__init__.phos` an. Beide
+enthalten eine eigene Funktion `def main():`. Jeder Aufruf wählt ein Programm.
+
+```sh
+phos run . --bin cmd:server
+phos mod install . --bin cmd:client
+phos mod install example.org/team/tools@1.2.3 --bin cmd:server
+phos mod install example.org/team/tools@1.2.3 --bin cmd:client
+```
+
+Die Programme heißen `server` und `client` und liegen in `PHOS_BIN`.
+Bei einer Git-Quelle ohne `--bin` dient `main.phos` als Einstieg, ersatzweise
+`__init__.phos`. Ein Import führt die Funktion `main` nicht aus.
 
 ## Git-Version auswählen
 

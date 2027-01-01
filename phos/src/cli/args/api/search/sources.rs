@@ -98,16 +98,6 @@ fn dependency_dir(root: &Path, base: &Path, path: &Path) -> Result<PathBuf, Stri
     Ok(dir)
 }
 
-// Only the library subtree contributes public import paths. Bare source
-// directories without a project manifest remain valid for --dep.
-fn library_dir(dir: &Path) -> Result<PathBuf, String> {
-    let path = dir.join("phos.toml");
-    if path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return phos::manifest::parse_manifest(&path).map(|p| p.lib_dir);
-    }
-    Ok(dir.to_owned())
-}
-
 type Libraries = BTreeMap<(PathBuf, Option<String>), String>;
 
 fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
@@ -120,10 +110,7 @@ fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
             let mut offline = None;
             manifest::read(&text, |alias, value| {
                 let (dir, context) = if let Some(value) = value {
-                    (
-                        library_dir(&dependency_dir(root, root, Path::new(value))?)?,
-                        None,
-                    )
+                    (dependency_dir(root, root, Path::new(value))?, None)
                 } else {
                     let entries = offline.get_or_insert_with(|| {
                         phos::packages::offline_entries_with_identity(&path).unwrap_or_default()
@@ -157,7 +144,6 @@ fn dependencies(root: &Path, extra: &[&Path]) -> Result<Libraries, String> {
                 .ok_or("Abhängigkeit ohne Namen")?
                 .to_string_lossy()
                 .into_owned();
-            let dir = library_dir(&dir)?;
             if !libs.keys().any(|(path, _)| path == &dir) {
                 libs.entry((dir, None)).or_insert(name);
             }
@@ -175,6 +161,12 @@ fn walk(
 ) -> Result<(), String> {
     let packages =
         (source == Source::Stdlib).then(|| phos::stdlib_loader::available_std_packages(root));
+    let mut routes = BTreeMap::new();
+    if source != Source::Stdlib && root.join("phos.toml").is_file() {
+        for (name, path) in phos::source::module_exports(root)? {
+            routes.insert(path.iter().collect::<PathBuf>(), name);
+        }
+    }
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
         let namespace = packages.as_ref().is_some_and(|packages| {
@@ -223,6 +215,12 @@ fn walk(
             let mut module = rel.with_extension("");
             if (source == Source::Stdlib && !single) || phos::source::is_init(&path) {
                 module.pop();
+            }
+            if let Some((base, name)) = module
+                .ancestors()
+                .find_map(|dir| routes.get(dir).map(|name| (dir, name)))
+            {
+                module = Path::new(name).join(module.strip_prefix(base).unwrap());
             }
             let prefix = std::iter::once(alias)
                 .filter(|s| !s.is_empty())
@@ -331,14 +329,14 @@ pub(super) fn search(opts: &Options<'_>, mut add: impl FnMut(Hit)) -> Result<(),
                 excluded.insert(dir);
             }
             let manifest = root.join("phos.toml");
-            let (project, library) = manifest
+            let project = manifest
                 .symlink_metadata()
                 .ok()
                 .filter(|m| m.is_file())
                 .and_then(|_| phos::manifest::parse_manifest(&manifest).ok())
-                .map(|m| (m.name, m.lib_dir))
-                .unwrap_or_else(|| (String::new(), root));
-            walk(&library, Source::Project, &project, &excluded, &mut add)?;
+                .map(|m| m.name)
+                .unwrap_or_default();
+            walk(&root, Source::Project, &project, &excluded, &mut add)?;
         }
     }
     Ok(())
@@ -378,14 +376,7 @@ path = "../lib"
             "def double(value Int) -> Int:\n    return value * 2",
         )
         .unwrap();
-        fs::write(
-            dependency.join("phos.toml"),
-            "name='wire'\n[lib]\npath='src'\n",
-        )
-        .unwrap();
-        fs::create_dir(dependency.join("src")).unwrap();
-        fs::write(dependency.join("src/__init__.phos"), "def connect():").unwrap();
-        fs::write(dependency.join("main.phos"), "def hidden():").unwrap();
+        fs::write(dependency.join("__init__.phos"), "def connect():").unwrap();
         let mut names = Vec::new();
         let opts = Options {
             root: Some(&project),

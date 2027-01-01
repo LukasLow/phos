@@ -8,9 +8,10 @@ bei einer Transportumleitung Teil der Identität. Der volle Commit aus
 ## Umfang
 
 Git fordert den Commit mit `--depth=1 --filter=blob:none` an. Phos liest
-`phos.toml` im Stamm dieses Commits. Mit `[lib] path` lädt Phos den
-Bibliotheksordner sowie gegebenenfalls `main.phos` und `phos.lock` im Stamm.
-Ohne eigenen Bibliotheksordner umfasst der Download den gesamten Baum.
+`phos.toml` im Stamm dieses Commits. Eine Bibliothek und ihre Programme
+teilen sich den Quellbaum. Die Ordner `.dev/` und `.github/` im Stamm
+bleiben bei neuen Repository-Quellen außerhalb des Stores. Die Auswahl
+mit `--bin` ändert weder den Store-Pfad noch die Versionsauswahl.
 Server ohne Filterunterstützung können den gesamten Commit übertragen.
 
 Weitere Git-Abhängigkeiten folgen aus dem Manifest. Für explizite Hashes

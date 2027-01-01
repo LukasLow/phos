@@ -4,9 +4,10 @@ use phos::comptime::{BuildContext, NativeLto};
 use phos::driver::{CompileError, Driver};
 use std::process::ExitCode;
 
-pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|quelle[@version]> [-p profil] [--lto off|thin] [-- argumente...]
-quelle@current wählt
-einmalig den Commit des Standardbranches.
+pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|quelle[@version]> [--bin modul] [-p profil] [--lto off|thin] [-- argumente...]
+quelle@current wählt einmalig den Commit des Standardbranches.
+--bin cmd:server wählt cmd/server.phos oder cmd/server/__init__.phos.
+Als Quelle verwendet . das lokale Projekt. Jedes Programm braucht def main().
 Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
 Importierte Module behalten die Endung .phos.
 
@@ -29,7 +30,8 @@ nur vertrauenswürdige Pakete. Zur Quellangabe siehe phos skill packages."##;
 pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError> {
     let target = Target::parse("run", args)?;
     let artifact = if !target.file
-        && (target.path.to_string_lossy().contains('#')
+        && ((target.bin.is_some() && target.path == std::path::Path::new("."))
+            || target.path.to_string_lossy().contains('#')
             || (!target.path.exists()
                 && target
                     .path
@@ -49,12 +51,18 @@ pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError
             ));
         }
         let cache = resolve_cache_dir().map_err(|e| CompileError::Io(e.to_string()))?;
-        let (_, graph) = phos::packages::external(&cache, &target.path.to_string_lossy())
-            .map_err(|e| CompileError::Frontend(format!("Fehler: {e}\n")))?;
+        let (_, graph) =
+            phos::packages::program(&cache, &target.path.to_string_lossy(), target.bin)
+                .map_err(|e| CompileError::Frontend(format!("Fehler: {e}\n")))?;
         let ctx = BuildContext::for_host(target.profile.or(graph.profile()).unwrap_or("dev"));
         let entry = graph.entry().to_owned();
         Driver::with_cache_dir(cache)?.leased_executable(&entry, Some(graph), &ctx, None)?
     } else {
+        if target.bin.is_some() {
+            return Err(CompileError::Frontend(
+                "--bin benötigt . oder eine Git-Quelle.\n".into(),
+            ));
+        }
         let ctx = target.context("run")?;
         Driver::new()?
             .with_file_target(target.file)

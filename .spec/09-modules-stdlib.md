@@ -118,12 +118,20 @@ db = { path = "../database" }
 
 Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
 beginnen am Manifest. Ein Git-Repository veröffentlicht eine Bibliothek.
-Die `phos.toml` im Stamm bestimmt mit `[lib]` und `path = "lib"` optional
-einen relativen Bibliotheksordner. Ohne Angabe ist es der Projektstamm.
-Der Einstieg ist dessen `__init__.phos`. Projektabsolute Importe beginnen
-dort, relative Importe weiterhin an der importierenden Datei. Beide Formen
-bezeichnen bei gleicher Datei dasselbe Modul. Für Programme können
-`run` und `mod install` die `main.phos` im Repository-Stamm verwenden.
+Im Stamm stehen `phos.toml` und der Bibliothekseinstieg `__init__.phos`.
+Ein statischer, relativer Modulimport im Einstieg wie `import .libs:net_http`
+stellt das Modul unter `"repo":net_http` bereit. Mit `as http` heißt es
+`"repo":http`. Auch `from "repo" import http as h` bindet das Modul.
+Ausgewählte Module werden direkt aufgelöst. Die übrigen Importe des
+Einstiegs werden dafür nicht kompiliert. Der tatsächliche Dateipfad bleibt
+ansprechbar. Reexporte sind keine Zugriffsbeschränkung.
+
+Für eine Git-Quelle wählen `run` und `mod install` zuerst `main.phos`,
+ersatzweise `__init__.phos` im Stamm. `--bin cmd:server` wählt ausdrücklich
+`cmd/server.phos` oder `cmd/server/__init__.phos`. Das gewählte Modul
+definiert selbst `def main():`. Der letzte Modulname ist der Installationsname.
+Mehrere Programme teilen sich den Git-Stand der Bibliothek.
+
 Die Quelle `example.org/team/database@0.5.0` wählt den Tag `v0.5.0`.
 
 `phos mod get ../phos_libs` trägt den lokalen Pfad relativ zum

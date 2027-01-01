@@ -230,8 +230,8 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     let target = if legacy {
         PathBuf::from(manifest::mapping(std::str::from_utf8(&data)?, name)?)
     } else {
-        let project = crate::manifest::parse_manifest(&tree.join(index))?;
-        project.lib_dir.strip_prefix(&project.root_dir)?.to_owned()
+        crate::manifest::parse_manifest(&tree.join(index))?;
+        PathBuf::new()
     };
     let target: PathBuf = target
         .components()
@@ -247,9 +247,10 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         if path == index {
             continue;
         }
-        if path.starts_with(root)
-            || (!legacy && (path == Path::new("phos.lock") || path == Path::new("main.phos")))
-        {
+        if !legacy && (path.starts_with(".dev") || path.starts_with(".github")) {
+            continue;
+        }
+        if path.starts_with(root) {
             files.push((path, blob(meta)?));
         }
     }
@@ -279,7 +280,7 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     } else {
         tree.to_owned()
     };
-    if !entry.join("main.phos").is_file() {
+    if legacy && !entry.join("main.phos").is_file() {
         super::package_entry(&entry)?;
     }
     Ok(bytes)

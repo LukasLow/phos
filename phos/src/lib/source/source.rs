@@ -63,11 +63,28 @@ pub fn select(
 pub fn module_file(
     base: &Path,
     segments: &[String],
-    ambiguity: impl FnOnce() -> String,
+    ambiguity: impl Fn() -> String,
 ) -> Result<Option<PathBuf>, String> {
     if segments.is_empty() {
         return Ok(init_file(base));
     }
     let stem = base.join(segments.iter().collect::<PathBuf>());
-    select(&stem, true, ambiguity)
+    if let Some(entry) = select(&stem, true, &ambiguity)? {
+        return Ok(Some(entry));
+    }
+    if base.join("phos.toml").is_file()
+        && let Some(mut target) = module_exports(base)?.remove(&segments[0])
+    {
+        target.extend_from_slice(&segments[1..]);
+        return select(
+            &base.join(target.iter().collect::<PathBuf>()),
+            true,
+            ambiguity,
+        );
+    }
+    Ok(None)
 }
+
+mod reexports;
+pub(crate) use reexports::expand_reexports;
+pub use reexports::module_exports;

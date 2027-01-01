@@ -149,6 +149,15 @@ impl Driver {
         }
         evaluate_program(&mut program, ctx, &hl_display)
             .map_err(|e| CompileError::Frontend(e.render(&hl_source)))?;
+        crate::source::expand_reexports(&mut program, |name| {
+            let package = if name == owner.manifest.name {
+                owner
+            } else {
+                graph.dependency(owner, name)?
+            };
+            Some(package.manifest.root_dir.clone())
+        })
+        .map_err(CompileError::Frontend)?;
         let mut local_deps = Vec::new();
         let mut std_deps = Vec::new();
         let mut resolved_imports = ResolvedImports::default();
