@@ -792,6 +792,42 @@ fn historical_blob(root: &Path, entry: &Entry) -> Result<Vec<u8>> {
     Ok(content)
 }
 
+// A removed public include can change which physical module a path selects
+// without the former entry appearing in the current resolved graph. The
+// bounded proof only understands ordinary private imports, so reject any
+// historical include for a changed source in the verified base/HEAD/index.
+fn reject_historical_includes(
+    root: &Path,
+    changed: &BTreeSet<PathBuf>,
+    trees: [&Tree; 3],
+    bytes: &mut u64,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for path in changed {
+        if !phos::source::is_source(path) {
+            return Err(FALLBACK);
+        }
+        for tree in trees {
+            let Some(entry) = tree.get(path) else {
+                continue;
+            };
+            if !seen.insert(entry.oid.clone()) {
+                continue;
+            }
+            let content = historical_blob(root, entry)?;
+            *bytes = bytes.checked_add(content.len() as u64).ok_or(FALLBACK)?;
+            if *bytes > BYTES {
+                return Err(FALLBACK);
+            }
+            let tokens = lex(text(&content)?, &path.to_string_lossy()).map_err(|_| FALLBACK)?;
+            if tokens.iter().any(|token| token.kind == TokenKind::Include) {
+                return Err(FALLBACK);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn historical_source(root: &Path, path: &Path, entry: &Entry, isolated: bool) -> Result<u64> {
     let content = historical_blob(root, entry)?;
     if if isolated {
@@ -1117,6 +1153,12 @@ impl Snapshot {
         {
             return Err(FALLBACK);
         }
+        reject_historical_includes(
+            &root,
+            &changed,
+            [&base_tree, &head_tree, &index],
+            &mut bytes,
+        )?;
         if !ungrafted(&root) {
             return Err(FALLBACK);
         }

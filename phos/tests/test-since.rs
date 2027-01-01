@@ -1914,3 +1914,94 @@ fn affected_tests_discover_hidden_test_tree_and_fallback_for_public_include() {
     assert!(!stdout.contains("not selected"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("alle Tests im gewählten Umfang"));
 }
+
+#[cfg(unix)]
+#[test]
+fn affected_tests_fallback_when_a_historical_public_route_disappears() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+
+    let p = Project::new("test-since-historical-include");
+    let local = Project::new("test-since-historical-include-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    p.write("phos.toml", "[package]\nname = \"meinproj\"\n");
+    let physical = "# ordinary physical module routes\n";
+    let forwarded = "include .alternate as exposed\n";
+    p.write("__init__.phos", physical);
+    // The alternate folder has its own entry; the exposed folder has no
+    // entry. Both paths can point to an existing target module depending
+    // on whether the public alias is present.
+    p.write("alternate/__init__.phos", "# alternate folder entry\n");
+    p.write("alternate/target.phos", "def value() -> Int:\n    return 1\n");
+    p.write("exposed/target.phos", "def value() -> Int:\n    return 2\n");
+    p.write(
+        ".tests/check.phos",
+        "import ..exposed:target\ntest \"routed\":\n    assert target:value() == 2\n",
+    );
+    p.write(".tests/other.phos", "test \"unrelated\":\n    assert true\n");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let commit = |message: &str| {
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ]);
+    };
+    git(&["init", "-q"]);
+    commit("physical module route");
+    let base = git(&["rev-parse", "HEAD"]);
+    let invoke = |revision: &str| {
+        Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .args(["test", "--list", "--since", revision])
+            .output()
+            .unwrap()
+    };
+    let assert_fallback = |revision: &str| {
+        let out = invoke(revision);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{out:?}");
+        assert!(stdout.contains("routed") && stdout.contains("unrelated"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("alle Tests im gewählten Umfang"));
+    };
+    let clean = invoke(&base);
+    assert!(
+        clean.status.success() && clean.stdout.is_empty() && clean.stderr.is_empty(),
+        "{clean:?}"
+    );
+
+    // Only the index preimage contains an include.
+    p.write("__init__.phos", forwarded);
+    git(&["add", "__init__.phos"]);
+    p.write("__init__.phos", physical);
+    assert_fallback(&base);
+
+    // The include is committed at HEAD while the requested base and the
+    // current worktree contain only physical routes.
+    p.write("__init__.phos", forwarded);
+    commit("public route");
+    let forwarded_head = git(&["rev-parse", "HEAD"]);
+    p.write("__init__.phos", physical);
+    assert_fallback(&base);
+    git(&["add", "__init__.phos"]);
+    assert_fallback(&base);
+
+    // The include is only in the requested historical base.
+    commit("remove public route");
+    assert_fallback(&forwarded_head);
+}

@@ -44,7 +44,9 @@ Exit-Code 1, auch zusammen mit --list.
 --since REF prüft betroffene Tests seit dem gemeinsamen Git-Vorfahren
 mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
 kleine lokale Quellgraphen werden eingeschränkt. Öffentliche Reexporte
-mit include fallen zunächst auf den vollen gewählten Testumfang zurück.
+mit include fallen zunächst auf den vollen gewählten Testumfang zurück,
+auch wenn eine geänderte Datei ein solches Include nur in Basis, HEAD oder
+Index besaß.
 Eine einzelne neu
 versionierte gewöhnliche Testdatei auf Projektebene kann bei unveränderten
 übrigen Dateien und eindeutig isolierten importfreien Graphen allein gewählt
