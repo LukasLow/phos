@@ -562,3 +562,54 @@ def main():
         p.rejects(&source, "Indexgrenze");
     }
 }
+
+#[test]
+fn string_operators_borrow_literals_and_constants_but_keep_owned_results() {
+    let p = Project::new();
+    fs::write(p.dir.join("labels.phos"), "IMPORTED := \"imported\"\n").unwrap();
+    let source = r#"import .labels
+
+LOCAL := "local"
+
+def suffix(value Str) -> Str:
+    return value + "-tail"
+
+def first() -> Str:
+    print("first")
+    return "a"
+
+def second() -> Str:
+    print("second")
+    return "b"
+
+def main():
+    text := "Mira"
+    print(text == "Mira", "Mira" == text, text != "other", "other" != text)
+    print(text == "", "" == text)
+    print(suffix(text), "head-" + text, LOCAL + labels:IMPORTED)
+    print(LOCAL == "local", labels:IMPORTED != "")
+    escaped := "A\nÄ"
+    print(escaped == "A\nÄ")
+    owned := "owned-only"
+    print(owned, first() + second())
+"#;
+    p.both(
+        source,
+        "true true true true\nfalse false\nMira-tail head-Mira localimported\ntrue true\ntrue\nfirst\nsecond\nowned-only ab\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(
+            !rust.contains("String::from(\"-tail\")") && !rust.contains("String::from(\"head-\")"),
+            "borrowed string operands must not allocate temporary Strings"
+        );
+        assert!(
+            !rust.contains("String::from(LOCAL)"),
+            "local string constant operand must remain a borrowed string"
+        );
+        assert!(
+            rust.contains("String::from(\"owned-only\")"),
+            "an ordinary owned string literal must remain a String"
+        );
+    }
+}

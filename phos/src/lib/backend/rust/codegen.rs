@@ -3665,6 +3665,24 @@ impl Codegen {
         format!("&{}", self.lower_expr(expr))
     }
 
+    // The string operators accept AsRef<str>, so constants do not need an
+    // owned String temporary. Keep every other operand on the ordinary
+    // reference-lowering path (including smart casts and borrowed values).
+    fn lower_str_operand(&mut self, expr: &Expr) -> String {
+        match expr {
+            Expr::Str(value, _) => format!("{value:?}"),
+            Expr::Ident(name, _) if !self.is_declared(name) && self.is_local_str_const(name) => {
+                name.clone()
+            }
+            Expr::ModuleAccess { module, member, .. }
+                if self.is_external_str_const(module, member) =>
+            {
+                format!("{module}::{member}")
+            }
+            _ => self.lower_expr_as_ref(expr),
+        }
+    }
+
     fn lower_expr(&mut self, expr: &Expr) -> String {
         if let Some(target) = SmartCastTarget::from_expr(expr)
             && let Some(inner_ty) = self.lookup_smart_cast(&target)
@@ -3834,15 +3852,15 @@ impl Codegen {
                     return format!("(!{prelude}::PhosContains::phos_in(&({r}), &({l})))");
                 }
                 if *op == BinaryOp::Add && (self.is_str_expr(left) || self.is_str_expr(right)) {
-                    let l = self.lower_expr_as_ref(left);
-                    let r = self.lower_expr_as_ref(right);
+                    let l = self.lower_str_operand(left);
+                    let r = self.lower_str_operand(right);
                     return format!("{prelude}::str_concat({l}, {r})");
                 }
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
                     && (self.is_str_expr(left) || self.is_str_expr(right))
                 {
-                    let l = self.lower_expr_as_ref(left);
-                    let r = self.lower_expr_as_ref(right);
+                    let l = self.lower_str_operand(left);
+                    let r = self.lower_str_operand(right);
                     let eq = format!("{prelude}::str_eq({l}, {r})");
                     return if *op == BinaryOp::Ne {
                         format!("(!{eq})")

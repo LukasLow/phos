@@ -1,0 +1,3 @@
+kind: Changed
+body: Avoid temporary owned strings for literal and constant operands in string concatenation and equality.
+time: 2027-01-01T10:53:57.335348595+01:00
