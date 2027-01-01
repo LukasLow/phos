@@ -109,6 +109,21 @@ fn import_target(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -> 
     }
 }
 
+fn resolve_symbols(
+    prog: &crate::ast::Program,
+    std_names: &HashSet<String>,
+) -> Vec<ResolvedFromImport> {
+    prog.from_imports
+        .iter()
+        .map(|fimp| ResolvedFromImport {
+            target: import_target(&fimp.path, std_names),
+            exported: fimp.exported,
+            symbols: fimp.symbols.clone(),
+            span: fimp.span,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct Graph {
     active: Vec<String>,
@@ -188,6 +203,7 @@ fn build(
 
     let flags = library_flags(ctx);
     let mut hash_buf: Vec<Vec<u8>> = vec![
+        b"explicit-exports-v1".to_vec(),
         flags.join(" ").into_bytes(),
         rustc_version.as_bytes().to_vec(),
         runtime.hash.as_bytes().to_vec(),
@@ -338,17 +354,13 @@ fn build(
         validate_program(&prog, &sub_display, &sibling_apis).map_err(error)?;
         crate::requirements::analyze(&mut prog, &sibling_apis, &sub_display).map_err(error)?;
         check_program(&prog, &sub_display, &sibling_apis).map_err(error)?;
-        let mut api = ModuleApi::from_program_with_deps(
-            &prog,
-            &sibling_apis,
-            &checked.type_info,
-            &sibling_types,
-        );
+        let mut api =
+            ModuleApi::exported_with_deps(&prog, &sibling_apis, &checked.type_info, &sibling_types);
         api.units = crate::units::lower(&mut prog, &sibling_apis, &sub_display)
             .map_err(error)?
             .units;
         sibling_apis.insert(sub_name.clone(), api.clone());
-        sibling_types.insert(sub_name.clone(), checked.type_info);
+        sibling_types.insert(sub_name.clone(), api.type_info.clone());
         all_apis.insert(ResolvedTarget::Local(sub_name.clone()), api);
         sub_progs.push((sub_name.clone(), sub_display, sub_src, prog));
     }
@@ -360,8 +372,10 @@ fn build(
         &mut hash_buf,
         &mut all_apis,
     )?;
-    // Relative re-exports are emitted separately after the submodules.
-    let mut entry_imports = ResolvedImports::default();
+    let mut entry_imports = ResolvedImports {
+        from_imports: resolve_symbols(&init_prog, &std_names),
+        ..Default::default()
+    };
     for imp in &init_prog.imports {
         let target = import_target(&imp.path, &std_names);
         if let ResolvedTarget::Std(dep) = &target {
@@ -396,18 +410,18 @@ fn build(
             .map(|(name, _, _, program)| (name.as_str(), program)),
     )
     .map_err(error)?;
-    let mut pkg_type_info = checked.type_info;
     crate::requirements::analyze(&mut init_prog, &sibling_apis, &init_display).map_err(error)?;
-    let mut pkg_api = ModuleApi::from_program_with_deps(
+    let mut pkg_api = ModuleApi::exported_with_deps(
         &init_prog,
         &sibling_apis,
-        &pkg_type_info,
+        &checked.type_info,
         &sibling_types,
     );
+    let mut pkg_type_info = pkg_api.type_info.clone();
     pkg_api.units = crate::units::lower(&mut init_prog, &sibling_apis, &init_display)
         .map_err(error)?
         .units;
-    for fimp in &init_prog.from_imports {
+    for fimp in init_prog.from_imports.iter().filter(|i| i.exported) {
         let sub_name = fimp.path.last_segment();
         if let Some(sub_api) = all_apis.get(&ResolvedTarget::Local(sub_name.to_string())) {
             for sym in &fimp.symbols {
@@ -471,7 +485,7 @@ fn build(
     crate_rs.push_str("extern crate phos_runtime;\n\n");
 
     let mut combined_c = CUnit::default();
-    if !init_prog.items.is_empty() {
+    if !init_prog.items.is_empty() || !entry_imports.from_imports.is_empty() {
         let cg = generate_with_context(
             pkg_name,
             &init_prog,
@@ -486,21 +500,16 @@ fn build(
         crate_rs.push_str(&cg.rust_source);
     }
     for (sub_name, sub_display, sub_src, prog) in &sub_progs {
-        let mut resolved = ResolvedImports::default();
+        let mut resolved = ResolvedImports {
+            from_imports: resolve_symbols(prog, &std_names),
+            ..Default::default()
+        };
         for imp in &prog.imports {
             let target = import_target(&imp.path, &std_names);
             resolved.modules.push(ResolvedModuleImport {
                 local_name: imp.local_name().to_string(),
                 target,
                 span: imp.span,
-            });
-        }
-        for fimp in &prog.from_imports {
-            let target = import_target(&fimp.path, &std_names);
-            resolved.from_imports.push(ResolvedFromImport {
-                target,
-                symbols: fimp.symbols.clone(),
-                span: fimp.span,
             });
         }
 
@@ -524,17 +533,6 @@ fn build(
         }
         crate_rs.push_str("}\n");
     }
-    for fimp in &init_prog.from_imports {
-        let sub_name = fimp.path.last_segment();
-        for sym in &fimp.symbols {
-            if let Some(alias) = &sym.alias {
-                crate_rs.push_str(&format!("pub use {sub_name}::{} as {alias};\n", sym.name));
-            } else {
-                crate_rs.push_str(&format!("pub use {sub_name}::{};\n", sym.name));
-            }
-        }
-    }
-
     let c_lib = if !combined_c.is_empty() {
         compile_c_unit(
             &combined_c,

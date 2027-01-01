@@ -471,7 +471,7 @@ fn migrated_namespaced_api_is_visible_to_docs_tests_and_imports() {
     let p = Project::new("api-stdlib-selection");
     p.write(
         "lib/demo/numbers/__init__.phos",
-        "from .double import double\n",
+        "from .double include double\n",
     );
     p.write("lib/demo/numbers/double.phos", SOURCE);
     p.write(
@@ -567,4 +567,47 @@ fn module_docs_require_one_docs_block_per_module() {
         assert!(!p.invoke("check", &["bad.phos"]).status.success(), "{bad}");
         assert!(!p.invoke("api docs", &[".bad"]).status.success(), "{bad}");
     }
+}
+
+#[test]
+fn nested_includes_keep_public_names_in_search_and_docs() {
+    let p = Project::new("api-nested-includes");
+    p.write(
+        "__init__.phos",
+        "include .api as endpoints\nfrom .api include twice as scale\n",
+    );
+    p.write(
+        "api/__init__.phos",
+        "include .handlers:math as calc
+from .handlers:math include double as twice
+from .calc include double as times_two
+from .handlers:math import double as private_name
+",
+    );
+    p.write("api/handlers/math/__init__.phos", SOURCE);
+    let search = p.invoke("api search", &["--source", "project", "--json"]);
+    assert!(search.status.success(), "{search:?}");
+    let out = String::from_utf8_lossy(&search.stdout);
+    for query in [
+        r#""meinproj":endpoints:calc:double"#,
+        r#""meinproj":endpoints:twice"#,
+        r#""meinproj":endpoints:times_two"#,
+        r#""meinproj":scale"#,
+    ] {
+        assert!(out.contains(&query.replace('"', "\\\"")), "{query}: {out}");
+        let doc = p.invoke("api docs", &[query]);
+        assert!(doc.status.success(), "{query}: {doc:?}");
+        assert!(String::from_utf8_lossy(&doc.stdout).contains("Verdoppelt"));
+        assert_eq!(
+            p.invoke("api docs", &[query, "--errors"]).stdout,
+            b"errors None\n"
+        );
+    }
+    assert!(!out.contains("private_name"));
+    assert!(!out.contains("handlers:math"));
+    assert!(
+        !p.invoke("api docs", &[r#""meinproj":endpoints:private_name"#])
+            .status
+            .success()
+    );
 }
