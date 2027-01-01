@@ -96,7 +96,7 @@ fn resolve_local_candidate(
 pub(super) fn local_module_file(
     base_dir: &Path,
     segments: &[String],
-    ambiguity: impl FnOnce() -> String,
+    ambiguity: impl Fn() -> String,
 ) -> Result<Option<PathBuf>, CompileError> {
     crate::source::module_file(base_dir, segments, ambiguity)
         .map_err(CompileError::Frontend)?
@@ -132,7 +132,11 @@ pub(super) fn resolve_package_import<'a>(
     } else {
         owner
     };
-    if path.root.is_some() && path.segments.is_empty() && !owner.prefix.is_empty() {
+    if path.root.is_some()
+        && path.segments.is_empty()
+        && !owner.prefix.is_empty()
+        && owner.prefix != graph.root.prefix
+    {
         let mod_id = canonical_module_id(
             &owner.entry,
             &owner.manifest.root_dir,
