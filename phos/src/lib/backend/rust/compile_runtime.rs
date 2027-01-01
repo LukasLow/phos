@@ -37,6 +37,12 @@ pub fn runtime_for_context(
     let flags = library_flags(ctx);
     let runtime_src = concat!(
         include_str!("runtime.rs"),
+        "\nmod fraction {\n",
+        include_str!("fraction.rs"),
+        "\n}",
+        "\nmod rational {\n",
+        include_str!("rational.rs"),
+        "\n}",
         "\nmod integer_words {\n",
         include_str!("integer_words.rs"),
         "\n}",
