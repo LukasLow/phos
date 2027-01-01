@@ -1,0 +1,30 @@
+import core:compute
+
+api def count_ones:
+    version "0.1.0"
+    docs:
+        summary "Zählt die gesetzten Bits eines 64-Bit-Werts."
+        example:
+            word U64 := 13
+            print(count_ones(word))
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+    test "Kein oder mehrere gesetzte Bits":
+        empty U64 := 0
+        value U64 := 13
+        assert count_ones(empty) == 0
+        assert count_ones(value) == 3
+
+def count_ones(value U64) -> Int:
+    return compute:popcount(value)
+
+test "Höchstes und niedrigstes Bit":
+    word U64 := 1
+    assert count_ones((word << 63) | word) == 2
+
+test "Alle 64 Bits":
+    high U64 := 1 << 63
+    assert count_ones(high | (high - 1)) == 64

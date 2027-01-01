@@ -9,10 +9,47 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci import affected_files, check_stdlib, matrix, packages, route
-from compiler_tests import partition
+from ci import affected_files, check_stdlib, library_shards, matrix, packages, route, run_library, stdlib_matrix
+from compiler_tests import SLOW_TESTS, partition
 from release import validate
 from local_tests import baseline, changed
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import currentque
+
+
+class AdmissionQueue(unittest.TestCase):
+    def test_only_newest_three_owner_assigned_prs(self):
+        def event(actor, action="labeled", label=currentque.LABEL):
+            return {"event": action, "actor": {"id": actor}, "label": {"name": label}}
+
+        owner = event(currentque.OWNER_ID)
+        history = {6: [owner, event(7, "unlabeled"), event(7)],
+                   5: [event(7), event(7, "unlabeled"), owner, event(7, label="other")],
+                   4: [owner, event(7, "unlabeled")], 3: [owner], 2: [owner]}
+
+        def pages(path, **filters):
+            if path == "issues":
+                self.assertEqual(filters, dict(state="open", labels="stdlib:admission",
+                                               sort="created", direction="desc"))
+                yield {"number": 8}
+                for n in range(7, 0, -1):
+                    yield {"number": n, "title": f"module {n}", "html_url": f"url/{n}",
+                           "pull_request": {}, "draft": n == 5}
+            else:
+                number = int(path.split("/")[1])
+                self.assertNotEqual(number, 1)
+                yield from history.get(number, [])
+
+        with patch.object(currentque, "pages", pages):
+            self.assertEqual([pr["number"] for pr in currentque.current_queue()], [5, 3, 2])
+
+    def test_empty_and_unavailable_are_distinct(self):
+        with patch.object(currentque, "pages", return_value=[]):
+            self.assertEqual(currentque.current_queue(), [])
+        with patch.object(currentque, "pages", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                currentque.current_queue()
 
 
 class CommandLine(unittest.TestCase):
@@ -23,8 +60,9 @@ class CommandLine(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output), BASE_SHA="")
             subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
                            env=env, check=True, capture_output=True)
-            self.assertTrue(output.read_text().startswith("mode=full\ndocs=true\nmatrix="))
-            self.assertTrue(json.loads(output.read_text().split("matrix=")[1])["include"])
+            plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual((plan["mode"], plan["docs"], plan["stdlib"]), ("full", "true", "null"))
+            self.assertTrue(json.loads(plan["matrix"])["include"])
 
 
 class Selection(unittest.TestCase):
@@ -39,6 +77,7 @@ class Selection(unittest.TestCase):
             (["stdlib/format/json/__init__.phos"], ("stdlib", False)),
             (["README.md", "stdlib/web/http/socket.c"], ("stdlib", True)),
             (["phos/tests/api-search.rs"], ("tests", False)),
+            (["phos/tests/api-search.rs", "stdlib/core/compute.phos"], ("tests", False)),
             (["phos/tests/cli-project.rs"], ("full", True)),
             (["phos/tests/codegen-tests.rs"], ("full", True)),
             (["phos/tests/suite.rs"], ("full", True)),
@@ -117,13 +156,38 @@ class Selection(unittest.TestCase):
             root = Path(tmp)
             (root / "web").mkdir()
             (root / "web/__init__.phos").touch()
-            with self.assertRaises(ValueError):
+            (root / "web/helper.phos").touch()
+            self.assertEqual(list(packages(root)), [root / "web"])
+            (root / "web.phos").touch()
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
                 packages(root)
-            (root / "web/__init__.phos").unlink()
-            (root / "web/http").mkdir()
-            (root / "web/http/handler.phos").touch()
-            with self.assertRaises(ValueError):
-                packages(root)
+
+    def test_flat_file_and_folder_share_a_shard_and_consumers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bit = root / "bit.phos"
+            bit.touch()
+            (root / "client.phos").write_text("import bit as flags")
+            (root / "other.phos").write_text("import:\n    client")
+            (root / "unused.phos").touch()
+            expected = [{"lib": name} for name in ("bit", "client", "other")]
+            self.assertEqual(library_shards(root, [bit]), expected)
+            with patch("ci.subprocess.run") as run:
+                run_library(root, {"lib": "bit"}, Path("phos"))
+                self.assertEqual(run.call_count, 2)
+            (root / "bit").mkdir()
+            bit.rename(root / "bit/__init__.phos")
+            (root / "bit/__init__.phos").write_text("from ._internal:value include read")
+            (root / "bit/_internal").mkdir()
+            leaf = root / "bit/_internal/value.phos"
+            leaf.touch()
+            self.assertIn(leaf, packages(root)[root / "bit"])
+            self.assertEqual(library_shards(root, [leaf]), expected)
+            folder = leaf.with_suffix("")
+            folder.mkdir()
+            moved = leaf.rename(folder / "__init__.phos")
+            self.assertIn(moved, packages(root)[root / "bit"])
+            self.assertEqual(library_shards(root, [moved]), expected)
 
 
 class CompilerTests(unittest.TestCase):
@@ -135,8 +199,8 @@ class CompilerTests(unittest.TestCase):
                        PR_ACTION="closed", BASE_SHA="a" * 40)
             subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
                            env=env, check=True, capture_output=True)
-            self.assertEqual(json.loads(output.read_text().split("matrix=")[1]),
-                             matrix("full", True))
+            plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual(json.loads(plan["matrix"]), matrix("full", True))
 
     def test_partition(self):
         names = [f"example::case_{i}" for i in range(401)]
@@ -147,6 +211,27 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(len(parts), 3)
         with self.assertRaises(ValueError):
             partition("", 0, 3)
+
+    def test_expensive_cases_are_distributed(self):
+        ordinary = [f"example::case_{i}" for i in range(14)]
+        names = ordinary + sorted(SLOW_TESTS)
+        listing = "".join(f"{n}: test\n" for n in reversed(names))
+        parts = [partition(listing, i, 3) for i in range(3)]
+        self.assertCountEqual([n for group in parts for n in group], names)
+        self.assertTrue(all(len(set(group) & SLOW_TESTS) == 1 for group in parts))
+        self.assertLessEqual(max(map(len, parts)) - min(map(len, parts)), 1)
+        self.assertEqual(parts, [partition("".join(f"{n}: test\n" for n in names), i, 3)
+                                 for i in range(3)])
+
+        # Removed or newly added tests must not be skipped or manufactured.
+        changed = ordinary + ["new::test"] + sorted(SLOW_TESTS)[:2]
+        listing = "".join(f"{n}: test\n" for n in changed)
+        for count in (1, 2, 3, 4):
+            groups = [partition(listing, i, count) for i in range(count)]
+            self.assertCountEqual([n for group in groups for n in group], changed)
+            self.assertLessEqual(max(map(len, groups)) - min(map(len, groups)), 1)
+        with self.assertRaises(ValueError):
+            partition(listing + "new::test: test\n", 0, 3)
 
     def test_release(self):
         jobs = matrix("full", True)["include"]
@@ -191,6 +276,56 @@ class LocalSelection(unittest.TestCase):
 
 
 class StandardLibraryChecks(unittest.TestCase):
+    def test_matrix_selects_consumers_once_across_libraries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "stdlib"
+            for name, code in {
+                "core/compute/popcount": "",
+                "core/compute/rotate": "",
+                "core/compute/__init__": "from .popcount include popcount",
+                "bit": "import core:compute",
+                "web/http": "from bit import length",
+                "web/path": "",
+                "fs/file": "",
+            }.items():
+                file = root / (name + ".phos")
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(code)
+            edit = root / "core/compute/popcount.phos"
+            cli = Path("phos/src/cli/args/api/search.rs")
+            partial = stdlib_matrix(root, [edit, cli], False)
+            self.assertEqual(partial, {"os": ["ubuntu-latest"], "shard": [
+                {"lib": "bit"},
+                {"lib": "core", "files": ["compute/__init__.phos", "compute/popcount.phos"]},
+                {"lib": "web", "files": ["http.phos"]}]})
+            self.assertIsNone(matrix("stdlib", False))
+            self.assertIsNone(stdlib_matrix(root, [cli], False))
+            self.assertIsNone(stdlib_matrix(root, [Path("README.md")], False))
+            full = stdlib_matrix(root, [edit], True)
+            self.assertEqual(len(full["os"]), 3)
+            self.assertEqual(full["shard"], [{"lib": n} for n in ("bit", "core", "fs", "web")])
+            for paths in ([], [root / "old/deleted.phos"], [Path("phos/src/lib/_rust.rs")],
+                          [Path(".github/ci.py"), edit]):
+                self.assertEqual(stdlib_matrix(root, paths, False)["shard"], full["shard"])
+
+    def test_worker_reuses_cli_and_rejects_empty_or_foreign_targets(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
+            root = Path(tmp)
+            (root / "web").mkdir()
+            for name in ("http", "path"):
+                (root / f"web/{name}.phos").write_text('test "public":\n    assert true\n')
+            binary = Path("download/phos")
+            run_library(root, {"lib": "web", "files": ["http.phos"]}, binary)
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertTrue(all(c[0] == binary for c in commands))
+            self.assertEqual([(c[1], c[-1]) for c in commands],
+                             [(c, p) for p in ("dev", "prod") for c in ("build", "test")])
+            self.assertTrue(all(c[2] == root / "web/http.phos" for c in commands if c[1] == "test"))
+            for shard in ({"lib": "unknown"}, {"lib": "web", "files": []},
+                          {"lib": "web", "files": ["../net/ip.phos"]}):
+                with self.assertRaises(ValueError):
+                    run_library(root, shard, binary)
+
     def test_one_build_and_each_library_owns_its_tests(self):
         with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
             root = Path(tmp)

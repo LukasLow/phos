@@ -1,0 +1,3 @@
+kind: Changed
+body: Distribute expensive compiler integration tests across Linux CI shards for more balanced test runs.
+time: 2027-01-01T21:06:12.553342093+01:00

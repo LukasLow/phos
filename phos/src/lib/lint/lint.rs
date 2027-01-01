@@ -422,17 +422,11 @@ fn std_names() -> Result<HashSet<String>, String> {
         }
         return Ok(crate::stdlib_loader::available_std_packages(&root));
     }
-    Ok(crate::embedded_stdlib::bundled_files()
-        .iter()
-        .filter_map(|(path, _)| {
-            if let Some(id) = crate::source::stdlib_file_id(Path::new(path)) {
-                return Some(id);
-            }
-            let base = path.strip_suffix("/__init__.phos")?;
-            // A first-level folder is a namespace.
-            (base.contains('/')).then(|| base.replace('/', "__"))
-        })
-        .collect())
+    Ok(crate::stdlib_loader::package_ids(
+        crate::embedded_stdlib::bundled_files()
+            .iter()
+            .map(|(path, _)| Path::new(path)),
+    ))
 }
 
 fn range(source: &str, span: Span) -> Option<(usize, usize)> {

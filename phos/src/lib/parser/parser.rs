@@ -156,47 +156,20 @@ impl<'a> Parser<'a> {
 
         self.skip_newlines();
         while !self.check(&TokenKind::Eof) {
-            if self.word("contract") && matches!(self.peek_n(1).kind, TokenKind::Ident(_)) {
-                self.bump();
-                let (name, span) = self.expect_ident("Contract-Name")?;
-                if matches!(name.as_str(), "Ord" | "Clone")
-                    || !name.starts_with(char::is_uppercase)
-                    || contracts.contains_key(&name)
-                {
-                    return Err(PhosError::new(
-                        self.file,
-                        span,
-                        format!("Ungültiger oder bereits belegter Contract `{name}`."),
-                    ));
-                }
-                self.expect(&TokenKind::Colon, "`:`")?;
-                self.skip_newlines();
-                self.expect(&TokenKind::Indent, "eingerückte Methodensignaturen")?;
-                let mut methods: Vec<FnDecl> = Vec::new();
-                self.skip_newlines();
-                while !self.eat(&TokenKind::Dedent) {
-                    let method = self.parse_fn(true)?;
-                    if !method.has_self()
-                        || method.params.iter().skip(1).any(|p| p.is_self)
-                        || method.receiver.is_some()
-                        || method.foreign.is_some()
-                        || !method.generics.is_empty()
-                        || methods.iter().any(|m| m.name == method.name)
-                        || !matches!(
-                            method.params[0].attach,
-                            None | Some(AttachKind::Read | AttachKind::Mut)
-                        )
-                    {
-                        return Err(PhosError::new(
-                            self.file,
-                            method.span,
-                            "Erwartet eindeutige Contract-Methode mit self oder self!mut",
-                        ));
-                    }
-                    methods.push(method);
-                    self.skip_newlines();
-                }
-                contracts.insert(name, methods);
+            if self.word("contract")
+                && let TokenKind::Ident(name) = &self.peek_n(1).kind
+            {
+                return Err(PhosError::new(
+                    self.file,
+                    self.peek().span,
+                    format!("Veraltete Contract-Deklaration. Verwende `type {name} contract:`."),
+                )
+                .with_hint("Schreibe die Signaturen ohne `def` in einen `has:`-Block."));
+            }
+            if self.check(&TokenKind::Type)
+                && matches!(&self.peek_n(2).kind, TokenKind::Ident(kind) if kind == "contract")
+            {
+                self.parse_contract(&mut contracts)?;
                 self.skip_newlines();
                 continue;
             }

@@ -22,15 +22,17 @@ Ein zweiter Typ mit derselben Methode funktioniert ohne Registrierung.
 ## Eine Anforderung benennen
 
 ```phos
-contract Printable:
-    def display(self) -> Str
+type Printable contract:
+    has:
+        display(self) -> Str
 
 def label[Item Printable](value Item) -> Str:
     return value.display()
 ```
 
-Ersetze im ersten Beispiel die Funktion durch diesen Block. Das Ergebnis
-bleibt gleich. Ein Contract verlangt jede aufgeführte Methode, selbst wenn
+Ersetze im ersten Beispiel die Funktion `label` durch diesen Block.
+Unter `has:` steht nur die geforderte Signatur. Den Code liefert
+`def User.display`. Ein Contract verlangt jede aufgeführte Methode, selbst wenn
 der aktuelle Funktionskörper nur eine davon verwendet. Weitere Anforderungen
 aus dem Funktionskörper kommen hinzu. `api` dokumentiert und prüft separat
 die öffentliche Signatur und bleibt optional.
@@ -53,8 +55,9 @@ Parametern desselben Typs. Für Zahlen gelten die Rechenregeln von Phos.
 Rückgabetypen ergeben sich zum Beispiel aus `return`, einer typisierten
 Bindung oder einer Bedingung. Für komplexere Argumente und Zwischenergebnisse
 kann ein benannter Contract die Methodensignatur festlegen. Methoden auf
-Elementen in `List[Item]`, generische Methoden in Contracts, geliehene
-Methodenrückgaben und dynamische Contract-Werte sind noch offen.
+Elementen in `List[Item]`, generische Methoden in Contracts und dynamische
+Contract-Werte sind noch offen. Explizite Signaturen können mit `!read` oder
+`!mut` aus dem Empfänger ausleihen.
 
 Bei einem Aufruf mit `?` bestimmt die typisierte Bindung den Erfolgstyp
 und die umgebende Funktion den Fehlertyp. In einer Funktion mit Rückgabe
