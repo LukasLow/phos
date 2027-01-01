@@ -8,7 +8,7 @@ bei einer Transportumleitung Teil der Identität. Der volle Commit aus
 ## Umfang
 
 Git fordert den Commit mit `--depth=1 --filter=blob:none` an. Phos liest
-`phos.workspace.toml` aus diesem Commit, lädt die Inhalte des gewählten
+`phos.repo.toml` aus diesem Commit, lädt die Inhalte des gewählten
 Ordners gebündelt und legt eine lokale Zuordnung für den Einstieg an.
 Einzeldateien verwenden ihren Ordner. Ist die Repository-Wurzel selbst
 der Paketordner, umfasst das Paket den gesamten Baum. Server ohne
@@ -18,9 +18,11 @@ Erst die lokale `phos.toml` bestimmt die weiteren Downloads.
 `current` nutzt dieselbe Quelle und den Commit des Elternpakets.
 Die Ordner heißen `<Paket>@current/<Commit>` für Workspace-Mitglieder
 und `<Paket>@commit/<Commit>` für explizite Hashes.
-Der bisherige
-Store unter `cache/packages` bleibt als schreibgeschützte Ausweichquelle
-für exakte Pins erhalten.
+Der Store unter `cache/packages` bleibt als schreibgeschützte Ausweichquelle
+für exakte Pins erhalten. Fehlt `phos.repo.toml`, kann Phos ältere Git-,
+Cache- und Vendor-Stände mit `phos.workspace.toml` oder `phos.mod.toml`
+lesen. Bei `phos.mod.toml` werden registrierte Geschwisterpfade wie
+`../net_ip` aus demselben Commit separat nachgeladen.
 
 ## Lebensdauer
 

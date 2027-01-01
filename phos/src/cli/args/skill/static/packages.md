@@ -78,7 +78,7 @@ Mit `phos mod update database` aktualisierst du einen vorhandenen Git-Eintrag
 Hauptversion sein. Prüfe die Änderungen vor der Übernahme.
 
 Für das Beispiel gibt der Git-Tag `database@v0.5.0` den Stand vor.
-Im Repository-Stamm ordnet `phos.workspace.toml` die veröffentlichten Paketnamen
+Im Repository-Stamm ordnet `phos.repo.toml` die veröffentlichten Paketnamen
 relativen Pfaden zu.
 
 ```toml

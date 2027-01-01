@@ -205,11 +205,11 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         entries.insert(Path::new(path), meta);
     }
     let index = Path::new(workspace::INDEX);
-    let source_index = if entries.contains_key(index) {
-        index
-    } else {
-        Path::new(workspace::LEGACY_INDEX)
-    };
+    let source_index = workspace::SNAPSHOT_INDICES
+        .into_iter()
+        .map(Path::new)
+        .find(|path| entries.contains_key(path))
+        .ok_or("phos.repo.toml fehlt im Git-Baum")?;
     let blob = |meta: &str| -> Result<String> {
         Ok(meta
             .strip_prefix("100644 blob ")
@@ -217,11 +217,7 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
             .ok_or("Symlinks und Submodule sind nicht erlaubt")?
             .to_owned())
     };
-    let oid = blob(
-        entries
-            .get(source_index)
-            .ok_or("phos.workspace.toml fehlt im Git-Baum")?,
-    )?;
+    let oid = blob(entries[source_index])?;
     let data = git(repo, &["cat-file", "blob", &oid])?;
     let target: PathBuf = Path::new(&manifest::mapping(std::str::from_utf8(&data)?, name)?)
         .components()
@@ -275,8 +271,21 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     if entry.contains(['"', '\\']) {
         return Err("Ungültige Paketdatei".into());
     }
-    let mapping = format!("{name} = \"{entry}\"\n");
-    fs::File::create_new(tree.join(index))?.write_all(mapping.as_bytes())?;
+    // A legacy manifest can reference registered siblings by relative path.
+    // Preserve its original coordinates, but still fetch only this directory.
+    let legacy = source_index == Path::new(workspace::LEGACY);
+    let mapping = if legacy {
+        data
+    } else {
+        format!("{name} = \"{entry}\"\n").into_bytes()
+    };
+    let output_index = if legacy { source_index } else { index };
+    fs::File::create_new(tree.join(output_index))?.write_all(&mapping)?;
+    let tree = if legacy {
+        tree.join(root)
+    } else {
+        tree.to_owned()
+    };
     let mut bytes = mapping.len() as u64;
     for (relative, oid) in files {
         let dest = tree.join(relative);
@@ -285,6 +294,6 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         fs::File::create_new(dest)?.write_all(&data)?;
         bytes += data.len() as u64;
     }
-    super::package_entry(&tree.join(entry))?;
+    super::package_entry(&workspace::program_entry(tree.join(entry))?)?;
     Ok(bytes)
 }

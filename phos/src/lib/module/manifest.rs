@@ -24,10 +24,10 @@ pub(super) fn members(text: &str) -> Result<BTreeMap<&str, &str>> {
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
     {
         let (key, value) = pair(line)?;
-        let path = string_value(value).ok_or("Ungültige phos.workspace.toml")?;
+        let path = string_value(value).ok_or("Ungültige phos.repo.toml")?;
         if !super::safe_path(path) || entries.insert(key, path).is_some() {
             return Err(
-                format!("Unsicherer oder doppelter Eintrag {key} in phos.workspace.toml").into(),
+                format!("Unsicherer oder doppelter Eintrag {key} in phos.repo.toml").into(),
             );
         }
     }
@@ -37,7 +37,7 @@ pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
     members(text)?
         .get(name)
         .map(|p| p.to_string())
-        .ok_or_else(|| format!("{name} fehlt in phos.workspace.toml").into())
+        .ok_or_else(|| format!("{name} fehlt in phos.repo.toml").into())
 }
 
 pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {

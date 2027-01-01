@@ -117,8 +117,11 @@ db = { path = "../database" }
 ```
 
 Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
-beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.workspace.toml`
+beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.repo.toml`
 im Repository-Stamm die Zuordnung von Paketnamen zu relativen Pfaden.
+Für einen registrierten Ordner verwenden `run` und `mod install` eine
+vorhandene `main.phos`. Der Import eines Ordners erfordert weiterhin
+`__init__.phos`. Dies gilt für lokale und heruntergeladene Pakete.
 Der Paketname und die Version bilden den Tag, beispielsweise
 `database@v0.5.0`.
 

@@ -20,6 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub use vendor::vendor;
+pub(crate) use workspace::local as local_member;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn safe_path(s: &str) -> bool {
@@ -232,11 +233,22 @@ impl<'a> Resolver<'a> {
         Ok(req)
     }
     fn fetch(&mut self, r: &Request, current: Option<&str>) -> Result<Package> {
-        let spec = r.to_string();
         let key = (r.clone(), current.map(str::to_owned));
         if let Some((_, pkg)) = self.downloads.get(&key) {
             return Ok(pkg.clone());
         }
+        let (sha, pkg) = self.load_snapshot(r, current, false)?;
+        self.downloads.insert(key, (sha, pkg.clone()));
+        Ok(pkg)
+    }
+
+    fn load_snapshot(
+        &self,
+        r: &Request,
+        current: Option<&str>,
+        program: bool,
+    ) -> Result<(String, Package)> {
+        let spec = r.to_string();
         let pin = current.or_else(|| {
             if git::valid_sha(&r.version) {
                 Some(r.version.as_str())
@@ -261,19 +273,20 @@ impl<'a> Resolver<'a> {
         } else {
             git::snapshot(self.cache, r, pin, self.offline)?
         };
-        let mut index = repo.join(workspace::INDEX);
-        if !index.try_exists()? {
-            index = repo.join(workspace::LEGACY_INDEX);
-        }
-        let path = manifest::mapping(&fs::read_to_string(index)?, r.name())?;
+        let index = workspace::snapshot_index(&repo)?;
+        let target = repo.join(manifest::mapping(&fs::read_to_string(index)?, r.name())?);
+        let target = if program {
+            workspace::program_entry(target)?
+        } else {
+            target
+        };
         let origin = GitOrigin {
             spec: spec.clone(),
             commit: sha.clone(),
         };
-        let mut pkg = Package::load(repo.join(path), Some(repo), &spec, Some(origin))?;
+        let mut pkg = Package::load(target, Some(repo), &spec, Some(origin))?;
         pkg.lease = lease;
-        self.downloads.insert(key, (sha, pkg.clone()));
-        Ok(pkg)
+        Ok((sha, pkg))
     }
     // Rebuild edges after promotions so dependencies of superseded versions disappear.
     fn resolve(&mut self, root: Package, source: &str) -> Result<Graph> {
@@ -296,14 +309,26 @@ impl<'a> Resolver<'a> {
                     String::new()
                 };
                 for (alias, dep) in manifest::dependencies(&text)? {
+                    let legacy = if let Dependency::Path(path) = &dep {
+                        workspace::legacy_sibling(&owner, path)?
+                    } else {
+                        None
+                    };
+                    let dep = if legacy.is_some() {
+                        Dependency::Current
+                    } else {
+                        dep
+                    };
                     let package = match dep {
                         Dependency::Current => {
                             if let Some(origin) = &owner.git_origin {
                                 let (source, _) =
                                     origin.spec.split_once('#').ok_or("Git-Quelle fehlt")?;
-                                let id = format!("{source}#{alias}");
+                                let member = legacy.as_ref().unwrap_or(&alias);
+                                let id = format!("{source}#{member}");
                                 let sha = &origin.commit;
                                 if self.locked
+                                    && legacy.is_none()
                                     && !self
                                         .lock
                                         .current
@@ -567,7 +592,7 @@ pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
     }
     let mut resolver = Resolver::new(cache, Lock::default());
     let req = resolver.exact(Request::from_cli(cache, spec)?)?;
-    let root = resolver.fetch(&req, None)?;
+    let (_, root) = resolver.load_snapshot(&req, None, true)?;
     resolver.lock = Lock::read(&root.manifest.root_dir)?;
     let source = if root.manifest.manifest_path.exists() {
         fs::read_to_string(&root.manifest.manifest_path)?

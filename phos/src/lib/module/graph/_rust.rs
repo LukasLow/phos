@@ -57,6 +57,17 @@ impl Package {
     fn external(&self, name: &str, context: Option<&String>) -> Module {
         let root = &self.manifest.root_dir;
         let dep = self.deps.get(name).cloned().unwrap_or_default();
+        if dep.repo == "current"
+            && context.is_none()
+            && let Ok(member) = crate::packages::local_member(root, name)
+        {
+            return Module::File {
+                root: member.manifest.root_dir,
+                file: member.entry.clone(),
+                entry: Some(member.entry),
+                context: None,
+            };
+        }
         if !dep.path.is_empty() {
             let target = root.join(&dep.path);
             if let Ok(target) = target.canonicalize()
@@ -74,7 +85,7 @@ impl Package {
         }
         // A declared repo and version identify the same unavailable package
         // across manifests. Bare or missing path mappings stay owner-scoped.
-        if dep.path.is_empty() && !dep.repo.is_empty() {
+        if dep.path.is_empty() && !dep.repo.is_empty() && dep.repo != "current" {
             return Module::Remote {
                 repo: dep.repo,
                 version: dep.version,
