@@ -79,6 +79,8 @@ pub(super) fn file_exports(
                 "Modul-Include in {display} erwartet einen relativen Pfad mit einem Punkt und einen Namen außer main"
             ));
         }
+        // A consumer may resolve this route without ever compiling the router.
+        super::check_internal(&imp.path.segments, root, Some(root))?;
         if names.contains(&name) {
             return Err(format!("Mehrdeutiger Name {name} in {display}"));
         }
@@ -117,12 +119,42 @@ pub(crate) fn expand_reexports(
     program: &mut crate::ast::Program,
     file: &Path,
     project: &Path,
+    project_name: &str,
     lookup: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<(), String> {
+    // The compiler and mod graph both expand active imports here.
+    let check = |path: &crate::ast::ModulePath| -> Result<(), String> {
+        if path.is_bare() || !path.segments.iter().any(|part| part == "_internal") {
+            return Ok(());
+        }
+        let base = if path.root.is_some() {
+            project
+        } else {
+            let Some(base) = file.ancestors().nth(path.relative_dots) else {
+                return Err(format!(
+                    "Import verlässt das Projekt: {}",
+                    path.display_str()
+                ));
+            };
+            base
+        };
+        let caller = if path
+            .root
+            .as_deref()
+            .is_some_and(|name| name != project_name)
+        {
+            None
+        } else {
+            file.parent()
+        };
+        super::check_internal(&path.segments, base, caller)
+            .map_err(|error| format!("{}:{}: {error}", file.display(), path.span.line))
+    };
     if program.imports.iter().any(|imp| imp.exported) {
         file_exports(file)?;
     }
     for decl in &mut program.from_imports {
+        check(&decl.path)?;
         let base = if let Some(name) = &decl.path.root {
             let Some(root) = lookup(name) else { continue };
             root
@@ -173,5 +205,8 @@ pub(crate) fn expand_reexports(
         });
     }
     program.from_imports.retain(|decl| !decl.symbols.is_empty());
+    for imp in &program.imports {
+        check(&imp.path)?;
+    }
     Ok(())
 }

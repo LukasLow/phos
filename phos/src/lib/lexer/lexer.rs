@@ -355,13 +355,13 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                         span,
                     });
                 } else {
-                    let val: u128 = text.parse().map_err(|_| {
-                        PhosError::new(file, span, format!("Ungültige Ganzzahl `{text}`."))
-                    })?;
-                    tokens.push(Token {
-                        kind: TokenKind::Int(val),
-                        span,
-                    });
+                    let kind = match text.parse::<u128>() {
+                        Ok(val) => TokenKind::Int(val),
+                        // The scanner already guarantees decimal digits. The target
+                        // type determines whether there is an upper bound.
+                        Err(_) => TokenKind::WideDecimal(text.trim_start_matches('0').to_owned()),
+                    };
+                    tokens.push(Token { kind, span });
                 }
                 continue;
             }

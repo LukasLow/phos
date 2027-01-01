@@ -28,7 +28,6 @@ fn header(mut text: &str) -> Option<(&'static str, String, bool)> {
     }
     let kind = match keyword.as_str() {
         "enum" | "struct" | "type" if !api => "type",
-        "contract" if !api => "contract",
         "fn" | "def" => "def",
         "templ" => "templ",
         "const" if !api => return Some(("const", ident(&mut text)?, false)),
@@ -53,6 +52,13 @@ fn header(mut text: &str) -> Option<(&'static str, String, bool)> {
         }
     }
     let mut name = ident(&mut text)?;
+    if keyword == "type"
+        && text
+            .strip_prefix("contract")
+            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    {
+        return Some(("contract", name, false));
+    }
     if kind == "def"
         && let Some(rest) = text.strip_prefix('.')
     {
@@ -130,6 +136,7 @@ pub(in super::super) fn scan(
     let mut found = BTreeMap::new();
     let mut receiver = None;
     let mut body_indent = None;
+    let mut has_indent = None;
     // Keep the tolerant header scan for unfinished code.
     let contracts: BTreeMap<_, _> = apis.iter().map(|api| (api.span.line, api)).collect();
     let mut lines = data.lines().zip(phos::api::code_lines(data));
@@ -144,19 +151,41 @@ pub(in super::super) fn scan(
         if indent == 0 {
             receiver = None;
             body_indent = None;
-        } else if receiver.is_none() || *body_indent.get_or_insert(indent) != indent {
+            has_indent = None;
+        } else if let Some((_, "contract")) = receiver {
+            // Keep Contract.method searchable even without a def keyword.
+            if has_indent.is_none_or(|level| indent <= level) {
+                has_indent = text
+                    .strip_prefix("has")
+                    .filter(|tail| tail.trim_start().starts_with(':'))
+                    .map(|_| indent);
+                body_indent = None;
+                continue;
+            }
+        } else if receiver.is_none() {
             continue;
         }
-        let Some((kind, mut name, api)) = header(text) else {
+        if indent > 0 && *body_indent.get_or_insert(indent) != indent {
+            continue;
+        }
+        let entry = if has_indent.is_some() {
+            let mut rest = text;
+            ident(&mut rest)
+                .filter(|_| rest.starts_with('('))
+                .map(|name| ("def", name, false))
+        } else {
+            header(text)
+        };
+        let Some((kind, mut name, api)) = entry else {
             continue;
         };
-        if let Some(owner) = &receiver {
+        if let Some((owner, _)) = &receiver {
             if kind != "def" || name.contains('.') {
                 continue;
             }
             name = format!("{owner}.{name}");
         } else if matches!(kind, "type" | "contract") {
-            receiver = Some(name.clone());
+            receiver = Some((name.clone(), kind));
         }
         let description = if let Some(contract) = contracts.get(&line) {
             if contract.removed.is_some() {
