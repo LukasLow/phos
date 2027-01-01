@@ -1853,8 +1853,14 @@ fn affected_tests_discover_hidden_test_tree_and_fallback_for_public_include() {
         ".tests/check.phos",
         "from ..helper import number\ntest \"affected\":\n    assert number() == 1\n",
     );
-    p.write(".tests/other.phos", "test \"unrelated\":\n    assert true\n");
-    p.write(".dev/ignored.phos", "test \"not selected\":\n    assert false\n");
+    p.write(
+        ".tests/other.phos",
+        "test \"unrelated\":\n    assert true\n",
+    );
+    p.write(
+        ".dev/ignored.phos",
+        "test \"not selected\":\n    assert false\n",
+    );
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .current_dir(&p.0)
@@ -1932,13 +1938,19 @@ fn affected_tests_fallback_when_a_historical_public_route_disappears() {
     // entry. Both paths can point to an existing target module depending
     // on whether the public alias is present.
     p.write("alternate/__init__.phos", "# alternate folder entry\n");
-    p.write("alternate/target.phos", "def value() -> Int:\n    return 1\n");
+    p.write(
+        "alternate/target.phos",
+        "def value() -> Int:\n    return 1\n",
+    );
     p.write("exposed/target.phos", "def value() -> Int:\n    return 2\n");
     p.write(
         ".tests/check.phos",
         "import ..exposed:target\ntest \"routed\":\n    assert target:value() == 2\n",
     );
-    p.write(".tests/other.phos", "test \"unrelated\":\n    assert true\n");
+    p.write(
+        ".tests/other.phos",
+        "test \"unrelated\":\n    assert true\n",
+    );
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .current_dir(&p.0)
