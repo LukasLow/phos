@@ -3960,7 +3960,7 @@ mod shared_type_deps_tests {
         let origin = check_module("source", &base, file, &HashMap::new(), &names)
             .unwrap()
             .type_info;
-        let facade = program("from .source import Meter as Distance\n");
+        let facade = program("from .source include Meter as Distance\n");
         let mut owned = HashMap::from([("source".into(), origin)]);
         let reexport = check_module("facade", &facade, file, &owned, &names)
             .unwrap()

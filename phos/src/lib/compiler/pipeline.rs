@@ -30,7 +30,7 @@ use crate::types_check::ModuleTypeInfo;
 
 #[path = "artifact_output.rs"]
 mod artifact_output;
-#[path = "../module/graph/graph.rs"]
+#[path = "../module/graph/_rust.rs"]
 pub mod graph;
 #[path = "04-imports/target.rs"]
 mod module_target;

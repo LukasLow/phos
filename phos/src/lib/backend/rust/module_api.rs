@@ -30,6 +30,8 @@ pub struct ModuleApi {
     // A qualified field can itself be a receiver or a match scrutinee.
     // Share the declaring APIs across re-export paths, including diamonds.
     dependencies: HashMap<String, Arc<ModuleApi>>,
+    // Private aliases may appear in public signatures without being addressable by callers.
+    pub(crate) private_types: HashMap<String, (String, String)>,
     pub fn_params: HashMap<String, Vec<ParamPass>>,
     pub fn_generics: HashMap<String, Vec<String>>,
     pub fn_param_types: HashMap<String, Vec<Option<TypeExpr>>>,
@@ -238,6 +240,40 @@ impl ModuleApi {
         type_info: &ModuleTypeInfo,
         dep_type_infos: TypeDeps<'_>,
     ) -> Self {
+        Self::build(program, external_apis, type_info, dep_type_infos, false)
+    }
+
+    /// The API visible across module boundaries excludes local import bindings.
+    pub(crate) fn exported_with_deps(
+        program: &Program,
+        external_apis: &HashMap<String, ModuleApi>,
+        type_info: &ModuleTypeInfo,
+        dep_type_infos: &HashMap<String, ModuleTypeInfo>,
+    ) -> Self {
+        Self::exported_with_shared_deps(
+            program,
+            external_apis,
+            type_info,
+            TypeDeps::Owned(dep_type_infos),
+        )
+    }
+
+    pub(crate) fn exported_with_shared_deps(
+        program: &Program,
+        external_apis: &HashMap<String, ModuleApi>,
+        type_info: &ModuleTypeInfo,
+        dep_type_infos: TypeDeps<'_>,
+    ) -> Self {
+        Self::build(program, external_apis, type_info, dep_type_infos, true)
+    }
+
+    fn build(
+        program: &Program,
+        external_apis: &HashMap<String, ModuleApi>,
+        type_info: &ModuleTypeInfo,
+        dep_type_infos: TypeDeps<'_>,
+        public_only: bool,
+    ) -> Self {
         let drop_types = crate::copyability::collect_drop_types(program);
         let mut api = Self {
             contracts: program.contracts.clone(),
@@ -256,6 +292,21 @@ impl ModuleApi {
             let mod_name = program.symbol_module(imp);
             if let Some(dep) = external_apis.get(mod_name) {
                 for sym in &imp.symbols {
+                    if public_only && !imp.exported {
+                        // Local definitions can depend on these summaries and constants.
+                        // Remove the bindings once the definitions have been evaluated.
+                        let local = sym.local_name();
+                        if let Some(summary) = dep.equality.get(&sym.name) {
+                            api.equality.insert(local.to_owned(), summary.clone());
+                        }
+                        if let Some(ty) = dep.const_types.get(&sym.name) {
+                            api.const_types.insert(local.to_owned(), ty.clone());
+                        }
+                        if let Some(value) = dep.const_str_values.get(&sym.name) {
+                            api.const_str_values.insert(local.to_owned(), value.clone());
+                        }
+                        continue;
+                    }
                     api.import_symbol(dep, &sym.name, sym.local_name(), Some(mod_name));
                     // A symbol alias loses its module prefix at the use site.
                     // Resolve its field types while their origin is still known.
@@ -495,6 +546,21 @@ impl ModuleApi {
             }
         }
         api.collect_equality(program);
+        if public_only {
+            for imp in program.from_imports.iter().filter(|i| !i.exported) {
+                for sym in &imp.symbols {
+                    let local = sym.local_name();
+                    if let Some(origin) = api.type_info.imported_symbols.remove(local)
+                        && api.copy_summaries.remove(local).is_some()
+                    {
+                        api.private_types.insert(local.to_owned(), origin);
+                    }
+                    api.equality.remove(local);
+                    api.const_types.remove(local);
+                    api.const_str_values.remove(local);
+                }
+            }
+        }
         api
     }
     pub fn import_reexport(&mut self, sub_api: &ModuleApi, symbol: &str) {

@@ -141,7 +141,7 @@ pub(super) fn build_all_apis(
             m.fingerprint.module_head_hash =
                 hash_hex(&[m.fingerprint.module_head_hash.as_bytes(), shape.as_bytes()]);
         }
-        let mut api = ModuleApi::from_program_with_shared_deps(
+        let mut api = ModuleApi::exported_with_shared_deps(
             &m.program,
             &visible,
             &checked.type_info,
@@ -150,7 +150,7 @@ pub(super) fn build_all_apis(
         api.units = units.units;
         api.fn_params.remove("main");
         let target = ResolvedTarget::Local(m.name.clone());
-        infos.insert(target.clone(), Arc::new(checked.type_info));
+        infos.insert(target.clone(), Arc::new(api.type_info.clone()));
         apis.insert(target, api);
     }
     Ok(apis)

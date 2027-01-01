@@ -153,6 +153,7 @@ pub struct ResolvedModuleImport {
 
 #[derive(Debug, Clone)]
 pub struct ResolvedFromImport {
+    pub exported: bool,
     pub target: ResolvedTarget,
     pub symbols: Vec<ImportedSymbol>,
     pub span: Span,
@@ -419,6 +420,10 @@ impl Codegen {
                     .entry(program.symbol_module(ast_imp).to_string())
                     .or_insert_with(|| api.clone());
                 for sym in &imp.symbols {
+                    self.type_info.imported_symbols.insert(
+                        sym.local_name().to_owned(),
+                        (program.symbol_module(ast_imp).to_owned(), sym.name.clone()),
+                    );
                     if api.copy_types.contains(&sym.name) {
                         self.type_info
                             .copy_types
@@ -1115,8 +1120,8 @@ impl Codegen {
                     }
                 }
 
-                let vis = if is_lib { "pub " } else { "" };
                 for fimp in &resolved.from_imports {
+                    let vis = if is_lib && fimp.exported { "pub " } else { "" };
                     if let Some(hmod) = fimp.target.hmod_ident() {
                         for sym in &fimp.symbols {
                             if let Some(alias) = &sym.alias {
@@ -1147,17 +1152,18 @@ impl Codegen {
                     }
                 }
                 for fimp in &resolved.from_imports {
+                    let vis = if fimp.exported { "pub " } else { "" };
                     if let Some(hmod) = fimp.target.hmod_ident() {
                         for sym in &fimp.symbols {
                             if let Some(alias) = &sym.alias {
                                 self.emit_line(
                                     sym.span,
-                                    &format!("pub use super::{hmod}::{} as {alias};", sym.name),
+                                    &format!("{vis}use super::{hmod}::{} as {alias};", sym.name),
                                 );
                             } else {
                                 self.emit_line(
                                     sym.span,
-                                    &format!("pub use super::{hmod}::{};", sym.name),
+                                    &format!("{vis}use super::{hmod}::{};", sym.name),
                                 );
                             }
                         }
@@ -1165,7 +1171,6 @@ impl Codegen {
                 }
             }
             EmitKind::ProdEntry { is_lib } => {
-                let vis = if is_lib { "pub " } else { "" };
                 for imp in &resolved.modules {
                     if let Some(hmod) = imp.target.hmod_ident() {
                         let prefix = match &imp.target {
@@ -1179,6 +1184,7 @@ impl Codegen {
                     }
                 }
                 for fimp in &resolved.from_imports {
+                    let vis = if is_lib && fimp.exported { "pub " } else { "" };
                     if let Some(hmod) = fimp.target.hmod_ident() {
                         let prefix = match &fimp.target {
                             ResolvedTarget::Local(_) => "self::",
@@ -1245,19 +1251,25 @@ impl Codegen {
                     }
                 }
                 for fimp in &resolved.from_imports {
+                    let vis = if fimp.exported { "pub " } else { "" };
                     let base = match &fimp.target {
                         ResolvedTarget::Core => continue,
                         ResolvedTarget::Std(pkg) => format!("__hmod_std_{pkg}"),
+                        ResolvedTarget::Local(sub)
+                            if matches!(self.emit_kind, EmitKind::StdRoot) =>
+                        {
+                            format!("self::{sub}")
+                        }
                         ResolvedTarget::Local(sub) => format!("super::{sub}"),
                     };
                     for sym in &fimp.symbols {
                         if let Some(alias) = &sym.alias {
                             self.emit_line(
                                 sym.span,
-                                &format!("pub use {base}::{} as {alias};", sym.name),
+                                &format!("{vis}use {base}::{} as {alias};", sym.name),
                             );
                         } else {
-                            self.emit_line(sym.span, &format!("pub use {base}::{};", sym.name));
+                            self.emit_line(sym.span, &format!("{vis}use {base}::{};", sym.name));
                         }
                     }
                 }
@@ -1330,6 +1342,7 @@ impl Codegen {
                 let module = match self.emit_kind {
                     EmitKind::InlineModule => format!("super::__hmod_local_{id}"),
                     EmitKind::StdSubmodule => format!("super::{id}"),
+                    EmitKind::StdRoot => id.clone(),
                     _ => format!("__hmod_local_{id}"),
                 };
                 ext_sources.insert(module);
