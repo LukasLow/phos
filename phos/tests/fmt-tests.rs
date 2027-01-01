@@ -118,7 +118,7 @@ fn cli_rejects_invalid_targets_and_flags() {
         &["sub"],
         &["phos.toml"],
         &["missing.phos"],
-        &["a.phos", "b.phos"],
+        &["a.phos", "./a.phos"],
         &["--unknown", "a.phos"],
         &["--check", "--check", "a.phos"],
         &["--help", "a.phos"],
@@ -420,4 +420,81 @@ fn import_origins_keep_quotes_and_colons() {
         "import:\n  math:si\n  \"database\":client as db\n  .local\nfrom \"app\":api import read as load\n",
         "import:\n    math:si\n    \"database\":client as db\n    .local\nfrom \"app\":api import read as load\n",
     );
+}
+
+#[test]
+fn cli_multiple_explicit_files_in_argument_order() {
+    let p = Project::new("fmt-multiple");
+    let source = "display := if ready:\n    title\nelse:\n    fallback\n";
+    let expected = format_source(source);
+    assert_ne!(source, expected);
+    p.write("a.phos", source);
+    p.write("z.phos", source);
+    p.write("unchanged.phos", "x := 1\n");
+    let args = ["z.phos", "unchanged.phos", "a.phos"];
+    let check = p.invoke("fmt", &["z.phos", "--check", "unchanged.phos", "a.phos"]);
+    assert_eq!(check.status.code(), Some(1), "{check:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&check.stdout),
+        "z.phos: Formatierung weicht ab\na.phos: Formatierung weicht ab\n"
+    );
+    for name in ["a.phos", "z.phos"] {
+        assert_eq!(fs::read_to_string(p.0.join(name)).unwrap(), source);
+    }
+    for _ in 0..2 {
+        assert!(p.invoke("fmt", &args).status.success());
+        for name in ["a.phos", "z.phos"] {
+            assert_eq!(fs::read_to_string(p.0.join(name)).unwrap(), expected);
+        }
+        assert_eq!(
+            fs::read_to_string(p.0.join("unchanged.phos")).unwrap(),
+            "x := 1\n"
+        );
+    }
+    let check = p.invoke("fmt", &["--check", "z.phos", "unchanged.phos", "a.phos"]);
+    assert!(check.status.success());
+    assert!(check.stdout.is_empty());
+}
+
+#[test]
+fn cli_multiple_preflight_failure_leaves_all_files_unchanged() {
+    let p = Project::new("fmt-preflight");
+    let source = "display := if ready:\n    title\nelse:\n    fallback\n";
+    p.write("a.phos", source);
+    p.write("b.phos", source);
+    fs::write(p.0.join("invalid.phos"), [0xff]).unwrap();
+    p.write("notes.txt", source);
+    fs::create_dir(p.0.join("folder.phos")).unwrap();
+    for args in [
+        vec!["a.phos", "b.phos", "missing.phos"],
+        vec!["a.phos", "b.phos", "invalid.phos"],
+        vec!["a.phos", "b.phos", "./a.phos"],
+        vec!["a.phos", "b.phos", "notes.txt"],
+        vec!["a.phos", "b.phos", "folder.phos"],
+        vec!["--check", "a.phos", "b.phos", "missing.phos"],
+        vec!["--check", "a.phos", "b.phos", "./a.phos"],
+    ] {
+        let out = p.invoke("fmt", &args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        for name in ["a.phos", "b.phos"] {
+            assert_eq!(fs::read_to_string(p.0.join(name)).unwrap(), source);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_multiple_link_aliases_are_duplicates() {
+    let p = Project::new("fmt-alias");
+    let source = "display := if ready:\n    title\nelse:\n    fallback\n";
+    p.write("a.phos", source);
+    fs::hard_link(p.0.join("a.phos"), p.0.join("hard.phos")).unwrap();
+    std::os::unix::fs::symlink("a.phos", p.0.join("soft.phos")).unwrap();
+    for alias in ["hard.phos", "soft.phos"] {
+        let out = p.invoke("fmt", &["a.phos", alias]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Doppelter Dateipfad"));
+        assert_eq!(fs::read_to_string(p.0.join("a.phos")).unwrap(), source);
+    }
 }
