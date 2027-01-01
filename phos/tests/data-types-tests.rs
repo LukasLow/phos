@@ -2384,3 +2384,112 @@ fn bigint_import_and_errors() {
         assert!(String::from_utf8_lossy(&out.stderr).contains("Division durch 0"));
     }
 }
+
+#[test]
+fn rational_exact_literals_division_and_signs() {
+    Project::new().both(
+        r#"PRICE Rational := 19.99
+
+def third(value Rational) -> Rational:
+    return value / 3
+
+def main():
+    part Rational := 1 / 3
+    mixed Rational := 24 + 1 / 3
+    exact Rational := 0.1 + 0.2
+    print(mixed, part * 3, 1 / part, third(2))
+    print(exact, exact == 0.3, PRICE * 100)
+    print(-part, part / -2, part - part, part < 0.5)
+    print(1 / 2)
+"#,
+        "73/3 1 3 2/3\n3/10 true 1999\n-1/3 -1/6 0 true\n0.5\n",
+    );
+}
+
+#[test]
+fn rational_preserves_imported_digits_and_exact_large_results() {
+    let p = Project::new();
+    for (digits, expected) in [
+        ("9007199254740992.25", "1/4\n"),
+        ("9007199254740992.75", "3/4\n"),
+    ] {
+        fs::write(
+            p.dir.join("amounts.phos"),
+            format!("START Rational := {digits}\n"),
+        )
+        .unwrap();
+        p.both(
+            "from .amounts import START\ndef main():\n    print(START - 9007199254740992)\n",
+            expected,
+        );
+    }
+    let huge = "9".repeat(1300);
+    p.both(&format!("def main():\n    num Rational := {huge}\n    result Rational := num / 17\n    print(result * 17 == num, num / num)\n"), "true 1\n");
+}
+
+#[test]
+fn rational_ownership_and_arithmetic_errors() {
+    let p = Project::new();
+    p.rejects(
+        "def main():\n    approx Float := 0.1\n    value Rational := approx\n    print(value)\n",
+        "Erwartet: Rational, erhalten: Float",
+    );
+    p.both("def main():\n    value Rational := 2 / 6\n    other := value!copy\n    other += value\n    other /= -2\n    print(other, value, other == -value)\n", "-1/3 1/3 true\n");
+    for (expr, diagnostic) in [
+        ("value / 0.0", "Division durch 0"),
+        ("value / (0.25 - 0.25)", "Division durch 0"),
+        ("value // 2", "Rational"),
+        ("value << 1", "Rational"),
+        ("value % 2", "Rational"),
+        ("value & 2", "Rational"),
+    ] {
+        p.rejects(
+            &format!("def main():\n    value Rational := 1.25\n    print({expr})\n"),
+            diagnostic,
+        );
+    }
+    for prod in [false, true] {
+        let out = p.run(
+            "def divide(value Rational) -> Rational:\n    return 1 / value\ndef main():\n    print(divide(0.0))\n",
+            prod,
+        );
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Division durch 0"));
+    }
+}
+
+#[test]
+fn rational_constants_and_unreduced_map_keys() {
+    let p = Project::new();
+    p.both(
+        r#"THIRD Rational := 1 / 3
+PART Rational := -1 / -6
+
+def main():
+    amount Rational := 2 / 6
+    print(THIRD, PART, amount == THIRD, amount + PART)
+    print(THIRD / PART, amount <= THIRD, THIRD < amount)
+    items Map[Rational, Int] := {THIRD: 1, amount: 2}
+    print(len(items))
+"#,
+        "1/3 1/6 true 1/2\n2 true false\n1\n",
+    );
+    p.rejects(
+        "BAD Rational := 1 / 0\ndef main():\n    print(BAD)\n",
+        "Division durch 0",
+    );
+}
+
+#[test]
+fn rational_reduces_across_word_boundaries() {
+    Project::new().both(
+        r#"def main():
+    small Rational := 1 / 18446744073709551615
+    wide Rational := -1 / 340282366920938463463374607431768211457
+    print(small / 2 * 2 == small, wide * 3 / 3 == wide)
+    print((small + wide) - small == wide, wide / small * small == wide)
+    print((wide + wide) / wide, small * wide < 0)
+"#,
+        "true true\ntrue true\n2 true\n",
+    );
+}
