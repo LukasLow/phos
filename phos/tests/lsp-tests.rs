@@ -1889,7 +1889,7 @@ fn lsp_direct_imported_symbol_definition_uses_exact_original_name_and_ready_grap
                 "from .helper import helper\ndef direct() -> Int:\n    return 1\n",
             ),
             opened(helper, 1, "def helper() -> Int:\n    return 42\n"),
-            definition_request(23, source, 0, 18), // no reexport traversal
+            definition_request(23, source, 0, 18), // private import is not a public declaration
             replaced(target, 3, "def helper() -> Int:\n    return 42\n"),
             definition_request(24, source, 0, 18),
             replaced(target, 4, "def helper(\n"),
@@ -1960,6 +1960,60 @@ fn lsp_direct_imported_symbol_definition_uses_exact_original_name_and_ready_grap
             reply(id)
         );
     }
+}
+
+#[test]
+fn lsp_include_uses_direct_local_bindings_without_guessing_reexports() {
+    let project = Project::new("lsp-include-definition");
+    let root = "file:///virtual/project";
+    let source = "file:///virtual/project/main.phos";
+    let target = "file:///virtual/project/leaf.phos";
+    let provider = "file:///virtual/project/provider.phos";
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(source, 1, "include .leaf\ndef main():\n    print(0)\n"),
+            opened(target, 1, "def helper() -> Int:\n    return 17\n"),
+            definition_request(10, source, 0, 9),
+            replaced(
+                source,
+                2,
+                "from .leaf include helper\ndef main():\n    print(0)\n",
+            ),
+            definition_request(11, source, 0, 20),
+            opened(provider, 1, "def helper() -> Int:\n    return 42\n"),
+            replaced(target, 2, "from .provider import helper\n"),
+            definition_request(12, source, 0, 20),
+            replaced(target, 3, "from .provider include helper\n"),
+            definition_request(13, source, 0, 20),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for id in [10, 11] {
+        assert_eq!(
+            reply(id).get("uri").and_then(JsonValue::as_str),
+            Some(target)
+        );
+    }
+    let range = reply(11).get("range").unwrap();
+    for (key, column) in [("start", 4), ("end", 10)] {
+        let point = range.get(key).unwrap();
+        assert_eq!(point.get("line").and_then(JsonValue::as_u64), Some(0));
+        assert_eq!(point.get("character").and_then(JsonValue::as_u64), Some(column));
+    }
+    // Private imports must never resolve as exports. Public re-export
+    // traversal remains deliberately outside this direct-declaration LSP slice.
+    assert!(matches!(reply(12), JsonValue::Null));
+    assert!(matches!(reply(13), JsonValue::Null));
+    assert!(!project.0.join("no-cache").exists());
 }
 
 #[test]

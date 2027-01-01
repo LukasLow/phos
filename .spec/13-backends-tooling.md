@@ -171,9 +171,10 @@ fehlende exakte Namensbereiche und Überschreitung der Grenze ergeben keinen
 Treffer. Dies ist keine vollständige Typprüfung. Direkte gewöhnliche
 freie Aufrufe mit passender positionaler Stelligkeit werden in diesem
 importfreien Modus berücksichtigt, auch vor der Funktionsdeklaration.
-Relative Importpfade führen zu eindeutig beobachteten bereiten Modulen;
-originale from-Importnamen zu eindeutigen gewöhnlichen Funktions-,
-expliziten Konstanten- und einfachen Typdeklarationen. Direkte gewöhnliche
+Relative Pfade mit `import` oder `include` führen zu eindeutig beobachteten
+bereiten Modulen; originale Namen mit `from ... import` oder `from ... include`
+zu eindeutigen gewöhnlichen Funktions-, expliziten Konstanten- und einfachen
+Typdeklarationen. Direkte gewöhnliche
 Aufrufe über einfache relative Modulalias- oder from-Importnamen werden
 mit getrennten, höchstens 128 Bindungsnachweisen und vollständigem
 beobachteten Quell- und Zielgraphen am exakten Member- oder Aliasnamen zu
