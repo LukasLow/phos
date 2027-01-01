@@ -22,6 +22,23 @@ pub fn list() -> Result<Vec<String>, String> {
 }
 
 pub fn offline_entries(manifest_path: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+    Ok(offline_entries_with_identity(manifest_path)?
+        .into_iter()
+        .map(|(alias, entry)| (alias, entry.path))
+        .collect())
+}
+
+/// Internal CLI inventory: logical Git identity is separate from the source path.
+#[doc(hidden)]
+pub struct OfflineEntry {
+    pub path: PathBuf,
+    pub git_context: Option<String>,
+}
+
+#[doc(hidden)]
+pub fn offline_entries_with_identity(
+    manifest_path: &Path,
+) -> Result<BTreeMap<String, OfflineEntry>, String> {
     let root = manifest_path.parent().ok_or("Projektpfad fehlt")?;
     let source = fs::read_to_string(manifest_path).map_err(|e| e.to_string())?;
     let deps = manifest::dependencies(&source).map_err(|e| e.to_string())?;
@@ -34,7 +51,7 @@ pub fn offline_entries(manifest_path: &Path) -> Result<BTreeMap<String, PathBuf>
     for (alias, dep) in deps {
         // An unavailable dependency must not hide other usable packages.
         let package = match dep {
-            Dependency::Path(path) => Package::load(root.join(path), None, "path"),
+            Dependency::Path(path) => Package::load(root.join(path), None, "path", None),
             Dependency::Git(request) => {
                 let Ok(mut r) = resolver.exact(request) else {
                     continue;
@@ -52,7 +69,13 @@ pub fn offline_entries(manifest_path: &Path) -> Result<BTreeMap<String, PathBuf>
         if let Ok(pkg) = package
             && let Ok(entry) = pkg.entry.canonicalize()
         {
-            entries.insert(alias, entry);
+            entries.insert(
+                alias,
+                OfflineEntry {
+                    path: entry,
+                    git_context: pkg.logical_git_context().map(str::to_owned),
+                },
+            );
         }
     }
     Ok(entries)

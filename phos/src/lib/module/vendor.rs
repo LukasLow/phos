@@ -65,9 +65,9 @@ fn inventory(dir: &Path, copy: Option<&Path>) -> Result<String> {
 }
 
 fn base(root: &Path, r: &Request, create: bool) -> Result<PathBuf> {
-    let (source, name) = r.id.split_once('#').unwrap();
+    let source = r.id.split('#').next().unwrap();
     let mut path = root.to_owned();
-    let package = format!("{name}@v{}", r.version);
+    let package = r.directory();
     for segment in source.split('/').chain(std::iter::once(package.as_str())) {
         path.push(segment);
         directory(&path, create)?;
@@ -98,11 +98,10 @@ pub fn vendor(manifest: PackageManifest, cache: &Path) -> Result<usize> {
     resolver.locked = true;
     let graph = resolver.resolve(Package::local(manifest), &text)?;
     let mut count = 0;
-    for (spec, (sha, pkg)) in resolver.downloads {
+    for (req, (sha, pkg)) in resolver.downloads {
         if !graph.edges.values().any(|e| e.prefix == pkg.prefix) {
             continue;
         }
-        let req = Request::parse(&spec)?;
         let dir = project.join("vendor");
         directory(&dir, true)?;
         let root = dir.join("phos");
