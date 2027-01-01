@@ -12,18 +12,49 @@ pub fn is_init(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == INIT_FILE)
 }
 
-/// A single file directly inside a stdlib namespace defines its own module.
-/// Files inside an existing module stay private unless explicitly re-exported.
+/// Check the requested path, not the implementation behind a public include.
+/// Only code in the owning package and below the parent of each _internal
+/// segment can name it directly. The innermost boundary is the narrowest.
+pub fn check_internal(
+    segments: &[String],
+    base: &Path,
+    caller: Option<&Path>,
+) -> Result<(), String> {
+    let Some(index) = segments.iter().rposition(|part| part == "_internal") else {
+        return Ok(());
+    };
+    let owner = base.join(segments[..index].iter().collect::<PathBuf>());
+    if caller.is_some_and(|dir| dir.starts_with(&owner)) {
+        return Ok(());
+    }
+    Err(format!(
+        "Interner Modulpfad `{}`: Zugriff nur innerhalb des übergeordneten Ordners im selben Paket",
+        segments.join(":")
+    ))
+}
+
+/// Candidate ID before filtering out a folder module's implementation files.
 pub fn stdlib_file_id(relative: &Path) -> Option<String> {
-    if !is_source(relative) || relative.components().count() != 2 {
+    if !is_source(relative) {
         return None;
     }
-    let lib = relative.parent()?.file_name()?.to_str()?;
-    let name = relative.file_stem()?.to_str()?;
-    [lib, name]
+    let stem = if is_init(relative) {
+        relative.parent()?.to_owned()
+    } else {
+        relative.with_extension("")
+    };
+    let parts = stem
+        .iter()
+        .map(|part| part.to_str())
+        .collect::<Option<Vec<_>>>()?;
+    // Implementation paths stay private even after file -> folder moves.
+    if parts.is_empty() || parts.contains(&"_internal") {
+        return None;
+    }
+    parts
         .iter()
         .all(|s| crate::manifest::valid_name(s) && !s.contains("__"))
-        .then(|| format!("{lib}__{name}"))
+        .then(|| parts.join("__"))
 }
 
 pub(crate) fn init_file(dir: &Path) -> Option<PathBuf> {

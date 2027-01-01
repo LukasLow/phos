@@ -1,0 +1,25 @@
+api def shift_right:
+    version "0.1.0"
+    docs:
+        summary "Schiebt um distance Bits nach rechts und füllt mit Nullen auf. Nur 0 bis 63 sind gültig. Tiefe Bits entfallen."
+    input:
+        value U64
+        distance Int
+    output U64
+    errors Str
+    permission None
+
+def shift_right(value U64, distance Int) -> Result[U64, Str]:
+    if distance < 0 or distance >= 64:
+        return Err("Shift-Abstand außerhalb von 0 bis 63")
+    return value >> distance
+
+test "shift_right für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert shift_right(1, 0) == Ok(1)
+    assert shift_right(13, 2) == Ok(3)
+    assert shift_right(high, 63) == Ok(1)
+    assert shift_right(1, 1) == Ok(0)
+    assert shift_right(1, -1) == Err("Shift-Abstand außerhalb von 0 bis 63")
+    assert shift_right(1, 64) == Err("Shift-Abstand außerhalb von 0 bis 63")
+    assert shift_right(1, 9223372036854775807) == Err("Shift-Abstand außerhalb von 0 bis 63")

@@ -88,10 +88,12 @@ fn resolve(
         .is_bare()
         .then(|| phos::stdlib_loader::available_std_packages(&base));
     let locate = |parts: &[String]| {
+        if packages.is_none() {
+            source::check_internal(parts, &base, entry.is_none().then_some(cwd))?;
+        }
         if let Some(packages) = &packages {
-            // A namespace alone has no API, even when it contains source files.
             let name = parts.join("__");
-            if parts.len() < 2
+            if parts.is_empty()
                 || parts.iter().any(|s| s.contains("__"))
                 || !packages.contains(&name)
             {
@@ -187,6 +189,7 @@ fn show_exports(
     let index = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut found = false;
     for (module, names) in super::sources::exports(&index) {
+        source::check_internal(&module, base, Some(base))?;
         for (original, public) in names {
             let renamed = public != original;
             let target = match name {

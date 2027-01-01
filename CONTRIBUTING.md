@@ -10,8 +10,11 @@ public signatures before implementing them.
 
 Keep one Phos module per file. Use `__init__.phos` for a directory API,
 `import` for local bindings and `include` for public bindings. Test both
-the public path and the absence of private names from that API. Keep
-the Rust directory entry in `_rust.rs` and register new integration tests
+the public path and the absence of private names from that API. Only code
+in the parent directory of `_internal/` or its descendants in the same package
+can import its contents directly. Use `include` to expose selected names.
+
+Keep the Rust directory entry in `_rust.rs` and register new integration tests
 in `phos/tests/suite.rs`. See [module rules](.spec/09-modules-stdlib.md).
 
 ## Pull request stages
@@ -115,12 +118,20 @@ calls, errors, boundary conditions and dependent packages in both profiles.
 The [package guide](https://github.com/LukasLow/phos_libs#prüfen-und-weiterentwickeln)
 describes the package regression runner.
 
-Check the [library plan](.spec/stdlib/README.md) and [queue](QUEUE.md) on
-`main` before proposing admission. The queue holds at most three modules
-across all namespaces. Agree on each new file and directory under `stdlib/`
-with Lukas first. Link one admission PR per module in the queue and link
-back to the queue from the PR. A namespace such as `web:` has no API of its
-own. The final module path, for example `web:http`, is agreed during review.
+Check the [library plan](.spec/stdlib/README.md) and run
+[`python3 currentque.py`](currentque.py) before proposing admission.
+Agree on each new file and directory under `stdlib/` with Lukas first.
+Open one PR per module and put the full module path in the title.
+
+The script lists the three newest open PRs across all namespaces whose
+`stdlib:admission` label was last applied by LukasLow. Drafts count.
+Slots follow PR creation time and are recalculated on each run.
+This list does not block merges.
+
+Agree on the public import path during review. A category in the plan does
+not add a prefix to the import. For example, use `import bit` for the
+module in `stdlib/bit/__init__.phos` and `import core:compute` for
+`stdlib/core/compute/__init__.phos`.
 
 Keep reference programs, benchmarks and verification data in the owning
 package's `.dev/` directory. Put local measurements in `.dev/results/`.
@@ -154,14 +165,19 @@ the base commit. Documentation changes run documentation checks. An isolated
 Rust integration test change runs the corresponding suite module plus format
 and Clippy checks. Changes to shared fixtures or the compiler run the full
 Linux suite. Three runners split the integration tests by exact test name.
-Unit tests, Clippy and stdlib checks run alongside them.
+Unit tests and Clippy run alongside them.
 
-For stdlib edits, CI checks imports and tests changed files and their transitive
-consumers in Dev and Prod. Each runner builds Phos once. It groups selected
-files by library and runs the groups concurrently with separate cache roots.
-A dependency can be compiled in multiple groups, but only its own group runs
-its tests. Missing files, unknown dependencies and shared inputs
-widen the selection. Manual and nightly runs cover all three operating systems.
+CI plans stdlib checks separately. It follows changed files through imports
+and reexports, then assigns each affected library to one runner. For example,
+a change to `core:compute` starts `stdlib-core` and a separate runner for
+each library that uses it. Each runner tests only its own affected files in
+Dev and Prod. All stdlib runners on a platform share one CLI build from the
+same workflow run. They keep separate caches.
+
+CLI-only edits and Rust tests do not trigger stdlib jobs. Compiler changes,
+shared CI inputs, deleted sources and unresolved dependencies trigger all
+libraries. Manual, nightly and release checks cover Linux, macOS and Windows.
+Use `make test-plan` to see the local selection.
 
 To release, open a same-repository PR from `release/vX.Y.Z` into `main`.
 Increase the version in [Cargo.toml](phos/Cargo.toml), update the lockfile

@@ -1,0 +1,25 @@
+api def clear:
+    version "0.1.0"
+    docs:
+        summary "Setzt das Bit an position auf 0. Erlaubt sind 0 bis 63."
+    input:
+        value U64
+        position Int
+    output U64
+    errors Str
+    permission None
+
+def clear(value U64, position Int) -> Result[U64, Str]:
+    if position < 0 or position >= 64:
+        return Err("Bitposition außerhalb des Worts")
+    one U64 := 1
+    single := one << position
+    return value ^ (value & single)
+
+test "clear für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert clear(3, 0) == Ok(2)
+    assert clear(2, 0) == Ok(2)
+    assert clear(high, 63) == Ok(0)
+    assert clear(0, -1) == Err("Bitposition außerhalb des Worts")
+    assert clear(0, 64) == Err("Bitposition außerhalb des Worts")
