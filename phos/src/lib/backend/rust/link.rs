@@ -56,23 +56,47 @@ pub(super) fn build_prod_bundle(
         current_line += 1;
     }
 
+    // All imported APIs are frozen. Workers emit independent fragments,
+    // while only the caller assigns final line numbers and merges C units.
+    let emit = |m: &ParsedModule| {
+        let kind = if m.is_entry {
+            EmitKind::ProdEntry { is_lib }
+        } else {
+            EmitKind::InlineModule
+        };
+        generate_with_context(
+            &m.name,
+            &m.program,
+            (&m.hl_display, &m.hl_source),
+            rs_file,
+            &m.resolved_imports,
+            all_apis,
+            kind,
+        )
+        .map_err(CompileError::Frontend)
+    };
+    let workers = if parallel_module_work(modules) {
+        std::thread::available_parallelism().map_or(1, usize::from)
+    } else {
+        1
+    };
+    // Bound the number of unmerged source maps. For serial builds, emit
+    // directly so the first error still stops work immediately.
+    let mut fragments = modules.chunks(workers.saturating_mul(4)).flat_map(|batch| {
+        crate::greenthreads::map_with_limit(batch.len(), workers, |i| emit(&batch[i]))
+    });
     for m in modules {
+        let cg = if workers == 1 {
+            emit(m)?
+        } else {
+            fragments.next().expect("one fragment per module")?
+        };
+        combined_c.merge(cg.c_unit);
         smap.add_source(&m.hl_display, &m.hl_source);
         smap.add_origins(&m.hl_display, &m.program);
         if !m.is_entry {
             bundle.push_str(&format!("pub mod __hmod_local_{} {{\n", m.name));
             current_line += 1;
-            let cg = generate_with_context(
-                &m.name,
-                &m.program,
-                (&m.hl_display, &m.hl_source),
-                rs_file,
-                &m.resolved_imports,
-                all_apis,
-                EmitKind::InlineModule,
-            )
-            .map_err(CompileError::Frontend)?;
-            combined_c.merge(cg.c_unit);
             for (rs_l, (f, sp)) in &cg.source_map.line_map {
                 smap.record_for_file(current_line + rs_l - 1, f, *sp);
             }
@@ -81,17 +105,6 @@ pub(super) fn build_prod_bundle(
             bundle.push_str("}\n\n");
             current_line += 2;
         } else {
-            let cg = generate_with_context(
-                &m.name,
-                &m.program,
-                (&m.hl_display, &m.hl_source),
-                rs_file,
-                &m.resolved_imports,
-                all_apis,
-                EmitKind::ProdEntry { is_lib },
-            )
-            .map_err(CompileError::Frontend)?;
-            combined_c.merge(cg.c_unit);
             for (idx, line) in cg.rust_source.lines().enumerate() {
                 if let Some((f, sp)) = cg.source_map.line_map.get(&(idx + 1)) {
                     smap.record_for_file(current_line, f, *sp);

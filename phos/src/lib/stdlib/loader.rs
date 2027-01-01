@@ -241,22 +241,13 @@ fn build(
     let mut sibling_apis = HashMap::new();
     let mut sibling_types = HashMap::new();
     let mut all_apis: HashMap<ResolvedTarget, ModuleApi> = HashMap::new();
-    for sub_name in &sub_order {
-        let sub_path = crate::source::named(&pkg_dir, sub_name)
-            .map_err(CompileError::Frontend)?
-            .ok_or_else(|| CompileError::Frontend(format!("Stdlib-Modul {sub_name} fehlt")))?;
-        let sub_src = fs::read_to_string(&sub_path).map_err(|e| {
-            CompileError::Io(format!("Konnte `{}` nicht lesen: {e}", sub_path.display()))
-        })?;
-        hash_buf.push(sub_name.as_bytes().to_vec());
-        hash_buf.push(sub_src.as_bytes().to_vec());
-
-        let sub_display = sub_path.display().to_string();
-        let mut prog =
-            crate::templ::compile(&sub_path, &sub_src).map_err(CompileError::Frontend)?;
-        crate::comptime::evaluate_program(&mut prog, ctx, &sub_display)
-            .map_err(|e| CompileError::Frontend(e.render(&sub_src)))?;
-        let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&sub_src));
+    // Entry and submodules share the dependency graph, cycle check and cache key.
+    let mut load_imports = |prog: &crate::ast::Program,
+                            display: &str,
+                            source: &str,
+                            hash_buf: &mut Vec<Vec<u8>>,
+                            all_apis: &mut HashMap<ResolvedTarget, ModuleApi>|
+     -> Result<(), CompileError> {
         for path in prog
             .imports
             .iter()
@@ -311,8 +302,27 @@ fn build(
             .from_imports
             .iter()
             .map(|imp| all_apis.get(&import_target(&imp.path, &std_names)));
-        crate::checker::check_with_imports(&prog, &sub_display, modules, from_apis)
-            .map_err(error)?;
+        crate::checker::check_with_imports(prog, display, modules, from_apis)
+            .map_err(|e| CompileError::Frontend(e.render(source)))?;
+        Ok(())
+    };
+    for sub_name in &sub_order {
+        let sub_path = crate::source::named(&pkg_dir, sub_name)
+            .map_err(CompileError::Frontend)?
+            .ok_or_else(|| CompileError::Frontend(format!("Stdlib-Modul {sub_name} fehlt")))?;
+        let sub_src = fs::read_to_string(&sub_path).map_err(|e| {
+            CompileError::Io(format!("Konnte `{}` nicht lesen: {e}", sub_path.display()))
+        })?;
+        hash_buf.push(sub_name.as_bytes().to_vec());
+        hash_buf.push(sub_src.as_bytes().to_vec());
+
+        let sub_display = sub_path.display().to_string();
+        let mut prog =
+            crate::templ::compile(&sub_path, &sub_src).map_err(CompileError::Frontend)?;
+        crate::comptime::evaluate_program(&mut prog, ctx, &sub_display)
+            .map_err(|e| CompileError::Frontend(e.render(&sub_src)))?;
+        let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&sub_src));
+        load_imports(&prog, &sub_display, &sub_src, &mut hash_buf, &mut all_apis)?;
         crate::concurrency_check::check(&prog, &sub_display).map_err(error)?;
         let checked = check_module(sub_name, &prog, &sub_display, &sibling_types, &std_names)
             .map_err(error)?;
@@ -343,6 +353,31 @@ fn build(
         sub_progs.push((sub_name.clone(), sub_display, sub_src, prog));
     }
 
+    load_imports(
+        &init_prog,
+        &init_display,
+        &init_src,
+        &mut hash_buf,
+        &mut all_apis,
+    )?;
+    // Relative re-exports are emitted separately after the submodules.
+    let mut entry_imports = ResolvedImports::default();
+    for imp in &init_prog.imports {
+        let target = import_target(&imp.path, &std_names);
+        if let ResolvedTarget::Std(dep) = &target {
+            let built = &graph.packages[dep];
+            let alias = imp.local_name().to_owned();
+            sibling_apis.insert(alias.clone(), built.api.clone());
+            sibling_types.insert(alias, built.type_info.clone());
+        }
+        if !matches!(target, ResolvedTarget::Local(_)) {
+            entry_imports.modules.push(ResolvedModuleImport {
+                local_name: imp.local_name().to_owned(),
+                target,
+                span: imp.span,
+            });
+        }
+    }
     let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&init_src));
     let checked = check_module(
         pkg_name,
@@ -442,7 +477,7 @@ fn build(
             &init_prog,
             (&init_display, &init_src),
             "<std_pkg>",
-            &ResolvedImports::default(),
+            &entry_imports,
             &all_apis,
             EmitKind::StdRoot,
         )
