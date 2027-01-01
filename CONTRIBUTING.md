@@ -118,9 +118,12 @@ describes the package regression runner.
 Check the [library plan](.spec/stdlib/README.md) and [queue](QUEUE.md) on
 `main` before proposing admission. The queue holds at most three modules
 across all namespaces. Agree on each new file and directory under `stdlib/`
-with Lukas first. Link one admission PR per module in the queue and link
-back to the queue from the PR. A namespace such as `web:` has no API of its
-own. The final module path, for example `web:http`, is agreed during review.
+with Lukas first. Open one PR per module, put the full module path in the
+title and link the queue in its description. LukasLow applies the
+`stdlib:admission` label. Run `python3 currentque.py` to see the three
+most recently created eligible open PRs, including drafts. A namespace such
+as `web:` has no API of its own. The final module path, for example
+`web:http`, is agreed during review.
 
 Keep reference programs, benchmarks and verification data in the owning
 package's `.dev/` directory. Put local measurements in `.dev/results/`.

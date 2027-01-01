@@ -33,8 +33,9 @@ an Go und beim Sicherheitsmodell an Rust.
 - Lies die einschlägigen Kapitel der [Sprachspezifikation](.spec/00-overview.md).
   Die [Stdlib-Planung](.spec/stdlib/README.md) ist ein veränderbarer Entwurf.
 - Prüfe vor einer Stdlib-Aufnahme [QUEUE.md](QUEUE.md) auf dem aktuellen
-  Standardbranch. Höchstens drei Module gleichzeitig, je Modul ein dort
-  verlinkter Aufnahme-PR. Nenne den Modulpfad und verlinke die Queue im PR.
+  Standardbranch und lies mit `python3 currentque.py` die drei aktiven Plätze.
+  Pro Modul ein PR mit vollständigem Modulpfad im Titel und Link zur Queue.
+  Nur LukasLow vergibt das Label `stdlib:admission`.
 - Stimme jeden neuen Ordner und jede neue Datei unter `stdlib/` vor dem
   Anlegen mit Lukas ab. Kandidaten werden zunächst in `phos_libs` entwickelt.
   Prüfe die öffentliche API, Fehlerfälle, abhängige Module und beide Profile.

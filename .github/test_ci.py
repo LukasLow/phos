@@ -14,6 +14,43 @@ from compiler_tests import partition
 from release import validate
 from local_tests import baseline, changed
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import currentque
+
+
+class AdmissionQueue(unittest.TestCase):
+    def test_only_newest_three_owner_assigned_prs(self):
+        def event(actor, action="labeled", label=currentque.LABEL):
+            return {"event": action, "actor": {"id": actor}, "label": {"name": label}}
+
+        owner = event(currentque.OWNER_ID)
+        history = {6: [owner, event(7, "unlabeled"), event(7)],
+                   5: [event(7), event(7, "unlabeled"), owner, event(7, label="other")],
+                   4: [owner, event(7, "unlabeled")], 3: [owner], 2: [owner]}
+
+        def pages(path, **filters):
+            if path == "issues":
+                self.assertEqual(filters, dict(state="open", labels="stdlib:admission",
+                                               sort="created", direction="desc"))
+                yield {"number": 8}
+                for n in range(7, 0, -1):
+                    yield {"number": n, "title": f"module {n}", "html_url": f"url/{n}",
+                           "pull_request": {}, "draft": n == 5}
+            else:
+                number = int(path.split("/")[1])
+                self.assertNotEqual(number, 1)
+                yield from history.get(number, [])
+
+        with patch.object(currentque, "pages", pages):
+            self.assertEqual([pr["number"] for pr in currentque.current_queue()], [5, 3, 2])
+
+    def test_empty_and_unavailable_are_distinct(self):
+        with patch.object(currentque, "pages", return_value=[]):
+            self.assertEqual(currentque.current_queue(), [])
+        with patch.object(currentque, "pages", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                currentque.current_queue()
+
 
 class CommandLine(unittest.TestCase):
     def test_plan_command_reports_a_full_fallback(self):

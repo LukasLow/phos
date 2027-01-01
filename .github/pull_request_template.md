@@ -15,6 +15,7 @@
 
 ## Standard library admission
 
-<!-- Remove this section for other changes. Name one module, link its queue entry,
-and add this PR to https://github.com/LukasLow/phos/blob/main/QUEUE.md.
+<!-- Remove this section for other changes. Name one module in the title.
+Link https://github.com/LukasLow/phos/blob/main/QUEUE.md in the description.
+LukasLow assigns the stdlib:admission label.
 Describe dependent packages, API docs and benchmark or reference results. -->
