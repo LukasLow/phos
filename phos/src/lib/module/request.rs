@@ -1,12 +1,21 @@
 use super::{Result, version};
 use crate::manifest::valid_name;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct Request {
     pub(super) id: String,
     pub(super) version: String,
 }
 impl Request {
-    pub(super) fn from_cli(spec: &str) -> Result<Self> {
+    pub(super) fn from_cli(cache: &std::path::Path, spec: &str) -> Result<Self> {
+        let spec = spec.strip_prefix("https://").unwrap_or(spec);
+        if let Some(id) = spec.strip_suffix("@current") {
+            if id.contains('@') {
+                return Err(format!("Ungültige Paketquelle: {spec}").into());
+            }
+            let mut request = Self::parse(id)?;
+            request.version = super::git::head(cache, &request.id)?;
+            return Ok(request);
+        }
         let Some(id) = spec.strip_suffix("@latest") else {
             return Self::parse(spec);
         };
@@ -24,9 +33,10 @@ impl Request {
         };
         let (source, name) = id
             .split_once('#')
-            .ok_or("Erwartet Quelle#Paket[@Version]")?;
+            .unwrap_or((id, id.rsplit('/').next().unwrap()));
         let host = source.split('/').next().unwrap();
-        if !valid_name(name)
+        if (!source.contains('/') && !id.contains('#'))
+            || !valid_name(name)
             || !host.contains('.')
             || !host.split('.').all(|p| {
                 !p.is_empty()
@@ -48,11 +58,20 @@ impl Request {
             version: v.into(),
         })
     }
+    pub(super) fn directory(&self) -> String {
+        let version = &self.version;
+        let name = self.id.split_once('#').map_or("", |(_, name)| name);
+        if super::git::valid_sha(version) {
+            format!("{name}@commit")
+        } else {
+            format!("{name}@v{version}")
+        }
+    }
     pub(super) fn key(&self) -> String {
         format!("{}@{}", self.id, version::group(&self.version).unwrap())
     }
     pub(super) fn name(&self) -> &str {
-        self.id.split_once('#').unwrap().1
+        self.id.rsplit(['#', '/']).next().unwrap()
     }
 }
 impl std::fmt::Display for Request {
