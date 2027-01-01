@@ -1,4 +1,4 @@
-use super::api::files;
+use super::api::test_files;
 use phos::{
     comptime::BuildContext,
     driver::{Driver, PreparedTests, TestDiscovery},
@@ -15,7 +15,12 @@ pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--filter NA
 Führt benannte Tests auf Dateiebene und in aktiven API-Blöcken aus. Der
 Standardpfad ist der aktuelle Ordner. Ein Datei- oder Ordnerpfad grenzt
 die Auswahl ein. Das Profil ist standardmäßig dev. Mit -p prod prüfst du
-die Produktionszweige und führst die Tests optimiert aus. Tests in _tests/ importieren ihre Ziele explizit.
+die Produktionszweige und führst die Tests optimiert aus.
+
+Phos durchsucht auch .tests/ und dessen Unterordner nach .phos-Dateien.
+Andere versteckte Ordner wie .dev/ und .bench/ bleiben außen vor. Testdateien
+importieren die zu prüfenden Module explizit. Mit phos test .tests führst du
+nur die Tests in diesem Verzeichnisbaum aus.
 
     phos test --list
     phos test main.phos -f "positive Zahl" --exact
@@ -203,7 +208,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let ctx = profile.unwrap_or_else(BuildContext::dev);
     let name_filter = name.map(|name| TestNameFilter { name, exact });
     let root = target.unwrap_or(Path::new("."));
-    let paths = phos::timings::measure("filesystem-discovery", || files(root))?;
+    let paths = phos::timings::measure("filesystem-discovery", || test_files(root))?;
     if list {
         let discovery = TestDiscovery::open().map_err(|e| e.render())?;
         let mut tests = Vec::new();

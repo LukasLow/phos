@@ -83,6 +83,51 @@ test "same":
 }
 
 #[test]
+fn discovery_and_execution_include_only_the_hidden_tests_directory() {
+    let p = Project::new("hidden-test-directories");
+    p.write(".tests/unit.phos", "test \"unit\":\n    assert true\n");
+    p.write(
+        "lib/web_http/status.phos",
+        "def code() -> Int:\n    return 200\n",
+    );
+    p.write(
+        "lib/web_http/.tests/nested/http.phos",
+        "import ...status\n\ntest \"http\":\n    assert status:code() == 200\n",
+    );
+    for dir in [
+        ".dev",
+        ".bench",
+        "lib/web_http/.hidden",
+        "lib/web_http/.tests/.dev",
+    ] {
+        p.write(
+            &format!("{dir}/ignored.phos"),
+            "test \"ignored\":\n    assert false\n",
+        );
+    }
+    p.write(
+        "lib/web_http/.tests/ignored.rs",
+        "test \"ignored\":\n    assert false\n",
+    );
+    let expected = [
+        "test:v1:project:meinproj:.tests/unit.phos::unit#1\t\"unit\"\t\".tests/unit.phos\":1",
+        "test:v1:project:meinproj:lib/web_http/.tests/nested/http.phos::http#1\t\"http\"\t\"lib/web_http/.tests/nested/http.phos\":3",
+    ];
+    assert_list(p.invoke("test", &[".", "--list"]), &expected);
+    assert_list(p.invoke("test", &[".tests", "--list"]), &expected[..1]);
+    assert_list(
+        p.invoke("test", &["lib/web_http", "--list"]),
+        &expected[1..],
+    );
+    let out = p.invoke("test", &["."]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("2 Tests, 0 fehlgeschlagen"),
+        "{out:?}"
+    );
+}
+
+#[test]
 fn discovery_uses_runner_template_expansion_and_preserves_id_on_line_edit() {
     let p = Project::new("test-list-template");
     let source = r#"api templ double:
