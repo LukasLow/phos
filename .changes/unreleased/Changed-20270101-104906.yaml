@@ -1,0 +1,3 @@
+kind: Changed
+body: Reduce test runner cloning overhead when preparing individual selected test cases.
+time: 2027-01-01T10:49:06.510309064+01:00
