@@ -15,7 +15,7 @@ fn pair(line: &str) -> Result<(&str, &str)> {
     }
     Ok((name, value.trim()))
 }
-pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
+pub(super) fn members(text: &str) -> Result<BTreeMap<&str, &str>> {
     let mut entries = BTreeMap::new();
     for line in text
         .lines()
@@ -28,7 +28,10 @@ pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
             return Err(format!("Unsicherer oder doppelter Eintrag {key} in phos.mod.toml").into());
         }
     }
-    entries
+    Ok(entries)
+}
+pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
+    members(text)?
         .get(name)
         .map(|p| p.to_string())
         .ok_or_else(|| format!("{name} fehlt in phos.mod.toml").into())
@@ -59,7 +62,13 @@ pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
         let (key, dep) = if section == "deps" {
             let (key, value) = pair(line)?;
             if let Some(spec) = string_value(value) {
-                (key, Dependency::Git(Request::parse(spec)?))
+                let request = Request::parse(spec)?;
+                if request.version.is_empty() {
+                    return Err(
+                        "Git-Abhängigkeit benötigt Version oder vollständigen Commit".into(),
+                    );
+                }
+                (key, Dependency::Git(request))
             } else {
                 let (body, rest) = value
                     .strip_prefix('{')
@@ -84,7 +93,7 @@ pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
 fn path_dep(line: &str) -> Result<Dependency> {
     let (key, value) = pair(line)?;
     if key != "path" {
-        return Err("Erwartet path oder Quelle#Paket@Version".into());
+        return Err("Erwartet path oder Quelle@Version".into());
     }
     Ok(Dependency::Path(
         string_value(value).ok_or("Ungültiger path")?.into(),

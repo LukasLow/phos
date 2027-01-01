@@ -2,5 +2,4 @@
 name = "typed_errors"
 
 [deps]
-io_stream = { path = "../../../phos_libs/io_stream" }
-text_string = { path = "../../../phos_libs/text_string" }
+phos_libs = { path = "../../../phos_libs" }

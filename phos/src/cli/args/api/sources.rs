@@ -5,7 +5,20 @@ use std::{
 };
 
 pub fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>, cache: Option<&Path>) -> std::io::Result<()> {
+    discover(root, false)
+}
+
+pub(crate) fn test_files(root: &Path) -> Result<Vec<PathBuf>, String> {
+    discover(root, true)
+}
+
+fn discover(root: &Path, include_tests: bool) -> Result<Vec<PathBuf>, String> {
+    fn walk(
+        dir: &Path,
+        out: &mut Vec<PathBuf>,
+        cache: Option<&Path>,
+        include_tests: bool,
+    ) -> std::io::Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let ty = entry.file_type()?;
@@ -15,11 +28,11 @@ pub fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
             } else if ty.is_dir() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
-                if !name.starts_with('.')
+                if (!name.starts_with('.') || (include_tests && name == ".tests"))
                     && !matches!(&*name, "target" | "vendor" | "node_modules")
                     && !cache.is_some_and(|c| path.canonicalize().as_deref().ok() == Some(c))
                 {
-                    walk(&path, out, cache)?;
+                    walk(&path, out, cache, include_tests)?;
                 }
             }
         }
@@ -32,7 +45,8 @@ pub fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
     let cache = phos::cache::resolve_cache_dir()
         .and_then(fs::canonicalize)
         .ok();
-    walk(root, &mut paths, cache.as_deref()).map_err(|e| format!("{}: {e}", root.display()))?;
+    walk(root, &mut paths, cache.as_deref(), include_tests)
+        .map_err(|e| format!("{}: {e}", root.display()))?;
     paths.sort();
     if paths.is_empty() {
         return Err(format!("Keine Phos-Quellen in {}", root.display()));
@@ -115,11 +129,9 @@ pub fn module(root: &Path, path: &Path) -> String {
     id.to_string_lossy().replace(['/', '\\'], ":")
 }
 
-/// Match the loader's direct relative re-exports. Parse imports only, never
+/// Keep complete relative paths and every alias of a symbol. Parse imports only, never
 /// evaluate templates or compile the files while inspecting an API.
-pub fn exports(
-    index: &str,
-) -> std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>> {
+pub fn exports(index: &str) -> std::collections::BTreeMap<Vec<String>, Vec<(String, String)>> {
     let mut names = std::collections::BTreeMap::new();
     for line in phos::api::code_lines(index).filter(|line| line.starts_with("from ")) {
         let file = "__init__.phos";
@@ -128,14 +140,12 @@ pub fn exports(
             continue;
         };
         for import in program.from_imports {
-            if import.path.relative_dots != 1 || import.path.segments.len() != 1 {
+            if !import.exported || import.path.relative_dots != 1 {
                 continue;
             }
-            let module = names
-                .entry(import.path.last_segment().to_owned())
-                .or_insert_with(std::collections::BTreeMap::new);
+            let module = names.entry(import.path.segments).or_insert_with(Vec::new);
             for symbol in import.symbols {
-                module.insert(symbol.name.clone(), symbol.local_name().to_owned());
+                module.push((symbol.name.clone(), symbol.local_name().to_owned()));
             }
         }
     }
