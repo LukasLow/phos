@@ -98,16 +98,11 @@ fn load_package(path: &Path) -> Result<(Package, BTreeMap<String, Dependency>)> 
     let entry = path.join(crate::source::INIT_FILE);
     crate::templ::require_export_source(&entry, path)?;
     let deps = manifest::dependencies(&source)?;
-    Ok((
-        Package {
-            manifest,
-            entry,
-            prefix: String::new(),
-            boundary: Some(path.to_path_buf()),
-            manifestless_file: false,
-        },
-        deps,
-    ))
+    // A trusted local export has no repository origin or snapshot lease.
+    // Reuse the local constructor instead of the general package resolver.
+    let mut package = Package::local(manifest);
+    package.boundary = Some(path.to_path_buf());
+    Ok((package, deps))
 }
 
 // Bounded graph first, then longest depth/cycle proof over all declared
