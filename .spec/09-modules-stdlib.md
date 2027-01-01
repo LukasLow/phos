@@ -77,10 +77,26 @@ Definitionen und explizite Reexporte bereit.
 
 ```phos
 # http/__init__.phos
-from .response import status
+from .response include status
 ```
 
-Damit ist `status` über `http:status()` erreichbar. Weitere Namen aus
+Ein `import` bindet Namen nur lokal. Ein `include` bindet sie lokal und
+stellt sie zusätzlich über das aktuelle Modul bereit. Für ein ganzes Modul
+schreibst du `include .handlers:auth as login`, für ein einzelnes Symbol
+`from .handlers:auth include verify as check`. Ein Modulpfad nach `include`
+beginnt mit einem Punkt. Mehrere Module lassen sich wie bei `import` bündeln.
+
+```phos
+include:
+    .handlers:auth as login
+    .handlers:profile
+```
+
+Der Alias gilt auf der jeweiligen Ebene. Ein Name darf nicht zugleich auf
+ein anderes Modul oder eine eigene Definition verweisen. Jeder Ordner
+entscheidet in seinem eigenen Einstieg, welche Namen er weiterreicht.
+
+Im Beispiel mit `response` ist `status` über `http:status()` erreichbar. Weitere Namen aus
 `response.phos` bleiben im Untermodul. Die Datei `main.phos` dient als
 Programmeinstieg. Sie ersetzt beim Import eines Paketordners keine
 `__init__.phos`.
@@ -117,17 +133,38 @@ db = { path = "../database" }
 ```
 
 Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
-beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.mod.toml`
-im Repository-Stamm die Zuordnung von Paketnamen zu relativen Pfaden.
-Der Paketname und die Version bilden den Tag, beispielsweise
-`database@v0.5.0`.
+beginnen am Manifest. Ein Git-Repository veröffentlicht eine Bibliothek.
+Im Stamm stehen `phos.toml` und der Bibliothekseinstieg `__init__.phos`.
+Ein relativer Moduleintrag im Einstieg wie `include .lib:net_http`
+stellt das Modul unter `"repo":net_http` bereit. Mit `as http` heißt es
+`"repo":http`. Auch `from "repo" import http as h` bindet das Modul.
+Ausgewählte Module werden direkt aufgelöst. Die übrigen Importe des
+Einstiegs werden dafür nicht kompiliert. Der tatsächliche Dateipfad bleibt
+ansprechbar. Reexporte sind keine Zugriffsbeschränkung.
 
-`phos mod get ../phos_libs/prim_bit` trägt den lokalen Pfad relativ zum
+Für eine Git-Quelle wählen `run` und `mod install` zuerst `main.phos`,
+ersatzweise `__init__.phos` im Stamm. `--bin cmd:server` wählt ausdrücklich
+`cmd/server.phos` oder `cmd/server/__init__.phos`. Das gewählte Modul
+definiert selbst `def main():`. Der letzte Modulname ist der Installationsname.
+Mehrere Programme teilen sich den Git-Stand der Bibliothek.
+
+Die Quelle `example.org/team/database@0.5.0` wählt den Tag `v0.5.0`.
+
+`phos mod get ../phos_libs` trägt den lokalen Pfad relativ zum
 Projektmanifest ein. Der Paketname wird zum Alias. Der Aufruf erfolgt
 ohne Netzwerkzugriff. Für Git-Quellen ergänzt `phos mod get` das Manifest
 und fixiert Commits in `phos.lock`. `phos mod update ALIAS` wählt den
 neuesten stabilen Git-Tag, auch bei einer neuen Hauptversion.
 Manifest und Lockdatei gehören gemeinsam in die Versionsverwaltung.
+Im Manifest verlangt eine Git-Quelle eine konkrete Version oder einen
+vollständigen Commit. Die CLI löst `@latest` einmalig zum neuesten stabilen
+Tag auf. Ein vorhandener Pin bleibt auch bei verschobenem Tag verbindlich.
+
+Bei `quelle@current` lösen `mod get`, `run` und `mod install` den Standardbranch einmalig zu einem
+Commit auf. `mod get` speichert diesen Commit in Manifest und Lockdatei.
+`run` und `mod install` verändern die Dateien des aufrufenden Projekts nicht.
+Der Store hält jede Git-Abhängigkeit separat. Ein relativer Pfad in einem
+geladenen Paket darf dessen Paketordner nicht verlassen.
 `phos mod list` zeigt direkte Abhängigkeiten. `phos mod graph` zeigt aktive
 Importe des ausgewählten Ziels und Profils. `phos mod vendor` legt fixierte
 Git-Pakete unter `vendor/phos/` ab. Lokale Pfade bleiben bestehen.

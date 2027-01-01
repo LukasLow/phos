@@ -113,7 +113,7 @@ fn modules_and_tools() {
         "app.phos",
         "from .mail import answer\ndef main():\n    print(answer())\n",
     );
-    p.write("mail/__init__.phos", "from .model import answer\n");
+    p.write("mail/__init__.phos", "from .model include answer\n");
     p.write("mail/model.phos", "def answer() -> Int:\n    return 42\n");
     p.succeeds(&["./app.phos"], "42\n");
     p.succeeds(&["meinproj/app", "-p", "prod"], "42\n");
