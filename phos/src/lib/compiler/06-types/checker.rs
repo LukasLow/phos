@@ -131,27 +131,6 @@ pub fn check_program(program: &Program, file: &str) -> Result<CheckOutput, PhosE
     check_with_imports(program, file, std::iter::empty(), std::iter::empty())
 }
 
-fn wide_signature_api(api: &crate::codegen::ModuleApi) -> bool {
-    api.fn_param_types
-        .values()
-        .flatten()
-        .flatten()
-        .any(|ty| WideIntKind::from_type(ty).is_some())
-        || api
-            .fn_returns
-            .values()
-            .flatten()
-            .any(|ret| WideIntKind::from_type(&ret.ty).is_some())
-}
-
-fn wide_import_error(file: &str, span: Span) -> PhosError {
-    PhosError::new(
-        file,
-        span,
-        "I256/U256 bis I4096/U4096: Module mit breiten Funktionssignaturen sind zunächst nur eigenständig verfügbar und dürfen nicht importiert werden.",
-    )
-}
-
 /// Resolve direct type aliases from the exporting module, including re-exports.
 /// The two iterators follow module and from-imports in source order.
 pub(crate) fn check_with_imports<'a>(
@@ -163,9 +142,6 @@ pub(crate) fn check_with_imports<'a>(
     let _timing = crate::timings::span("type-analysis");
     let mut checker = Checker::new(file);
     for (imp, api) in program.imports.iter().zip(modules) {
-        if api.is_some_and(wide_signature_api) {
-            return Err(wide_import_error(file, imp.span));
-        }
         if imp.path.is_bare()
             && let Some(api) = api
         {
@@ -174,13 +150,7 @@ pub(crate) fn check_with_imports<'a>(
                 .extend(api.units.declared_names().cloned());
         }
     }
-    let imports = imports.collect::<Vec<_>>();
-    for (imp, api) in program.from_imports.iter().zip(&imports) {
-        if api.is_some_and(wide_signature_api) {
-            return Err(wide_import_error(file, imp.span));
-        }
-    }
-    checker.run(program, imports.into_iter())?;
+    checker.run(program, imports)?;
     checker
         .warnings
         .sort_by_key(|w| (w.span.line, w.span.col_start));
@@ -325,7 +295,21 @@ impl<'a> Checker<'a> {
                     )
                     .with_hint("Jede Konstante auf Modulebene darf nur einmal angelegt werden."));
                 }
-                self.check_const_expr(&c.value, &c.name)?;
+                // Only a typed module constant can contain an oversized literal.
+                // Its exact signed bounds are checked during type analysis.
+                let magnitude = match &c.value {
+                    Expr::Unary {
+                        op: UnaryOp::Neg,
+                        expr,
+                        ..
+                    } => expr.as_ref(),
+                    other => other,
+                };
+                if !matches!(magnitude, Expr::WideInt(..))
+                    || c.ty.as_ref().and_then(WideIntKind::from_type).is_none()
+                {
+                    self.check_const_expr(&c.value, &c.name)?;
+                }
                 self.module_consts.insert(c.name.clone());
                 module_scope.insert(
                     c.name.clone(),
@@ -583,6 +567,11 @@ impl<'a> Checker<'a> {
 
     fn check_const_expr(&mut self, expr: &Expr, const_name: &str) -> Result<(), PhosError> {
         match expr {
+            Expr::WideInt(_, span) => Err(PhosError::new(
+                self.file,
+                *span,
+                "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096.",
+            )),
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
             Expr::Quantity { unit, span, .. } => self.check_unit_path(unit.as_deref(), *span),
             Expr::Embed(..) | Expr::UnitNumber(..) => Ok(()),
@@ -1403,8 +1392,6 @@ impl<'a> Checker<'a> {
                 self.pop_scope();
                 Ok(())
             }
-            // The isolated signature/literal validator owns this exact
-            // leaf's type and range checks; there are no names to resolve.
             Expr::WideInt(..) => Ok(()),
             Expr::ForeignBlock { inputs, ret, .. } => {
                 if let Some(ty) = ret {

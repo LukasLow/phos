@@ -431,11 +431,9 @@ fn standalone_wide_signatures_return_canonical_owned_literals_for_all_widths() {
         p.both(&source, &expected);
         for prod in [false, true] {
             let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
-            for (ty, canonical) in &returns {
+            for (ty, _) in &returns {
                 assert!(
-                    generated.contains(&format!(
-                        "return phos_runtime::prelude::{ty}::from_decimal(\"{canonical}\");"
-                    )),
+                    generated.contains(&format!("return phos_runtime::prelude::{ty}::from_words(")),
                     "{ty} {generated}"
                 );
             }
@@ -555,25 +553,19 @@ fn standalone_wide_signatures_borrow_direct_literal_arguments_for_all_widths() {
         p.both(&source, &expected);
         for prod in [false, true] {
             let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
-            for (suffix, ty, literal, upper) in &literals {
+            for (suffix, ty, _, _) in &literals {
                 assert!(generated.contains(&format!(
                     "fn show_{suffix}(value: &phos_runtime::prelude::{ty})"
                 )));
                 assert!(
                     generated.contains(&format!(
-                        "show_{suffix}(&phos_runtime::prelude::{ty}::from_decimal(\"{literal}\"))"
+                        "show_{suffix}(&phos_runtime::prelude::{ty}::from_words("
                     )),
                     "{generated}"
                 );
                 assert!(
                     generated.contains(&format!(
-                        "identify_{suffix}(&phos_runtime::prelude::{ty}::from_decimal(\"{upper}\"))"
-                    )),
-                    "{generated}"
-                );
-                assert!(
-                    generated.contains(&format!(
-                        "&phos_runtime::prelude::{ty}::from_decimal(\"0\")"
+                        "identify_{suffix}(&phos_runtime::prelude::{ty}::from_words("
                     )),
                     "{generated}"
                 );
@@ -728,89 +720,59 @@ fn fixed_wide_add_sub_returns_owned_results_without_moving_all_ten_types() {
     }
 }
 
+// Each failing operation terminates its process. Compile one dispatcher per
+// profile so testing all failure paths doesn't require hundreds of builds.
+fn check_wide_failures(p: &Project, cases: &[(String, &str)]) {
+    let path = p.dir.join("main.phos");
+    let mut source = String::from(
+        r#"def!rs case_number() -> Int:
+    return rs() -> Int { std::env::args().nth(1).unwrap().parse::<i64>().unwrap() }
+
+def main():
+    selected := case_number()
+"#,
+    );
+    for index in 0..cases.len() {
+        source.push_str(&format!(
+            "    if selected == {index}:\n        case_{index}()\n"
+        ));
+    }
+    for (index, (case, _)) in cases.iter().enumerate() {
+        source.push_str(&case.replacen("def main()", &format!("def case_{index}()"), 1));
+    }
+    fs::write(&path, source).unwrap();
+    for prod in [false, true] {
+        let (binary, _) = p
+            .driver
+            .build(&path, prod, None)
+            .unwrap_or_else(|e| panic!("{}", e.render()));
+        for (index, (case, message)) in cases.iter().enumerate() {
+            let out = std::process::Command::new(&binary)
+                .arg(index.to_string())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{case} {out:?}");
+            assert!(out.stdout.is_empty(), "{case}");
+            assert_eq!(String::from_utf8_lossy(&out.stderr), *message, "{case}");
+        }
+    }
+}
+
 #[test]
 fn fixed_wide_add_sub_overflow_is_checked_at_runtime_in_both_profiles() {
     let p = Project::new();
-    let mut count = 0;
+    let mut cases = Vec::new();
     for [kind, op, left, right, expected] in wide_add_sub_vectors() {
         if expected != "overflow" {
             continue;
         }
-        count += 1;
         let source = format!(
             "def main():\n    first {kind} := {left}\n    second {kind} := {right}\n    view := second!read\n    result {kind} := first {op} view\n    print(result, first, second)\n"
         );
-        for prod in [false, true] {
-            let out = p.run(&source, prod);
-            assert_eq!(out.status.code(), Some(1), "{kind} {op} {left} {right}");
-            assert!(out.stdout.is_empty());
-            assert_eq!(
-                String::from_utf8_lossy(&out.stderr),
-                "Phos: Ganzzahl-Überlauf (overflow)\n"
-            );
-        }
+        cases.push((source, "Phos: Ganzzahl-Überlauf (overflow)\n"));
     }
-    assert_eq!(count, 50);
-}
-
-#[test]
-fn fixed_wide_add_sub_rejects_unproven_contexts_before_lowering() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let reject = |source: &str| {
-        fs::write(&path, source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for error in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                let CompileError::Frontend(text) = error else {
-                    panic!("expected frontend error: {profile} {source}")
-                };
-                assert!(
-                    text.contains("I256/U256") && text.contains("main.phos:"),
-                    "{profile}: {source}\n{text}"
-                );
-            }
-        }
-    };
-    for stmt in [
-        "result := first + second",
-        "result Int := first - second",
-        "result U512 := first + second",
-        "result I256 := first - second",
-        "result U256 := first + 1",
-        "result U256 := 1 + second",
-        "result U256 := 1 + 2",
-        "result U256 := first + larger",
-        "result U256 := first - signed",
-        "result U256 := first + scalar",
-        "result U256 := first + unknown",
-        "result U256 := first + second + first",
-        "result U256 := first!read - second",
-        "result U256 := first - second.value",
-        "result U256 := first + second[0]",
-        "first = first + second",
-        "first += second",
-        "print(first + second)",
-        "if true:\n        result U256 := first + second",
-        "first U256 := first - second",
-    ] {
-        reject(&format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    scalar Int := 1\n    signed I256 := 1\n    larger U512 := 1\n    {stmt}\n"
-        ));
-    }
-    for body in [
-        "return first + second",
-        "result U256 := first + 1\n    return result",
-    ] {
-        reject(&format!(
-            "def main():\n    print(0)\n\ndef rejected(first U256, second U256!read) -> U256:\n    {body}\n"
-        ));
-    }
-    p.both("def main():\n    first Int := 4\n    second Int := 2\n    print(first + second, first - second)\n", "6 2\n");
+    assert_eq!(cases.len(), 50);
+    check_wide_failures(&p, &cases);
 }
 
 const WIDE_MUL_NEG_VECTORS: &str = include_str!("wide-fixed-mul-neg-vectors.tsv");
@@ -897,12 +859,11 @@ fn fixed_wide_multiplication_and_signed_negation_borrow_and_preserve_operands() 
 #[test]
 fn fixed_wide_multiplication_and_negation_overflow_are_runtime_errors() {
     let p = Project::new();
-    let mut count = 0;
+    let mut cases = Vec::new();
     for [kind, op, left, right, expected] in wide_mul_neg_vectors() {
         if expected != "overflow" {
             continue;
         }
-        count += 1;
         let source = if op == "*" {
             format!(
                 "def main():\n    first {kind} := {left}\n    second {kind} := {right}\n    view := second!read\n    result {kind} := first * view\n    print(result)\n"
@@ -912,76 +873,10 @@ fn fixed_wide_multiplication_and_negation_overflow_are_runtime_errors() {
                 "def main():\n    first {kind} := {left}\n    view := first!read\n    result {kind} := -view\n    print(result)\n"
             )
         };
-        for prod in [false, true] {
-            let out = p.run(&source, prod);
-            assert_eq!(out.status.code(), Some(1), "{source}");
-            assert!(out.stdout.is_empty());
-            assert_eq!(
-                String::from_utf8_lossy(&out.stderr),
-                "Phos: Ganzzahl-Überlauf (overflow)\n"
-            );
-        }
+        cases.push((source, "Phos: Ganzzahl-Überlauf (overflow)\n"));
     }
-    assert_eq!(count, 45);
-}
-
-#[test]
-fn fixed_wide_multiplication_and_signed_negation_reject_unproven_contexts() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let reject = |source: &str| {
-        fs::write(&path, source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for error in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                let CompileError::Frontend(text) = error else {
-                    panic!("expected frontend error: {profile} {source}")
-                };
-                assert!(
-                    text.contains("I256/U256") && text.contains("main.phos:"),
-                    "{profile}: {source}\n{text}"
-                );
-            }
-        }
-    };
-    for stmt in [
-        "result := first * second",
-        "result U512 := first * second",
-        "result U256 := first * 1",
-        "result U256 := 1 * second",
-        "result U256 := first * signed",
-        "result U256 := first * larger",
-        "result U256 := first * first * second",
-        "result U256 := first!read * second",
-        "result U256 := first * unknown",
-        "result U256 := -first",
-        "result U256 := -zero",
-        "result I256 := -first",
-        "result I512 := -signed",
-        "result := -signed",
-        "result I256 := -unknown",
-        "result I256 := -signed.value",
-        "result I256 := -signed[0]",
-        "result I256 := -missing()",
-        "result I256 := -signed!read",
-        "result I256 := -signed + signed",
-        "result I256 := --signed",
-        "print(-signed)",
-        "print(first * second)",
-        "first *= second",
-    ] {
-        reject(&format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    zero U256 := 0\n    larger U512 := 1\n    signed I256 := -1\n    {stmt}\n"
-        ));
-    }
-    p.both(
-        "def main():\n    first Int := 4\n    second Int := 2\n    print(first * second, -first)\n",
-        "8 -4\n",
-    );
+    assert_eq!(cases.len(), 45);
+    check_wide_failures(&p, &cases);
 }
 
 const WIDE_QUOT_REM_VECTORS: &str = include_str!("wide-fixed-quot-rem-vectors.tsv");
@@ -1057,7 +952,7 @@ fn fixed_wide_quotient_and_remainder_are_truncating_owned_results() {
 #[test]
 fn fixed_wide_quotient_and_remainder_check_zero_and_signed_min_overflow() {
     let p = Project::new();
-    let mut count = 0;
+    let mut cases = Vec::new();
     for [kind, a, b, q, r] in wide_quot_rem_vectors() {
         for (op, expected) in [("//", q), ("%", r)] {
             let message = match expected {
@@ -1065,71 +960,14 @@ fn fixed_wide_quotient_and_remainder_check_zero_and_signed_min_overflow() {
                 "overflow" => "Phos: Ganzzahl-Überlauf (overflow)\n",
                 _ => continue,
             };
-            count += 1;
             let source = format!(
                 "def main():\n    first {kind} := {a}\n    second {kind} := {b}\n    view := second!read\n    result {kind} := first {op} view\n    print(result)\n"
             );
-            for prod in [false, true] {
-                let out = p.run(&source, prod);
-                assert_eq!(out.status.code(), Some(1), "{source}");
-                assert!(out.stdout.is_empty());
-                assert_eq!(String::from_utf8_lossy(&out.stderr), message, "{source}");
-            }
+            cases.push((source, message));
         }
     }
-    assert_eq!(count, 40);
-}
-
-#[test]
-fn fixed_wide_quotient_remainder_reject_unproven_contexts() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let reject = |source: &str| {
-        fs::write(&path, source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for error in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                let CompileError::Frontend(text) = error else {
-                    panic!("expected frontend error: {profile} {source}")
-                };
-                assert!(
-                    text.contains("I256/U256") && text.contains("main.phos:"),
-                    "{profile}: {source}\n{text}"
-                );
-            }
-        }
-    };
-    for stmt in [
-        "result := first // second",
-        "result U512 := first % second",
-        "result U256 := first / second",
-        "result U256 := first // 1",
-        "result U256 := 1 % second",
-        "result U256 := 1 // 2",
-        "result U256 := first % signed",
-        "result U256 := first // larger",
-        "result U256 := first % unknown",
-        "result U256 := first // second % first",
-        "result U256 := first!read // second",
-        "result U256 := first % second.value",
-        "result U256 := first // second[0]",
-        "result I256 := first // second",
-        "print(first // second)",
-        "print(first % second)",
-        "first = first // second",
-    ] {
-        reject(&format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    signed I256 := -1\n    larger U512 := 1\n    {stmt}\n"
-        ));
-    }
-    p.both(
-        "def main():\n    print(-7 // 3, -7 % 3, 7 // -3, 7 % -3)\n",
-        "-2 -1 -2 1\n",
-    );
+    assert_eq!(cases.len(), 40);
+    check_wide_failures(&p, &cases);
 }
 
 const WIDE_SHIFT_VECTORS: &str = include_str!("wide-fixed-shift-vectors.tsv");
@@ -1198,6 +1036,7 @@ fn fixed_wide_shifts_use_signed_bit_patterns_and_preserve_operands() {
 fn fixed_wide_shifts_check_literal_and_runtime_distances_without_narrowing() {
     use phos::comptime::BuildContext;
     let p = Project::new();
+    let mut cases = Vec::new();
     let path = p.dir.join("main.phos");
     for width in [256, 512, 1024, 2048, 4096] {
         for prefix in ["I", "U"] {
@@ -1245,76 +1084,13 @@ fn fixed_wide_shifts_check_literal_and_runtime_distances_without_narrowing() {
                     let source = format!(
                         "def main():\n    input {kind} := 0\n    count {count_ty} := {count}\n    result {kind} := input {op} count\n    print(result)\n"
                     );
-                    for prod in [false, true] {
-                        let out = p.run(&source, prod);
-                        assert_eq!(out.status.code(), Some(1), "{source}\n{out:?}");
-                        assert!(out.stdout.is_empty(), "{source}\n{out:?}");
-                        assert_eq!(
-                            String::from_utf8_lossy(&out.stderr),
-                            "Phos: Ungültiger Shift-Abstand\n"
-                        );
-                    }
+                    cases.push((source, "Phos: Ungültiger Shift-Abstand\n"));
                 }
             }
         }
     }
-}
-
-#[test]
-fn fixed_wide_shifts_require_proven_native_count_and_direct_typed_scope() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let mut source =
-        "def main():\n    input U256 := 1\n    zero U256 := input << -0\n    print(zero)\n"
-            .to_owned();
-    for (idx, ty) in [
-        "Int", "I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "Usize",
-    ]
-    .iter()
-    .enumerate()
-    {
-        source.push_str(&format!("    count_{idx} {ty} := 7\n    result_{idx} U256 := input << count_{idx}\n    print(result_{idx}, count_{idx})\n"));
-    }
-    p.both(&source, &format!("1\n{}", "128 7\n".repeat(12)));
-    let path = p.dir.join("main.phos");
-    for statement in [
-        "result := first << 1",
-        "result Bool := first >> 1",
-        "result U512 := first << 1",
-        "result I256 := first << 1",
-        "result U256 := first << second",
-        "result U256 := first >> inferred",
-        "result U256 := first >> float_count",
-        "result U256 := first >> bool_count",
-        "result U256 := first >> signed_size",
-        "result U256 := scalar << 1",
-        "result U256 := first << (scalar + 1)",
-        "result U256 := first << unknown",
-        "result U256 := first << scalar!read",
-        "result U256 := first!read << scalar",
-        "result U256 := 1 << scalar",
-        "print(first >> 1)",
-        "first = first << scalar",
-    ] {
-        let source = format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    inferred := 1\n    scalar U8 := 1\n    computed U8 := scalar + 1\n    float_count F64 := 1.0\n    bool_count Bool := true\n    signed_size Isize := 1\n    {statement}\n"
-        );
-        fs::write(&path, &source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for err in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                assert!(
-                    matches!(err, CompileError::Frontend(_)),
-                    "{source}\n{}",
-                    err.render()
-                );
-            }
-        }
-    }
-    p.both("def main():\n    signed I8 := -3\n    minimum I8 := -128\n    print(signed >> 1, minimum << 1)\n", "-2 0\n");
+    assert_eq!(cases.len(), 100);
+    check_wide_failures(&p, &cases);
 }
 
 #[test]
@@ -1428,39 +1204,6 @@ fn fixed_wide_computed_count_distinguishes_scalar_overflow_from_shift_distance()
     }
 }
 
-#[test]
-fn fixed_wide_computed_count_rejects_unproven_native_bindings() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    for setup in [
-        "inferred := 1\n    count Int := inferred + 1",
-        "base U8 := 1 << 2\n    count U8 := base + 1",
-        "base U8 := 1\n    count Int := base + 1",
-        "base U8 := 1\n    count U8 := base | 1",
-        "base U8 := 2\n    count U8 := base // 2",
-        "base U8 := 1\n    count := base + 1",
-    ] {
-        let source = format!(
-            "def main():\n    input U256 := 1\n    {setup}\n    result U256 := input << count\n    print(result)\n"
-        );
-        fs::write(&path, &source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for err in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                assert!(
-                    matches!(err, CompileError::Frontend(_)),
-                    "{source}: {}",
-                    err.render()
-                );
-            }
-        }
-    }
-}
-
 const WIDE_BITWISE_VECTORS: &str = include_str!("wide-fixed-bitwise-vectors.tsv");
 
 #[test]
@@ -1525,58 +1268,6 @@ fn fixed_wide_bitwise_uses_declared_width_signed_patterns_and_owned_results() {
     }
 }
 
-#[test]
-fn fixed_wide_bitwise_declines_unproven_contexts_and_leaves_scalar_operations_unchanged() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let reject = |source: &str| {
-        fs::write(&path, source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for error in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                let CompileError::Frontend(text) = error else {
-                    panic!("expected frontend error: {profile} {source}")
-                };
-                assert!(
-                    text.contains("I256/U256") && text.contains("main.phos:"),
-                    "{profile}: {source}\n{text}"
-                );
-            }
-        }
-    };
-    for stmt in [
-        "result := first & second",
-        "result Bool := first | second",
-        "result U512 := first ^ second",
-        "result U256 := first & 1",
-        "result U256 := 1 | second",
-        "result U256 := first & signed",
-        "result U256 := first | larger",
-        "result U256 := first ^ unknown",
-        "result U256 := first & second | first",
-        "result U256 := first!read ^ second",
-        "result U256 := first | second.value",
-        "result U256 := first & second[0]",
-        "result U256 := first << second",
-        "print(first ^ second)",
-        "first = first | second",
-    ] {
-        reject(&format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    signed I256 := -1\n    larger U512 := 1\n    {stmt}\n"
-        ));
-    }
-    p.both(
-        "def main():\n    print(7 & 3, 5 | 2, 3 ^ 1, 1 << 4, 16 >> 2)\n",
-        "3 7 2 16 4\n",
-    );
-}
-
-// Fixed reference values were independently generated using Python integers.
-// Column order: kind, input literals, six expected flags, canonical values.
 const WIDE_COMPARISON_VECTORS: &str = include_str!("wide-fixed-comparison-vectors.tsv");
 
 #[test]
@@ -1713,174 +1404,6 @@ fn same_kind_fixed_wide_comparisons_borrow_without_moving_all_ten_types() {
 }
 
 #[test]
-fn fixed_wide_comparisons_reject_unproven_contexts_before_lowering() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let reject = |source: &str| {
-        fs::write(&path, source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            for error in [
-                p.driver.check_with_context(&path, &ctx).unwrap_err(),
-                p.driver.build_with_context(&path, None, &ctx).unwrap_err(),
-            ] {
-                let CompileError::Frontend(text) = error else {
-                    panic!("expected frontend error: {profile} {source}")
-                };
-                assert!(
-                    text.contains("I256/U256") && text.contains("main.phos:"),
-                    "{profile}: {source}\n{text}"
-                );
-            }
-        }
-    };
-    for stmt in [
-        "result := first < second",
-        "result Int := first < second",
-        "result Bool := first < 1",
-        "result Bool := first!read < second",
-        "result Bool := first < second!read",
-        "result Bool := first + second",
-        "result Bool := first & second",
-        "result Bool := first == scalar",
-        "result Bool := first == signed",
-        "result Bool := first == larger",
-        "result Bool := first < second.value",
-        "result Bool := first < second[0]",
-        "result Bool := first < missing()",
-        "result Bool := (first < second) and true",
-        "print(first < second)",
-        "if first < second:\n        print(1)",
-        "first < second",
-        "result Bool := first == unknown",
-        "first Bool := first == second",
-    ] {
-        reject(&format!(
-            "def main():\n    first U256 := 1\n    second U256 := 2\n    scalar Int := 1\n    signed I256 := 1\n    larger U512 := 1\n    {stmt}\n"
-        ));
-    }
-    for body in [
-        "print(first == second)",
-        "result := first < second",
-        "result Bool := first + second",
-        "if first < second:\n        print(1)",
-    ] {
-        reject(&format!(
-            "def main():\n    print(0)\n\ndef unused(first U256, second U256!read):\n    {body}\n"
-        ));
-    }
-    p.both("def main():\n    first Int := 1\n    second Int := 2\n    print(first < second, first == second, \"a\" == \"a\")\n", "true false true\n");
-}
-
-#[test]
-fn standalone_wide_signatures_reject_unproven_callers_and_unsupported_contexts() {
-    use phos::comptime::BuildContext;
-    let p = Project::new();
-    let path = p.dir.join("main.phos");
-    let reject = |source: &str| {
-        fs::write(&path, source).unwrap();
-        for profile in ["dev", "prod"] {
-            let ctx = BuildContext::for_host(profile);
-            let check = p.driver.check_with_context(&path, &ctx).unwrap_err();
-            let build = p.driver.build_with_context(&path, None, &ctx).unwrap_err();
-            for error in [check, build] {
-                let CompileError::Frontend(text) = error else {
-                    panic!("expected frontend failure: {profile} {source}")
-                };
-                assert!(
-                    text.contains("I256/U256") && text.contains("main.phos:"),
-                    "{profile}: {source}\n{text}"
-                );
-            }
-        }
-    };
-    let signature = "def show(value U256):\n    print(value)\n\ndef identify(value U256!read) -> U256:\n    return value\n\n";
-    for body in [
-        "show()",
-        "show(1, 2)",
-        "show(value=1)",
-        "show(1 + 2)",
-        "show((1))",
-        "(show)(1)",
-        "show(1!read)",
-        "show(1!take)",
-        "show := 1\n    show(1)",
-        "show(1)\n    show := 2",
-        "print(115792089237316195423570985008687907853269984665640564039457584007913129639935)",
-        "result U256 := missing(1)",
-        "result := identify(1)",
-        "result U512 := identify(1)",
-        "print(identify(1))",
-        "identify(1)",
-        "callback := show",
-        "show := 1\n    print(show)",
-        "print(show)",
-        "value U512 := 1\n    show(value)",
-        "value I256 := 1\n    show(value)",
-        "value U256 := 1\n    show(value!read)",
-        "value U256 := 1\n    show(value!mut)",
-        "value U256 := 1\n    show(value!take)",
-        "value U256 := 1\n    show(value!copy)",
-        "value U256 := 1\n    result := identify(value)",
-        "value U256 := 1\n    result U512 := identify(value)",
-        "value U256 := 1\n    identify(value)",
-        "value U256 := 1\n    print(identify(value))",
-        "value U256 := 1\n    result U256 := missing(value)",
-        "value U256 := 1\n    if true:\n        show(value)",
-        "value U256 := 1\n    value = 2",
-    ] {
-        reject(&format!("{signature}def main():\n    {body}\n"));
-    }
-    for declaration in [
-        "def show(value U256!take):\n    print(value)",
-        "def show(value U256!mut):\n    print(value)",
-        "def show(value U256!copy):\n    print(value)",
-        "def show(value U256, second U512):\n    print(value, second)",
-        "def show(value U256, second U8):\n    print(value, second)",
-        "def show(value U256) -> U512:\n    return value",
-        "def show(value U256) -> U256!read:\n    return value",
-        "def show(value U256) -> U256:\n    return 1 + 2",
-        "def show(value U256) -> U256:\n    return (1)",
-        "def show(value U256) -> U256:\n    if true:\n        return 1",
-        "def show() -> U256:\n    return 1",
-        "def show(value U256) -> U256:\n    other U512 := 1\n    return other",
-        "def show(value U256) -> U256:\n    print(value)",
-        "def show(value U256):\n    value = 1",
-        "def show[Item](value U256):\n    print(value)",
-        "def show(value List[U256]):\n    print(value)",
-        "def!rs show(value U256):\n    print(value)",
-        "type Holder all:\n    data U8\n\ndef Holder.show(self, value U256):\n    print(value)",
-        "def show(value u256):\n    print(value)",
-        "def show(value U256):\n    show := value!read\n    print(show)",
-        "def show(value U256):\n    print(value)\n\ndef unused():\n    callback := show",
-        "def show(value U256):\n    print(value)\n\ndef unused():\n    show(1 + 2)",
-        "def show(value U256):\n    print(value)\n\ndef show(value I256):\n    print(value)",
-        "def show(value U256):\n    print(value)\n\ndef unused(show U256):\n    show(1)",
-        "comptime if true:\n    def show(value U256):\n        print(value)",
-        "type Holder all:\n    data U8\n\ndef show(value U256):\n    print(value)",
-        "def show(value U256):\n    print(value)\n\ntest \"unsupported\":\n    show(1)",
-        "api module:\n    docs:\n        summary \"Unsupported\"\n\ndef show(value U256):\n    print(value)",
-    ] {
-        reject(&format!("{declaration}\n\ndef main():\n    print(0)\n"));
-    }
-    reject("def main():\n    value U256 := missing()\n    print(value)\n");
-    fs::write(
-        p.dir.join("provider.phos"),
-        "def show(value U256):\n    print(value)\n",
-    )
-    .unwrap();
-    for source in [
-        "import .provider\n\ndef main():\n    provider:show(1)\n",
-        "from .provider import show as renamed\n\ndef main():\n    renamed(1)\n",
-        "import .provider\n\ndef main():\n    print(0)\n",
-        "import .provider\n\ndef consume(value U256):\n    print(value)\n\ndef main():\n    print(0)\n",
-    ] {
-        reject(source);
-    }
-}
-
-#[test]
 fn wider_fixed_decimal_bounds_and_immutable_aliases_roundtrip() {
     let p = Project::new();
     for line in WIDE_FIXED_VECTORS
@@ -1934,18 +1457,8 @@ fn wider_fixed_decimal_bounds_and_immutable_aliases_roundtrip() {
         // Both compiler profiles lower exactly to the chosen concrete type.
         for prod in [false, true] {
             let generated = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
-            assert!(generated.contains(&format!(
-                "phos_runtime::prelude::I{bits}::from_decimal(\"{min}\")"
-            )));
-            assert!(generated.contains(&format!(
-                "phos_runtime::prelude::U{bits}::from_decimal(\"{unsigned_max}\")"
-            )));
-            assert!(
-                generated.contains(&format!(
-                    "phos_runtime::prelude::U{bits}::from_decimal(\"{high}\")"
-                )),
-                "leading zero canonicalization ({bits})"
-            );
+            assert!(generated.contains(&format!("phos_runtime::prelude::I{bits}::from_words(")));
+            assert!(generated.contains(&format!("phos_runtime::prelude::U{bits}::from_words(")));
             assert!(
                 generated.contains("let mut source_view = &minimum;")
                     && generated.contains("let mut nested = &*unsigned_view;")
@@ -1958,9 +1471,7 @@ fn wider_fixed_decimal_bounds_and_immutable_aliases_roundtrip() {
         );
         for prod in [false, true] {
             let emitted = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
-            assert!(emitted.contains(&format!(
-                "phos_runtime::prelude::U{bits}::from_decimal(\"1\")"
-            )));
+            assert!(emitted.contains(&format!("phos_runtime::prelude::U{bits}::from_words(")));
         }
     }
     p.both(
@@ -1971,7 +1482,7 @@ fn wider_fixed_decimal_bounds_and_immutable_aliases_roundtrip() {
 }
 
 #[test]
-fn wider_fixed_decimal_adjacent_invalid_and_unsupported_contexts_reject_before_lowering() {
+fn wider_fixed_decimal_invalid_bounds_and_missing_type_reject_before_lowering() {
     use phos::comptime::BuildContext;
     let p = Project::new();
     let path = p.dir.join("main.phos");
@@ -2012,23 +1523,10 @@ fn wider_fixed_decimal_adjacent_invalid_and_unsupported_contexts_reject_before_l
                 &format!("{sign}{bits}-Bereich"),
             );
         }
-        for source in [
-            format!(
-                "def unused(value I{bits}!mut):\n    print(value)\n\ndef main():\n    print(0)\n"
-            ),
-            format!("def unused() -> U{bits}:\n    return 1\n\ndef main():\n    print(0)\n"),
-            format!("def main():\n    value u{bits} := 1\n    print(value)\n"),
-            format!("def main():\n    value U{bits} := 1 + 1\n    print(value)\n"),
-            format!("def main():\n    value I{bits} := 1\n    print(value + 1)\n"),
-            format!(
-                "def main():\n    value U{bits} := 1\n    view := value!read\n    print(view!mut)\n"
-            ),
-            format!(
-                "def main():\n    value U{bits} := 1\n    view := value!read\n    print([view])\n"
-            ),
-        ] {
-            reject(&source, "I256/U256");
-        }
+        reject(
+            &format!("def main():\n    value u{bits} := 1\n    print(value)\n"),
+            &format!("Schreibe `U{bits}` statt `u{bits}`"),
+        );
     }
     reject(
         &format!(
@@ -2113,8 +1611,10 @@ def main():
     let path = p.dir.join("main.phos");
     for prod in [false, true] {
         let generated = p.driver.emit_rust(&path, prod).unwrap();
-        assert!(generated.contains("phos_runtime::prelude::I256::from_decimal(\"-57896044618658097711785492504343953926634992332820282019728792003956564819968\")"));
-        assert!(generated.contains("phos_runtime::prelude::U256::from_decimal(\"115792089237316195423570985008687907853269984665640564039457584007913129639935\")"));
+        assert!(generated.contains(
+            "phos_runtime::prelude::I256::from_words(true, [0, 0, 0, 9223372036854775808])"
+        ));
+        assert!(generated.contains("phos_runtime::prelude::U256::from_words([18446744073709551615, 18446744073709551615, 18446744073709551615, 18446744073709551615])"));
     }
     // Same project/cache, different wide literal must never reuse the old value.
     p.both("def main():\n    value U256 := 340282366920938463463374607431768211457\n    print(value)\n", "340282366920938463463374607431768211457\n");
@@ -2156,53 +1656,19 @@ fn wide256_local_read_aliases_use_ordinary_immutable_borrows() {
 }
 
 #[test]
-fn wide256_rejects_out_of_range_and_unsupported_contexts_in_frontend() {
+fn wide256_rejects_out_of_range_and_untyped_literals() {
     use phos::comptime::BuildContext;
     let p = Project::new();
     let path = p.dir.join("main.phos");
-    let mut cases = vec![
+    let cases = vec![
         ("def main():\n    value I256 := 57896044618658097711785492504343953926634992332820282019728792003956564819968\n    print(value)\n".to_owned(), "I256-Bereich"),
         ("def main():\n    value I256 := -57896044618658097711785492504343953926634992332820282019728792003956564819969\n    print(value)\n".to_owned(), "I256-Bereich"),
         ("def main():\n    value U256 := 115792089237316195423570985008687907853269984665640564039457584007913129639936\n    print(value)\n".to_owned(), "U256-Bereich"),
         ("def main():\n    value U256 := -0\n    print(value)\n".to_owned(), "U256-Bereich"),
         ("def main():\n    value U256 := -1\n    print(value)\n".to_owned(), "U256-Bereich"),
         ("def main():\n    value := 340282366920938463463374607431768211456\n    print(value)\n".to_owned(), "I256"),
-        ("def main():\n    value U256 := 1 + 1\n    print(value)\n".to_owned(), "I256/U256"),
-        ("def main():\n    value i256 := 1\n    print(value)\n".to_owned(), "I256"),
-        ("def unused(value I256!mut):\n    print(value)\n\ndef main():\n    print(0)\n".to_owned(), "I256"),
-        ("def unused() -> U256:\n    return 1\n\ndef main():\n    print(0)\n".to_owned(), "U256"),
-        ("def main():\n    if true:\n        value I256 := 1\n        print(value)\n".to_owned(), "I256/U256"),
         ("def main():\n    value U8 := 256\n    print(value)\n".to_owned(), "U8"),
     ];
-    for body in [
-        "print(value + 1)",
-        "value = 2",
-        "value += 1",
-        "other := value",
-        "print(value << 1)",
-        "print(f\"{value}\")",
-        "print(len(value))",
-        "return value",
-        "print([value])",
-        "print(value!take)",
-        "view := value!read\n    view = 1",
-        "view := value!read\n    view += 1",
-        "view := value!read\n    print(view!mut)",
-        "view := value!read\n    print(view!take)",
-        "view := value!read\n    print(view!copy)",
-        "view := value!read\n    copy := view",
-        "view := value!read\n    print([view])",
-        "view := value!read\n    print(view + 1)",
-        "view := value!read\n    print(len(view))",
-        "view U256 := value!read",
-        "view := value!read\n    view := value!read",
-        "view := value!read\n    value = 2",
-    ] {
-        cases.push((
-            format!("def main():\n    value U256 := 1\n    {body}\n"),
-            "I256/U256",
-        ));
-    }
     for (source, diagnostic) in cases {
         fs::write(&path, &source).unwrap();
         for profile in ["dev", "prod"] {
@@ -2517,4 +1983,109 @@ def main():
         );
         p.rejects(&source, "Indexgrenze");
     }
+}
+
+#[test]
+fn wide_imports_nested_operations_and_control_flow() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("helpers.phos"),
+        r#"def high() -> U4096:
+    return 1 << 4095
+
+def combine(value U4096, amount Int) -> U4096:
+    return (value + 1) << amount
+"#,
+    )
+    .unwrap();
+    p.both(
+        r#"import .helpers as math
+from .helpers import combine as add
+def main():
+    word U4096 := 340282366920938463463374607431768211456
+    result := add(word, 2)
+    if result > word:
+        print(result - word, math:high() >> 4095)
+    for count in 0..3:
+        word += 1
+        print(word, count)
+    items List[U4096] := [2, 4]
+    print(items[0] + items[1])
+"#,
+        "1020847100762815390390123822295304634372 1
+340282366920938463463374607431768211457 0
+340282366920938463463374607431768211458 1
+340282366920938463463374607431768211459 2
+6
+",
+    );
+}
+
+#[test]
+fn wide_fields_mutable_borrows_and_ordered_keys() {
+    Project::new().both(
+        r#"type Packet all:
+    value I512
+
+def twice(value I512!mut):
+    value += value
+
+def main():
+    packet := Packet(value=12)
+    twice(packet.value!mut)
+    packet.value = packet.value + 1
+    values Map[I512, U256] := {-2: 3, 0: 4}
+    print(packet.value, len(values))
+"#,
+        "25 2\n",
+    );
+}
+
+#[test]
+fn wide_rejects_mixed_operands_and_invalid_shift_counts() {
+    let p = Project::new();
+    p.rejects(
+        "def main():\n    value U256 := 3\n    value /= 2\n    print(value)\n",
+        "Ganzzahldivision",
+    );
+    p.rejects(
+        "VALUE := -340282366920938463463374607431768211456\ndef main():\n    print(VALUE)\n",
+        "Modulkonstanten",
+    );
+    for (expression, diagnostic) in [
+        ("word + other", "Erwartet: U512"),
+        ("word + signed", "Erwartet: I256"),
+        ("word + native", "Erwartet: U256"),
+        ("-word", "kein Vorzeichen"),
+        ("word / word", "Ganzzahldivision"),
+        ("word << other", "Shift-Abstand"),
+        ("1 << word", "Shift-Abstand"),
+        ("word >> 1.5", "Shift-Abstand"),
+        ("(word + 1) << 256", "Shift-Abstand"),
+        ("word + (2 * -1)", "U256-Bereich"),
+    ] {
+        p.rejects(&format!("def main():\n    word U256 := 1\n    other U512 := 2\n    signed I256 := 3\n    native Int := 4\n    print(word, signed, other, native)\n    print({expression})\n"),diagnostic);
+    }
+}
+
+#[test]
+fn wide_constants_and_branch_results_keep_the_declared_width() {
+    Project::new().both(
+        r#"LIMIT U256 := 340282366920938463463374607431768211456
+def choose(flag Bool) -> U256:
+    return if flag:
+        LIMIT + 1
+    else:
+        2
+
+def main():
+    print(choose(true), choose(false))
+"#,
+        "340282366920938463463374607431768211457 2\n",
+    );
+}
+
+#[test]
+fn wide_values_follow_ownership_rules() {
+    Project::new().rejects("def consume(word U256!take):\n    print(word)\n\ndef main():\n    value U256 := 1\n    consume(value)\n", "!take");
 }

@@ -41,23 +41,6 @@ impl WideIntKind {
         }
     }
 
-    // Only the unqualified annotation context reserves these spellings.
-    pub(crate) fn is_lowercase_name(name: &str) -> bool {
-        matches!(
-            name,
-            "i256"
-                | "u256"
-                | "i512"
-                | "u512"
-                | "i1024"
-                | "u1024"
-                | "i2048"
-                | "u2048"
-                | "i4096"
-                | "u4096"
-        )
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Self::I256 => "I256",
@@ -113,7 +96,7 @@ impl WideIntKind {
         }
     }
 
-    pub fn literal(self, digits: &str, negative: bool) -> Option<String> {
+    pub(crate) fn literal(self, digits: &str, negative: bool) -> Option<WideLiteral> {
         if digits.is_empty()
             || !digits.bytes().all(|b| b.is_ascii_digit())
             || (negative && !self.signed())
@@ -151,11 +134,32 @@ impl WideIntKind {
                 return None;
             }
         }
-        Some(if negative && digits != "0" {
-            format!("-{digits}")
-        } else {
-            digits.to_owned()
+        Some(WideLiteral::Checked {
+            kind: self,
+            negative: negative && digits != "0",
+            magnitude: limbs.into(),
         })
+    }
+}
+
+/// Keep exact source digits until a width is known. Codegen receives the
+/// final little-endian words, so loops never parse decimal strings at runtime.
+#[derive(Debug, Clone)]
+pub enum WideLiteral {
+    Decimal(String),
+    Checked {
+        kind: WideIntKind,
+        negative: bool,
+        magnitude: Box<[u64]>,
+    },
+}
+
+impl WideLiteral {
+    pub(crate) fn ty(&self, span: Span) -> Option<TypeExpr> {
+        match self {
+            Self::Decimal(_) => None,
+            Self::Checked { kind, .. } => Some(kind.ty(span)),
+        }
     }
 }
 
@@ -180,7 +184,8 @@ pub enum Expr {
     Convert(Box<Expr>, u128, u128, Span),
 
     Int(u128, Span),
-    WideInt(WideIntKind, String, Span),
+    /// Decimal text above U128 is kept exact until its context selects a width.
+    WideInt(WideLiteral, Span),
     Float(f64, Span),
     Str(String, Span),
     Bool(bool, Span),
@@ -296,80 +301,6 @@ impl ModuleDot {
 }
 
 impl Expr {
-    /// A narrow source shape for comparisons of two direct local names.
-    /// The caller must independently prove their types and context.
-    pub(crate) fn direct_comparison(&self) -> Option<(BinaryOp, &str, &str)> {
-        let Self::Binary {
-            op, left, right, ..
-        } = self
-        else {
-            return None;
-        };
-        if !matches!(
-            op,
-            BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
-        ) {
-            return None;
-        }
-        let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
-            return None;
-        };
-        Some((*op, left, right))
-    }
-
-    /// Direct identifier arithmetic; callers prove exact kinds and context.
-    pub(crate) fn direct_wide_binary(&self) -> Option<(BinaryOp, &str, &str)> {
-        let Self::Binary {
-            op, left, right, ..
-        } = self
-        else {
-            return None;
-        };
-        if !matches!(
-            op,
-            BinaryOp::Add
-                | BinaryOp::Sub
-                | BinaryOp::Mul
-                | BinaryOp::FloorDiv
-                | BinaryOp::Rem
-                | BinaryOp::BitAnd
-                | BinaryOp::BitOr
-                | BinaryOp::BitXor
-        ) {
-            return None;
-        }
-        let (Self::Ident(left, _), Self::Ident(right, _)) = (left.as_ref(), right.as_ref()) else {
-            return None;
-        };
-        Some((*op, left, right))
-    }
-
-    pub(crate) fn direct_integer_literal(&self) -> bool {
-        matches!(self, Self::Int(..))
-            || matches!(self, Self::Unary { op: UnaryOp::Neg, expr, .. } if matches!(expr.as_ref(), Self::Int(..)))
-    }
-
-    /// Local count initialization shape only. The caller supplies prior
-    /// exact native-kind evidence; ordinary scalar checking still owns bounds.
-    pub(crate) fn wide_shift_count_initializer(&self, proven: &impl Fn(&str) -> bool) -> bool {
-        if self.direct_integer_literal() {
-            return true;
-        }
-        match self {
-            Self::Ident(name, _) => proven(name),
-            Self::Binary {
-                op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
-                left,
-                right,
-                ..
-            } => {
-                left.wide_shift_count_initializer(proven)
-                    && right.wide_shift_count_initializer(proven)
-            }
-            _ => false,
-        }
-    }
-
     pub(crate) fn wide_shift_literal_distance(&self) -> Option<u128> {
         match self {
             Self::Int(value, _) => Some(*value),
@@ -380,41 +311,6 @@ impl Expr {
             } if matches!(expr.as_ref(), Self::Int(0, _)) => Some(0),
             _ => None,
         }
-    }
-
-    /// The left has a wide kind; the count is a separate native integer.
-    pub(crate) fn direct_wide_shift(&self) -> Option<(BinaryOp, &str, &Expr)> {
-        let Self::Binary {
-            op, left, right, ..
-        } = self
-        else {
-            return None;
-        };
-        let Self::Ident(left, _) = left.as_ref() else {
-            return None;
-        };
-        if !matches!(op, BinaryOp::Shl | BinaryOp::Shr)
-            || !(matches!(right.as_ref(), Self::Ident(..)) || right.direct_integer_literal())
-        {
-            return None;
-        }
-        Some((*op, left, right))
-    }
-
-    /// Direct signed negation candidate (no literals or nested expressions).
-    pub(crate) fn direct_negated_identifier(&self) -> Option<&str> {
-        let Self::Unary {
-            op: UnaryOp::Neg,
-            expr,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let Self::Ident(name, _) = expr.as_ref() else {
-            return None;
-        };
-        Some(name)
     }
 
     /// Only a colon can select a member of an imported module.
@@ -442,7 +338,7 @@ impl Expr {
             | Expr::Map(_, s)
             | Expr::Format(_, s)
             | Expr::Int(_, s)
-            | Expr::WideInt(_, _, s)
+            | Expr::WideInt(_, s)
             | Expr::Float(_, s)
             | Expr::Str(_, s)
             | Expr::Bool(_, s)

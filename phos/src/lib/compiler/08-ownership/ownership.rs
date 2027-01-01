@@ -2420,7 +2420,7 @@ impl<'a> OwnershipChecker<'a> {
         let sp = expr.span();
         match expr {
             Expr::Int(_, _) => Some(named_ty("int", sp)),
-            Expr::WideInt(kind, _, s) => Some(kind.ty(*s)),
+            Expr::WideInt(literal, s) => literal.ty(*s),
             Expr::Float(_, _) => Some(named_ty("float", sp)),
             Expr::Bool(_, _) => Some(named_ty("bool", sp)),
             Expr::Str(_, _) | Expr::Format(..) => Some(named_ty("str", sp)),

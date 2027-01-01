@@ -84,25 +84,6 @@ pub mod prelude {
     struct Magnitude<const N: usize>([u64; N]);
 
     impl<const N: usize> Magnitude<N> {
-        fn parse(digits: &str) -> Option<Self> {
-            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let mut limbs = [0_u64; N];
-            for digit in digits.bytes() {
-                let mut carry = u128::from(digit - b'0');
-                for limb in &mut limbs {
-                    let next = u128::from(*limb) * 10 + carry;
-                    *limb = next as u64;
-                    carry = next >> 64;
-                }
-                if carry != 0 {
-                    return None;
-                }
-            }
-            Some(Self(limbs))
-        }
-
         fn is_zero(&self) -> bool {
             self.0.iter().all(|&limb| limb == 0)
         }
@@ -263,6 +244,21 @@ pub mod prelude {
         distance as usize
     }
 
+    macro_rules! wide_order {
+        ($ty:ident) => {
+            impl Ord for $ty {
+                fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                    self.compare(other)
+                }
+            }
+            impl PartialOrd for $ty {
+                fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                    Some(self.cmp(other))
+                }
+            }
+        };
+    }
+
     macro_rules! wide_pair {
         ($signed:ident, $unsigned:ident, $limbs:literal) => {
             #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,15 +268,8 @@ pub mod prelude {
             }
 
             impl $signed {
-                pub fn from_decimal(decimal: &str) -> Self {
-                    let (negative, digits) = decimal
-                        .strip_prefix('-')
-                        .map_or((false, decimal), |s| (true, s));
-                    let magnitude = Magnitude::parse(digits)
-                        .filter(|m| m.fits_signed(negative))
-                        .unwrap_or_else(|| fail(concat!("Ganzzahl außerhalb des ", stringify!($signed), "-Bereichs")));
-                    let negative = negative && !magnitude.is_zero();
-                    Self { magnitude, negative }
+                pub const fn from_words(negative: bool, words: [u64; $limbs]) -> Self {
+                    Self { magnitude: Magnitude(words), negative }
                 }
 
                 pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
@@ -413,10 +402,12 @@ pub mod prelude {
 
             #[derive(Debug, Clone, PartialEq, Eq)]
             pub struct $unsigned(Magnitude<$limbs>);
+            wide_order!($signed);
+            wide_order!($unsigned);
 
             impl $unsigned {
-                pub fn from_decimal(decimal: &str) -> Self {
-                    Self(Magnitude::parse(decimal).unwrap_or_else(|| fail(concat!("Ganzzahl außerhalb des ", stringify!($unsigned), "-Bereichs"))))
+                pub const fn from_words(words: [u64; $limbs]) -> Self {
+                    Self(Magnitude(words))
                 }
 
                 pub fn compare(&self, other: &Self) -> std::cmp::Ordering {

@@ -4,8 +4,8 @@
 
 | Familie | Typen |
 |---|---|
-| Ganze Zahlen mit Vorzeichen | `I8`, `I16`, `I32`, `I64`, `I128` |
-| Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128` |
+| Ganze Zahlen mit Vorzeichen | `I8`, `I16`, `I32`, `I64`, `I128`, `I256`, `I512`, `I1024`, `I2048`, `I4096` |
+| Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128`, `U256`, `U512`, `U1024`, `U2048`, `U4096` |
 | Plattformabhängige Größe | `Usize` |
 | Gleitkommazahlen | `F32`, `F64` |
 
@@ -29,126 +29,38 @@ Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auc
 
 Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
 
-### Lokale breite Ganzzahlwerte mit fester Bitbreite
+### Breite Ganzzahlen mit fester Bitbreite
 
-`I256`, `U256`, `I512`, `U512`, `I1024`, `U1024`, `I2048`, `U2048`,
-`I4096` und `U4096` sind eigenständige, nicht automatisch kopierende Werte. Der
-begrenzte lokale Umfang erlaubt explizit typisierte Dezimalliterale
-und direkte Ausgabe, einschließlich lokaler unveränderlicher `!read`-Aliase,
-in gewöhnlichen freien parameterlosen Funktionen ohne Rückgabewert. Die Bindungen stehen auf der direkten Anweisungsebene; einfache
-skalare Bindungen und Ausdrücke behalten dort die gewöhnliche Prüfung.
+Ab 256 Bit sind Ganzzahlen eigenständige Werte ohne automatische Kopie.
+Für N Bit reicht der Wertebereich von −2^(N−1) bis 2^(N−1)−1 mit Vorzeichen
+und von 0 bis 2^N−1 ohne Vorzeichen. `Int` bleibt ein Alias für `I64`.
 
 ```phos
-def main():
-    wide U256 := 340282366920938463463374607431768211456
-    signed I256 := -1
-    print(wide, signed)
-    view := wide!read
-    print(view, wide!read)
-```
-
-Bei Bitbreite N ist der vorzeichenbehaftete Bereich −2^(N−1) bis
-2^(N−1)−1, der vorzeichenlose Bereich 0 bis 2^N−1. Die Dezimaldarstellung
-ist exakt; negative vorzeichenlose Literale
-(auch −0) und Werte außerhalb des Bereichs sind Übersetzungsfehler. Ein
-vorzeichenbehaftetes −0 ergibt 0. Ungetypte Literale oberhalb U128 sind nicht
-zulässig. Im lokalen Literalmodus darf ein `!read`-Alias direkt ausgegeben,
-erneut unveränderlich gelesen oder für den unten beschriebenen Vergleich
-verwendet werden. In einem eigenständigen Modul mit ausschließlich flachen
-freien Funktionen sind direkte positionale Aufrufe mit exakt gleichem breitem
-Typ verfügbar. Sowohl `value U256` als auch `value U256!read` sind unveränderliche
-Ausleihen. Alle Parameter einer solchen Signatur haben denselben breiten Typ;
-weitere Funktionen im Modul sind parameterlos und ohne Rückgabewert. Eine
-Rückgabe eines bekannten Bezeichners desselben Typs oder eines unmittelbar
-typisierten Dezimalliterals als letzte Anweisung ist ein eigenständiger
-Wert, der direkt in einer explizit typisierten lokalen Bindung aufgenommen wird. Das Modul darf
-zunächst weder Importe enthalten noch selbst importiert werden, und enthält
-keine weiteren Deklarations-, API-, Test- oder Kompilierzeitblöcke. Der Aufruf
-verwendet bereits typisierte lokale Werte, unveränderliche Aliase oder direkte
-positionale Dezimalliterale. Bei einem direkt benannten Aufruf wird jedes
-Literal im exakten Parametertyp geprüft (auch bei einer später deklarierten
-Funktion); der temporäre Wert wird für den Aufruf unveränderlich ausgeliehen.
-Erlaubt sind ein einzelnes Literal mit optionalem Minus und keine benannten,
-angehängten, geklammerten oder zusammengesetzten Literalargumente. Indirekte
-Aufrufe und allgemeine Signaturen sind noch nicht verfügbar.
-
-```phos
-def identity(value U256!read) -> U256:
-    return value
+def double(value U4096) -> U4096:
+    return value << 1
 
 def main():
-    original U256 := 340282366920938463463374607431768211456
-    saved U256 := identity(original)
-    direct U256 := identity(340282366920938463463374607431768211456)
-    print(original, saved, direct)
+    word U4096 := 340282366920938463463374607431768211456
+    print(double(word) + 1, word)
 ```
 
-Die sechs Vergleiche `==`, `!=`, `<`, `<=`, `>` und `>=` sind
-in beiden flachen Modi über eine explizite lokale `Bool`-Bindung zweier
-bereits typisierter gleichartiger Bezeichner verfügbar. Beide Werte werden
-unveränderlich gelesen; auch bestehende `!read`-Aliase und Parameter dürfen
-verglichen werden. Unterschiedliche Bitbreiten oder Vorzeichenarten,
-ungetypte Ergebnisse, Literale als Vergleichsoperanden und verschachtelte
-Vergleiche, Aufrufe oder Bedingungen sind hier nicht verfügbar.
+Der Compiler prüft Dezimalliterale im Zieltyp der Bindung, des Parameters,
+des Rückgabewerts oder des anderen Operanden. Bei Zahlen oberhalb von
+`U128` muss dieser Typ aus dem Kontext hervorgehen. Bereits typisierte
+Operanden müssen für breite Rechnungen in Breite und Vorzeichen übereinstimmen.
+Auf Modulebene ist eine breite Konstante ein explizit typisiertes Dezimalliteral
+wie `LIMIT U512 := 42`.
 
-```phos
-def main():
-    first I256 := -18446744073709551616
-    second I256 := -18446744073709551615
-    view := second!read
-    lower Bool := first < view
-    print(lower, first, second)
-```
+`+`, `-`, `*`, `//`, `%`, die bitweisen Operationen und Vergleiche lesen ihre
+Operanden. Die unäre Negation ist den vorzeichenbehafteten Typen vorbehalten.
+Verwende `//` für die Division. Eine automatische Umwandlung zu `Float` mit
+`/` ist für breite Werte nicht vorgesehen. Überlauf und Division durch null
+brechen die Ausführung in beiden Profilen ab.
 
-Addition, Subtraktion, Multiplikation, Ganzzahldivision (//) und Rest (%) zweier gleichartiger, bereits typisierter direkter
-Bezeichner sind in beiden flachen Modi über eine neue explizit gleichartig
-typisierte Bindung verfügbar. Die Operanden werden unveränderlich gelesen
-und bleiben verfügbar; das Ergebnis ist ein eigenständiger Wert. Über- und
-Unterlauf dynamischer Operationen beenden das Programm in Dev und Prod
-mit einem Fehler. Die Negation eines direkten vorzeichenbehafteten Bezeichners
-ist ebenso in einer expliziten gleichartigen Bindung verfügbar; das Negieren
-des kleinsten vorzeichenbehafteten Wertes führt zum Überlauf. Vorzeichenlose
-Negation ist nicht verfügbar. Ganzzahldivision schneidet Richtung null ab;
-der Rest trägt das Vorzeichen des Dividenden. Nullteiler und der Fall
-kleinster vorzeichenbehafteter Wert mit -1 führen bei Division und Rest
-zu einem Laufzeitfehler. Literale als Operanden werden zunächst separat typisiert.
-
-```phos
-def main():
-    first U256 := 18446744073709551615
-    second U256 := 1
-    view := second!read
-    total U256 := first + view
-    difference U256 := total - second
-    print(total, difference, first, second)
-```
-
-Die bitweisen Operatoren &, | und ^ sind für direkte gleichartige
-Bezeichner in expliziten gleichartigen Bindungen verfügbar. Vorzeichenbehaftete
-Werte folgen dem logischen Zweierkomplement-Bitmuster der deklarierten Breite,
-ohne daraus ein Speicherlayout oder eine ABI abzuleiten.
-
-Direkte Verschiebungen << und >> verwenden einen vorher gebundenen
-gleichartigen breiten Bezeichner links und ein ganzzahliges Abstandsliteral
-oder eine vorher explizit mit Int, I8–I128, U8–U128 oder Usize typisierte
-und durch ein direktes Ganzzahlliteral oder einen gewöhnlich geprüften
-skalaren Ausdruck mit `+`, `-` oder `*` initialisierte lokale Variable rechts.
-Dessen Blätter sind Ganzzahlliterale oder frühere nachweisbare lokale
-Abstände desselben nativen Typs; ein direktes Übernehmen eines solchen
-Abstands ist ebenfalls möglich. Die gewöhnlichen skalaren Überlaufprüfungen
-bleiben bestehen.
-Der Abstand muss nichtnegativ und kleiner als die deklarierte Bitbreite
-sein; ungültige Literale werden früh abgelehnt, Variablen zur Laufzeit
-geprüft, auch beim Verschieben von null. Links wird auf die deklarierte
-Breite abgeschnitten, rechts wird bei vorzeichenbehafteten Werten das
-Vorzeichen erweitert, sonst mit null aufgefüllt. Der Ergebniswert muss
-direkt mit demselben breiten Typ gebunden werden. Aufruf-, inferierte oder
-zusammengesetzte Abstände und weitere Ausdruckskontexte bleiben ausgeschlossen.
-
-Weitere Besitz- und Zuweisungskontexte, Container, Kontrollfluss, Umwandlungen,
-weitere Arithmetik, variable Breiten und Fremd-ABI sind für
-diese Werte noch nicht verfügbar. Es gibt keine Zusage
-über Speicherlayout oder automatische Skalarkonvertierung.
+Ein Shift verwendet einen ganzzahligen Abstand bis einschließlich `U128` oder
+`I128` sowie `Usize`. Ungültige literale Abstände meldet der Compiler, dynamische
+prüft die Laufzeit. Links herausgeschobene Bits entfallen. Rechts rückt bei
+negativen Zahlen das Vorzeichen nach.
 
 ## Texte und Sammlungen
 

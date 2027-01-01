@@ -165,26 +165,6 @@ impl Parser<'_> {
                 span: start,
             });
         }
-        let negative = self.check(&TokenKind::Minus);
-        let offset = usize::from(negative);
-        if let Some(kind) = self.wide_return
-            && matches!(
-                self.peek_n(offset).kind,
-                TokenKind::Int(_) | TokenKind::WideDecimal(_)
-            )
-            && matches!(
-                self.peek_n(offset + 1).kind,
-                TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
-            )
-        {
-            let value = self.parse_wide_decimal(kind)?;
-            let span = start.merge(value.span());
-            self.eat(&TokenKind::Newline);
-            return Ok(Stmt::Return {
-                value: Some(value),
-                span,
-            });
-        }
         let value = self.parse_stmt_expr()?;
         let end = value.span();
         let _ = self.eat(&TokenKind::Newline);

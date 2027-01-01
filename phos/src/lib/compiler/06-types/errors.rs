@@ -662,7 +662,7 @@ impl<'a> Validator<'a> {
     fn infer_expr_type_raw(&self, expr: &Expr) -> Option<TypeExpr> {
         match expr {
             Expr::Int(_, s) => Some(named("int", *s)),
-            Expr::WideInt(kind, _, s) => Some(kind.ty(*s)),
+            Expr::WideInt(literal, s) => literal.ty(*s),
             Expr::Float(_, s) => Some(named("f64", *s)),
             Expr::Str(_, s) | Expr::Format(_, s) => Some(named("str", *s)),
             Expr::Cast(e, ty) => Some(named(ty, e.span())),
