@@ -44,6 +44,14 @@ Wert an einen Namen. `print` schreibt eine Zeile auf die Konsole.
   Varianten behalten den Punkt, etwa `user.name`, `names.len()` und
   `Color.Red`. Für Unterordner ist `__init__.phos` der Moduleinstieg.
 
+## Lokale Ereignisse
+
+Ein eigener nicht-generischer Typ der gleichen Quelldatei ist das Thema.
+`def handler(event Event!sub):` ist ein synchroner lesender Empfänger.
+Die eigene Variable `event!pub` wird verschoben (Copy-Typen bleiben
+lesbar); alle Empfänger werden in Quellreihenfolge aufgerufen. Keine Actor-, Netzwerk- oder
+modulübergreifende Zustellung. Publizieren braucht eine eigene Anweisung.
+
 ## Änderungen prüfen
 
 1. Prüfe die erste Diagnose an der genannten Quellzeile. Bei Importproblemen

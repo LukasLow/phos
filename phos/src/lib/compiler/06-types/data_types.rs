@@ -604,6 +604,10 @@ impl State<'_> {
             Expr::Ident(n, _) => self.types.get(n).cloned(),
             Expr::Float(..) => Some("f64".into()),
             Expr::Cast(_, t) => Some(t.clone()),
+            Expr::Attach {
+                kind: AttachKind::Pub,
+                ..
+            } => Some("None".into()),
             Expr::Unary { expr, .. } | Expr::Attach { expr, .. } => self.expr_type(expr),
             Expr::Binary {
                 op: BinaryOp::Div, ..
@@ -839,7 +843,7 @@ impl State<'_> {
             }
             Expr::Attach { expr, kind, .. } => {
                 self.expr(expr, None)?;
-                if matches!(kind, AttachKind::Mut | AttachKind::Take)
+                if matches!(kind, AttachKind::Mut | AttachKind::Take | AttachKind::Pub)
                     && let Some(path) = place(expr)
                 {
                     self.invalidate(&path);

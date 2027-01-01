@@ -72,6 +72,8 @@ pub(crate) fn attachment(mode: Option<AttachKind>, input: bool) -> &'static str 
         Some(AttachKind::Copy) => "!copy",
         Some(AttachKind::Take) => "!take",
         Some(AttachKind::Drop) => "!drop",
+        Some(AttachKind::Sub) => "!sub",
+        Some(AttachKind::Pub) => "!pub",
     }
 }
 

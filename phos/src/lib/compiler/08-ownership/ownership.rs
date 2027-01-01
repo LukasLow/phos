@@ -81,6 +81,17 @@ pub fn check_program(
     let mut checker = OwnershipChecker {
         file,
         unit_types: crate::units::visible_units(program, external_apis),
+        published_here: Default::default(),
+        event_types: program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::TypeAll(t) if t.generics.is_empty() => Some(t.name.clone()),
+                Item::TypeOne(t) if t.generics.is_empty() => Some(t.name.clone()),
+                Item::TypeNewtype(t) => Some(t.name.clone()),
+                _ => None,
+            })
+            .collect(),
         own_api,
         external_apis,
         drop_impls: HashSet::new(),
@@ -103,6 +114,9 @@ struct OwnershipChecker<'a> {
     file: &'a str,
     own_api: ModuleApi,
     unit_types: HashSet<String>,
+    event_types: HashSet<String>,
+    // Definite same-block publications; complex control flow is left to Rust's move checker.
+    published_here: Vec<HashSet<String>>,
     external_apis: &'a HashMap<String, ModuleApi>,
     drop_impls: HashSet<String>,
     scopes: Vec<HashMap<String, VarInfo>>,
@@ -138,14 +152,24 @@ impl<'a> OwnershipChecker<'a> {
     }
 
     fn push_scope(&mut self) {
+        // A nested control-flow scope can reinitialize a moved variable.
+        // Forget definite facts at that boundary; rustc still validates moves.
+        if let Some(published) = self.published_here.last_mut() {
+            published.clear();
+        }
+        self.published_here.push(HashSet::new());
         self.scopes.push(HashMap::new());
     }
 
     fn pop_scope(&mut self) {
+        self.published_here.pop();
         self.scopes.pop();
     }
 
     fn declare(&mut self, name: &str, info: VarInfo) {
+        if let Some(published) = self.published_here.last_mut() {
+            published.remove(name);
+        }
         if let Some(top) = self.scopes.last_mut() {
             top.insert(name.to_string(), info);
         }
@@ -296,7 +320,9 @@ impl<'a> OwnershipChecker<'a> {
                             .with_hint("Ändere den Empfänger auf `self!mut`."));
                     }
                 }
-                Some(a @ (AttachKind::Copy | AttachKind::Drop)) => {
+                Some(
+                    a @ (AttachKind::Copy | AttachKind::Drop | AttachKind::Sub | AttachKind::Pub),
+                ) => {
                     return Err(self
                         .err(
                             ret.span,
@@ -319,6 +345,28 @@ impl<'a> OwnershipChecker<'a> {
 
     fn check_fn(&mut self, f: &FnDecl, owner_path: Option<&[String]>) -> Result<(), PhosError> {
         let owner_type = owner_path.and_then(|path| path.last()).map(String::as_str);
+        // Events are initially nominal non-generic types declared in this module.
+        // Parameter passes use BorrowRead unchanged; a subscriber cannot take,
+        // mutate or let the published value escape as an owned resource.
+        for p in &f.params {
+            if p.attach == Some(AttachKind::Sub) {
+                let allowed = f.receiver.is_none()
+                    && f.foreign.is_none()
+                    && f.generics.is_empty()
+                    && f.ret.is_none()
+                    && f.params.len() == 1
+                    && !p.is_self
+                    && matches!(&p.ty, Some(TypeExpr::Named { path, args, .. })
+                        if args.is_empty() && path.len() == 1
+                        && self.event_types.contains(&path[0]));
+                if !allowed {
+                    return Err(self.err(
+                        p.span,
+                        "`!sub` erwartet einen lokalen, nicht-generischen eigenen Ereignistyp.",
+                    ));
+                }
+            }
+        }
         // 1. Validate parameter & `self` attachments
         for (idx, p) in f.params.iter().enumerate() {
             if p.is_self {
@@ -583,6 +631,11 @@ impl<'a> OwnershipChecker<'a> {
                 if self.target_expects_owned_value(target) {
                     self.check_owned_value_required(value, "Zuweisung", None)?;
                 }
+                if let Expr::Ident(name, _) = target
+                    && let Some(published) = self.published_here.last_mut()
+                {
+                    published.remove(name);
+                }
                 Ok(())
             }
             Stmt::CompoundAssign {
@@ -765,6 +818,48 @@ impl<'a> OwnershipChecker<'a> {
                 }
                 Ok(())
             }
+            Stmt::Expr {
+                expr:
+                    Expr::Attach {
+                        expr,
+                        kind: AttachKind::Pub,
+                        span,
+                    },
+                ..
+            } => {
+                self.check_expr(expr)?;
+                // Deliberately narrow first version: explicit, whole,
+                // owned named binding. No projections, aliases, inferred
+                // optional smart casts, or borrowed call returns.
+                let Expr::Ident(name, _) = expr.as_ref() else {
+                    return Err(self.err(
+                        *span,
+                        "`!pub` erwartet eine eigene benannte Ereignisvariable.",
+                    ));
+                };
+                let Some(info) = self.lookup(name) else {
+                    return Err(self.err(
+                        *span,
+                        "`!pub` erwartet eine eigene benannte Ereignisvariable.",
+                    ));
+                };
+                let valid = info.access == VarAccess::Owned
+                    && !info.is_self
+                    && matches!(&info.ty, Some(TypeExpr::Named { path, args, .. })
+                        if args.is_empty() && path.len() == 1
+                        && self.event_types.contains(&path[0])
+                        && !self.active_generics.contains_key(&path[0]));
+                if !valid {
+                    return Err(self.err(*span,
+                        "`!pub` erwartet eine eigene Variable eines lokalen, nicht-generischen Ereignistyps."));
+                }
+                if !info.ty.as_ref().is_some_and(|ty| self.copies(ty))
+                    && let Some(published) = self.published_here.last_mut()
+                {
+                    published.insert(name.clone());
+                }
+                Ok(())
+            }
             Stmt::Expr { expr, .. } => self.check_expr(expr),
         }
     }
@@ -775,8 +870,19 @@ impl<'a> OwnershipChecker<'a> {
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)
-            | Expr::Ident(_, _)
             | Expr::ModuleAccess { .. } => Ok(()),
+            Expr::Ident(name, span) => {
+                if self
+                    .published_here
+                    .last()
+                    .is_some_and(|published| published.contains(name))
+                {
+                    return Err(self.err(*span, format!(
+                        "Ereignisvariable `{name}` wurde bereits mit `!pub` veröffentlicht und ihr Besitz übertragen."
+                    )));
+                }
+                Ok(())
+            }
             Expr::Quantity { .. } | Expr::UnitNumber(..) | Expr::Embed(..) => Ok(()),
             Expr::Cast(e, _)
             | Expr::UnitWrap(_, e, _)
@@ -894,6 +1000,10 @@ impl<'a> OwnershipChecker<'a> {
                     ));
                 }
                 match kind {
+                    AttachKind::Pub | AttachKind::Sub => {
+                        return Err(self.err(*span,
+                            "`!pub` ist nur als eigene Anweisung und `!sub` nur als Parameterzusatz erlaubt."));
+                    }
                     AttachKind::Drop => {
                         return Err(self
                             .err(
@@ -2485,6 +2595,15 @@ impl<'a> OwnershipChecker<'a> {
                 api.function_value_type(member, sp)
                     .map(|ty| api.qualify_fn_type(&ty, module, member))
             }
+            Expr::Attach {
+                kind: AttachKind::Pub,
+                span,
+                ..
+            } => Some(TypeExpr::Named {
+                path: vec!["None".into()],
+                args: vec![],
+                span: *span,
+            }),
             Expr::Attach { expr, .. } => self.infer_expr_type(expr),
             Expr::Unary { op, expr, .. } => match op {
                 UnaryOp::Not => Some(named_ty("bool", sp)),
@@ -3405,5 +3524,7 @@ fn attach_label(kind: AttachKind) -> &'static str {
         AttachKind::Take => "take",
         AttachKind::Copy => "copy",
         AttachKind::Drop => "drop",
+        AttachKind::Pub => "pub",
+        AttachKind::Sub => "sub",
     }
 }

@@ -833,6 +833,15 @@ impl<'a> Validator<'a> {
                 }
                 None
             }
+            Expr::Attach {
+                kind: AttachKind::Pub,
+                span,
+                ..
+            } => Some(TypeExpr::Named {
+                path: vec!["None".into()],
+                args: vec![],
+                span: *span,
+            }),
             Expr::Attach { expr, .. } => self.infer_expr_type(expr),
             Expr::Match { arms, .. } => {
                 for arm in arms {
@@ -1534,11 +1543,13 @@ impl<'a> Validator<'a> {
                 Ok(())
             }
             Expr::Attach { expr, kind, .. } => {
-                if matches!(kind, AttachKind::Mut | AttachKind::Take | AttachKind::Drop)
-                    && let Some(t) = SmartCastTarget::from_expr(expr)
+                if matches!(
+                    kind,
+                    AttachKind::Mut | AttachKind::Take | AttachKind::Drop | AttachKind::Pub
+                ) && let Some(t) = SmartCastTarget::from_expr(expr)
                 {
                     // For `!take` / `!drop` on a smart-cast target itself, validate read first, then invalidate
-                    if matches!(kind, AttachKind::Take | AttachKind::Drop) {
+                    if matches!(kind, AttachKind::Take | AttachKind::Drop | AttachKind::Pub) {
                         self.validate_expr(expr)?;
                     }
                     self.invalidate_root(&t.root);

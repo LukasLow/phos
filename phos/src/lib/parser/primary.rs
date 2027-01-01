@@ -93,7 +93,10 @@ impl Parser<'_> {
                     span,
                 };
             } else if self.check(&TokenKind::Bang) {
-                let (attach, aspan) = self.try_parse_attach()?.unwrap();
+                let (attach, aspan) = match self.try_parse_event_attach("pub", AttachKind::Pub) {
+                    Some(attach) => attach,
+                    None => self.try_parse_attach()?.unwrap(),
+                };
                 let span = expr.span().merge(aspan);
                 expr = Expr::Attach {
                     expr: Box::new(expr),
