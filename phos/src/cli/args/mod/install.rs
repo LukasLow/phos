@@ -3,7 +3,9 @@ use phos::cache::resolve_cache_dir;
 use phos::comptime::BuildContext;
 use phos::driver::{CompileError, Driver};
 
-pub const SKILL: &str = "phos mod install <quelle#paket[@version]> [-p profil]
+pub const SKILL: &str = "phos mod install <paket@current|quelle#paket[@version]> [-p profil]
+paket@current verwendet den lokalen Workspace. quelle#paket@current wählt
+einmalig den Commit des Standardbranches.
 Baut ein externes Programm und installiert es in PHOS_BIN, standardmäßig unter PHOS_HOME/bin.
 Verwende nur vertrauenswürdige Quellen.";
 

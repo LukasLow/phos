@@ -263,7 +263,7 @@ impl<'a> Resolver<'a> {
         };
         let mut index = repo.join(workspace::INDEX);
         if !index.try_exists()? {
-            index = repo.join("phos.mod.toml");
+            index = repo.join(workspace::LEGACY_INDEX);
         }
         let path = manifest::mapping(&fs::read_to_string(index)?, r.name())?;
         let origin = GitOrigin {
@@ -395,6 +395,7 @@ impl<'a> Resolver<'a> {
             if selected == requested {
                 if !self.locked {
                     self.lock.replace_current(current);
+                    self.lock.prune_unused_commits(&selected);
                 }
                 for ((r, parent), (sha, _)) in &self.downloads {
                     if parent.is_some() {
@@ -430,7 +431,22 @@ pub fn get(manifest: PackageManifest, cache: &Path, spec: &str) -> Result<String
     {
         return add_path(manifest, cache, path);
     }
-    let req = Request::from_cli(spec)?;
+    if let Some(name) = workspace::selector(spec) {
+        let root = manifest.root_dir.clone();
+        let package = workspace::local(&root, name)?;
+        if name == manifest.name || package.manifest.root_dir == root.canonicalize()? {
+            return Err(format!("Paketname {name} kollidiert mit dem eigenen Projekt").into());
+        }
+        let original = fs::read_to_string(&manifest.manifest_path)?;
+        let text = match manifest::dependencies(&original)?.get(name) {
+            Some(Dependency::Current) => original.clone(),
+            Some(_) => return Err(format!("Alias {name} ist bereits belegt").into()),
+            None => manifest::append_dependency(&original, name, "\"current\""),
+        };
+        publish_selection(manifest, cache, &original, &text, None)?;
+        return Ok(format!("{name} = current"));
+    }
+    let req = Request::from_cli(cache, spec)?;
     let alias = req.name().to_owned();
     select_dependency(manifest, cache, &alias, Some(req))
 }
@@ -490,10 +506,7 @@ fn select_dependency(
     alias: &str,
     requested: Option<Request>,
 ) -> Result<String> {
-    let root = manifest.root_dir.clone();
-    let mut resolver = Resolver::new(cache, Lock::read(&root)?);
     let original = fs::read_to_string(&manifest.manifest_path)?;
-    let previous = resolver.lock.text.clone();
     let deps = manifest::dependencies(&original)?;
     let mut r = match requested {
         Some(req) => req,
@@ -518,21 +531,42 @@ fn select_dependency(
         r.version = git::latest(cache, &r.id)?
     }
     let text = manifest::insert(&original, alias, &r.to_string())?;
-    if let Some(Dependency::Git(old)) = deps.get(alias)
-        && old.id == r.id
-        && old.version != r.version
-    {
-        resolver.lock.unlock_for_update(&r);
-    }
-    resolver.resolve(Package::local(manifest), &text)?;
-    if original != text || previous != resolver.lock.text {
-        lock::publish(&root, &original, &previous, &text, &resolver.lock.text)?;
-    }
+    let unlock = matches!(deps.get(alias), Some(Dependency::Git(old)) if old.id == r.id && old.version != r.version);
+    publish_selection(manifest, cache, &original, &text, unlock.then_some(&r))?;
     Ok(r.to_string())
 }
+
+fn publish_selection(
+    manifest: PackageManifest,
+    cache: &Path,
+    original: &str,
+    text: &str,
+    unlock: Option<&Request>,
+) -> Result<()> {
+    let root = manifest.root_dir.clone();
+    let mut resolver = Resolver::new(cache, Lock::read(&root)?);
+    let previous = resolver.lock.text.clone();
+    if let Some(r) = unlock {
+        resolver.lock.unlock_for_update(r);
+    }
+    resolver.resolve(Package::local(manifest), text)?;
+    if original != text || previous != resolver.lock.text {
+        lock::publish(&root, original, &previous, text, &resolver.lock.text)?;
+    }
+    Ok(())
+}
 pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
+    if let Some(name) = workspace::selector(spec) {
+        let root = workspace::program(name)?;
+        let dir = &root.manifest.root_dir;
+        let mut resolver = Resolver::new(cache, Lock::read(dir)?);
+        resolver.vendored = vendor::root(dir)?;
+        resolver.locked = true;
+        let source = fs::read_to_string(&root.manifest.manifest_path)?;
+        return Ok((name.into(), resolver.resolve(root, &source)?));
+    }
     let mut resolver = Resolver::new(cache, Lock::default());
-    let req = resolver.exact(Request::from_cli(spec)?)?;
+    let req = resolver.exact(Request::from_cli(cache, spec)?)?;
     let root = resolver.fetch(&req, None)?;
     resolver.lock = Lock::read(&root.manifest.root_dir)?;
     let source = if root.manifest.manifest_path.exists() {

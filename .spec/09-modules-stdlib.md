@@ -135,7 +135,12 @@ Tag auf. Ein vorhandener Pin bleibt auch bei verschobenem Tag verbindlich.
 `name = "current"` unter `[deps]` bezeichnet ein Mitglied desselben
 Workspaces. Lokal zählt der Arbeitsstand. Bei einem Git-Paket gilt der
 Commit des anfordernden Pakets. Der Lock hält die aufgelösten Commits für
-`quelle#name@current` fest. Eine fremde Git-Quelle mit `@current` ist ungültig.
+`quelle#name@current` fest. Im Manifest ist eine
+Git-Quelle mit `@current` ungültig. Auf der Kommandozeile wählen
+`mod get`, `run` und `mod install` bei `name@current` das lokale Mitglied.
+Bei `quelle#name@current` lösen sie den Standardbranch einmalig zu einem
+Commit auf. `mod get` speichert diesen Commit in Manifest und Lockdatei.
+`run` und `mod install` verändern die Dateien des aufrufenden Projekts nicht.
 Der Store hält jede Git-Abhängigkeit separat. Ein relativer Pfad in einem
 geladenen Paket darf dessen Paketordner nicht verlassen.
 `phos mod list` zeigt direkte Abhängigkeiten. `phos mod graph` zeigt aktive

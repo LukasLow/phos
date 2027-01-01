@@ -6,8 +6,16 @@ pub(super) struct Request {
     pub(super) version: String,
 }
 impl Request {
-    pub(super) fn from_cli(spec: &str) -> Result<Self> {
+    pub(super) fn from_cli(cache: &std::path::Path, spec: &str) -> Result<Self> {
         let spec = spec.strip_prefix("https://").unwrap_or(spec);
+        if let Some(id) = spec.strip_suffix("@current") {
+            if id.contains('@') {
+                return Err(format!("Ungültige Paketquelle: {spec}").into());
+            }
+            let mut request = Self::parse(id)?;
+            request.version = super::git::head(cache, &request.id)?;
+            return Ok(request);
+        }
         let Some(id) = spec.strip_suffix("@latest") else {
             return Self::parse(spec);
         };

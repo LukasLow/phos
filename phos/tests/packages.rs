@@ -1002,11 +1002,6 @@ fn only_cli_resolves_latest_and_explicit_commits_are_exact() {
         "import \"database\" as db\n\ndef main():\n    print(db:value())\n",
     );
     assert_eq!(f.ok(&["run", "main.phos"]), "11\n");
-    assert!(
-        !f.call(&["mod", "get", &format!("{SOURCE}#database@current")])
-            .status
-            .success()
-    );
     for suffix in ["@current", "@latest", "", "@1234567"] {
         f.0.write(
             "phos.toml",
@@ -1045,4 +1040,147 @@ fn current_keeps_two_parent_commits_separate() {
     f.0.write("main.phos","import \"client\" as new\nimport \"old\" as old\n\ndef main():\n    print(old:value(), new:value())\n");
     fs::remove_dir_all(f.0.0.join("repo")).unwrap();
     assert_eq!(f.ok(&["run", "main.phos"]), "1 2\n");
+}
+
+#[test]
+fn cli_current_resolves_default_branch_once_and_pins_grandchildren() {
+    let f = Fixture::new("pkg-cli-current");
+    f.write(
+        "phos.workspace.toml",
+        "tool='./tool/main.phos'\nclient='./client'\ndatabase='./libs/db'\n",
+    );
+    f.write("tool/phos.toml", "name='tool'\n[deps]\nclient='current'\n");
+    f.write(
+        "tool/main.phos",
+        "import \"client\" as c\n\ndef main():\n    print(c:value())\n",
+    );
+    f.write(
+        "client/phos.toml",
+        "name='client'\n[deps]\ndatabase='current'\n",
+    );
+    f.write("client/__init__.phos", "from \"database\" import value\n");
+    f.db("1.0.0", 7);
+    f.git(&["tag", "tool@v1.0.0"]);
+    f.git(&["checkout", "-qb", "custom-default"]);
+    f.write(
+        "libs/db/__init__.phos",
+        "def value() -> Int:\n    return 17\n",
+    );
+    let sha = f.tag("unrelated");
+    let spec = format!("https://{SOURCE}#tool@current");
+    assert_eq!(
+        f.ok(&["mod", "get", &spec]),
+        format!("{SOURCE}#tool@{sha}\n")
+    );
+    assert!(f.read("phos.toml").contains(&format!("#tool@{sha}")));
+    let lock = f.read("phos.lock");
+    for name in ["client", "database"] {
+        assert!(
+            lock.contains(&format!("\"{SOURCE}#{name}@current\" = \"{sha}\"")),
+            "{lock}"
+        );
+        assert!(
+            f.0.0
+                .join(format!(
+                    "external-modules-v0.1/{SOURCE}/{name}@current/{sha}/package/__init__.phos"
+                ))
+                .is_file()
+        );
+    }
+    assert_eq!(f.ok(&["run", &spec]), "17\n");
+    f.write(
+        "libs/db/__init__.phos",
+        "def value() -> Int:\n    return 23\n",
+    );
+    let next = f.tag("next");
+    f.ok(&["mod", "install", &spec]);
+    let installed = Command::new(f.0.0.join("bin/tool")).output().unwrap();
+    assert_eq!(installed.stdout, b"23\n");
+    assert_eq!(f.read("phos.lock"), lock);
+    fs::remove_dir_all(f.0.0.join("external-modules-v0.1")).unwrap();
+    f.ok(&["mod", "vendor"]);
+    assert_eq!(f.read("phos.lock"), lock);
+    assert_eq!(
+        fs::read_to_string(f.0.0.join(format!(
+            "vendor/phos/{SOURCE}/database@current/{sha}/source/__init__.phos"
+        )))
+        .unwrap(),
+        "def value() -> Int:\n    return 17\n"
+    );
+    f.ok(&["mod", "get", &spec]);
+    let updated = f.read("phos.lock");
+    assert!(!updated.contains(&sha), "{updated}");
+    assert!(updated.contains(&format!("#database@current\" = \"{next}\"")));
+}
+
+#[test]
+fn local_current_cli_uses_working_tree_without_git_or_lockfile() {
+    let f = Fixture::new("pkg-cli-workspace");
+    f.write(
+        "phos.workspace.toml",
+        "client='./client'\ndatabase='./libs/db'\n",
+    );
+    f.write("client/phos.toml", "name='client'\n");
+    f.write(
+        "client/main.phos",
+        "import \"database\" as db\n\ndef main():\n    print(db:value())\n",
+    );
+    f.db("1.0.0", 1);
+    let root = f.0.0.join("repo");
+    let client = root.join("client");
+    for _ in 0..2 {
+        let out = f.call_at(&client, &["mod", "get", "database@current"]);
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert_eq!(
+        f.read("repo/client/phos.toml")
+            .matches("database = \"current\"")
+            .count(),
+        1
+    );
+    f.write(
+        "libs/db/__init__.phos",
+        "def value() -> Int:\n    return 35\n",
+    );
+    let out = f.call_at(&root, &["run", "client@current"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"35\n");
+    let out = f.call_at(&root, &["mod", "install", "client@current"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        Command::new(f.0.0.join("bin/client"))
+            .output()
+            .unwrap()
+            .stdout,
+        b"35\n"
+    );
+    assert!(!client.join("phos.lock").exists());
+    assert!(!f.0.0.join("external-modules-v0.1").exists());
+    f.write("client/phos.workspace.toml", "client='.'\n");
+    assert!(
+        !f.call_at(&client, &["run", "client@current"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn pinned_legacy_index_is_readable_from_cold_store() {
+    let f = Fixture::new("pkg-cold-legacy");
+    let root = f.0.0.join("repo");
+    fs::rename(root.join("phos.workspace.toml"), root.join("phos.mod.toml")).unwrap();
+    let sha = f.db("1.0.0", 9);
+    f.0.write(
+        "phos.toml",
+        &format!("name='app'\n[deps]\ndatabase='{SOURCE}#database@1.0.0'\n"),
+    );
+    f.0.write(
+        "phos.lock",
+        &format!("\"{SOURCE}#database@1.0.0\" = \"{sha}\"\n"),
+    );
+    f.0.write(
+        "main.phos",
+        "import \"database\" as db\n\ndef main():\n    print(db:value())\n",
+    );
+    assert_eq!(f.ok(&["run", "main.phos"]), "9\n");
 }

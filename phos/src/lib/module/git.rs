@@ -37,6 +37,28 @@ fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     }
     Ok(output.stdout)
 }
+// Resolve the advertised default branch once. Every subsequent fetch uses
+// the full object id, even if HEAD moves during dependency resolution.
+pub(super) fn head(cache: &Path, id: &str) -> Result<String> {
+    let (source, _) = id.split_once('#').ok_or("Git-Quelle fehlt")?;
+    fs::create_dir_all(cache)?;
+    let output = git(
+        cache,
+        &[
+            "ls-remote",
+            "--exit-code",
+            &format!("https://{source}"),
+            "HEAD",
+        ],
+    )?;
+    std::str::from_utf8(&output)?
+        .lines()
+        .find_map(|line| line.strip_suffix("\tHEAD"))
+        .filter(|sha| valid_sha(sha))
+        .map(str::to_owned)
+        .ok_or_else(|| format!("Kein gültiger HEAD für {source}").into())
+}
+
 pub(super) fn latest(cache: &Path, id: &str) -> Result<String> {
     let (source, name) = id.split_once('#').unwrap();
     fs::create_dir_all(cache)?;
@@ -183,6 +205,11 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         entries.insert(Path::new(path), meta);
     }
     let index = Path::new(workspace::INDEX);
+    let source_index = if entries.contains_key(index) {
+        index
+    } else {
+        Path::new(workspace::LEGACY_INDEX)
+    };
     let blob = |meta: &str| -> Result<String> {
         Ok(meta
             .strip_prefix("100644 blob ")
@@ -192,7 +219,7 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     };
     let oid = blob(
         entries
-            .get(index)
+            .get(source_index)
             .ok_or("phos.workspace.toml fehlt im Git-Baum")?,
     )?;
     let data = git(repo, &["cat-file", "blob", &oid])?;
@@ -206,9 +233,15 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     } else {
         target.as_path()
     };
+    if root
+        .ancestors()
+        .any(|dir| !dir.as_os_str().is_empty() && entries.contains_key(dir.join(index).as_path()))
+    {
+        return Err("Verschachtelter Workspace im Git-Paket".into());
+    }
     let mut files = Vec::new();
     for (path, meta) in entries {
-        if path == index {
+        if path == source_index {
             continue;
         }
         if let Ok(relative) = path.strip_prefix(root) {

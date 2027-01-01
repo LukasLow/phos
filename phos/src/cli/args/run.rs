@@ -4,7 +4,9 @@ use phos::comptime::{BuildContext, NativeLto};
 use phos::driver::{CompileError, Driver};
 use std::process::ExitCode;
 
-pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|quelle#paket[@version]> [-p profil] [--lto off|thin] [-- argumente...]
+pub const SKILL: &str = r##"phos run <datei.phos|--file PFAD|projekt[/modul]|paket@current|quelle#paket[@version]> [-p profil] [--lto off|thin] [-- argumente...]
+paket@current verwendet den lokalen Workspace. quelle#paket@current wählt
+einmalig den Commit des Standardbranches.
 Mit --file PFAD liest Phos die angegebene Datei unabhängig von ihrer Endung.
 Importierte Module behalten die Endung .phos.
 
@@ -27,7 +29,8 @@ nur vertrauenswürdige Pakete. Zur Quellangabe siehe phos skill packages."##;
 pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError> {
     let target = Target::parse("run", args)?;
     let artifact = if !target.file
-        && target.path.to_string_lossy().contains('#')
+        && (target.path.to_string_lossy().contains('#')
+            || (target.path.to_string_lossy().ends_with("@current") && !target.path.exists()))
         && !(phos::source::is_source(target.path) && target.path.is_file())
     {
         if target.lto.is_some() {

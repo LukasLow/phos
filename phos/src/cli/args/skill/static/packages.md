@@ -104,9 +104,22 @@ Phos lädt das Ziel in einen eigenen Store-Eintrag und vermerkt
 Bei mehreren Elternständen enthält dieser Eintrag eine Liste von Commits.
 Ein lokaler Arbeitsstand hat keinen reproduzierbaren Pin und bleibt lokal.
 
-Für andere Repositories ist eine feste SemVer-Version oder ein vollständiger
-Git-Commit erforderlich. `@latest` und fehlende Versionsangaben sind nur
-bei CLI-Aufrufen zulässig. `current` ist kein Git-Tag und keine CLI-Version.
+## `@current` auf der Kommandozeile
+
+`phos mod get database@current` trägt im Manifest eines Workspace-Mitglieds
+`database = "current"` ein. Mit `phos run migrate@current` und
+`phos mod install migrate@current` verwendest du das lokale Programm.
+
+Mit einer Git-Quelle wie `example.org/team/tools#migrate@current` lösen
+alle drei Befehle einmal den aktuellen Commit des Standardbranches auf.
+`phos mod get` schreibt den vollständigen Hash in Manifest und Lockdatei.
+Ein erneuter Aufruf kann diesen Pin aktualisieren. `run` und `mod install`
+verwenden den Commit für diesen Aufruf und lassen dein Projekt unverändert.
+`@latest` wählt dagegen den neuesten stabilen Tag.
+
+Im Manifest braucht jede Git-Quelle eine konkrete Version oder einen
+vollständigen Commit. `@current`, `@latest` und fehlende Versionsangaben
+an Git-Quellen sind nur auf der Kommandozeile zulässig.
 
 Git verwendet HTTPS. Symlinks und Submodule werden abgelehnt. Die
 angeforderte Quelle bleibt auch nach einer Weiterleitung die Paketidentität.
