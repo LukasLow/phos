@@ -1,0 +1,22 @@
+import core:compute
+
+api def reverse:
+    version "0.1.0"
+    docs:
+        summary "Kehrt die Reihenfolge aller 64 Bits um."
+    input:
+        value U64
+    output U64
+    errors None
+    permission None
+
+def reverse(value U64) -> U64:
+    return compute:reverse_bits(value)
+
+test "reverse für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert reverse(0) == 0
+    assert reverse(1) == high
+    assert reverse(high) == 1
+    assert reverse(full) == full

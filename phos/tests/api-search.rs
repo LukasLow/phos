@@ -101,7 +101,11 @@ fn offline() {
         .collect::<Vec<_>>();
     let mut groups = sources;
     groups.dedup();
-    assert_eq!(groups, ["core", "deps", "project"]);
+    if phos::embedded_stdlib::bundled_files().is_empty() {
+        assert_eq!(groups, ["core", "deps", "project"]);
+    } else {
+        assert_eq!(groups, ["core", "stdlib", "deps", "project"]);
+    }
     assert_eq!(hits[0].get("line").unwrap().as_u64(), Some(0));
     let local = names(&json)
         .into_iter()
@@ -285,7 +289,12 @@ fn stdlib_aliases_and_unimported_files() {
         "stdlib/web/net/types.phos",
         "struct Raw:\n    def open(self):\nenum State:",
     );
-    tree.write("stdlib/web/__init__.phos", "def forbidden():");
+    tree.write(
+        "stdlib/bit/__init__.phos",
+        "from ._internal:count include ones",
+    );
+    tree.write("stdlib/bit/_internal/count.phos", "def ones():");
+    tree.write("stdlib/bit/_internal/unlisted.phos", "def forbidden():");
     tree.write("stdlib/web/net/unlisted.phos", "def!rs helper(");
     let out = Command::new(env!("CARGO_BIN_EXE_phos"))
         .current_dir(&tree.0)
@@ -300,7 +309,12 @@ fn stdlib_aliases_and_unimported_files() {
             .into_iter()
             .filter(|n| n.contains(':'))
             .collect::<Vec<_>>(),
-        ["web:net:Socket", "web:net:Socket.open", "web:net:Status"]
+        [
+            "bit:ones",
+            "web:net:Socket",
+            "web:net:Socket.open",
+            "web:net:Status"
+        ]
     );
 }
 

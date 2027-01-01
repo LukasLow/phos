@@ -78,6 +78,7 @@ Ein Treffer kann intern oder noch nicht typgeprüft sein.
 
 phos api search --kind module --source deps
 phos api search Str --source core --kind type
+phos api search \"bit operatoren\"
 phos api search double --source project --json
 phos api search --source deps --dep ../socket --dep ../model
 
