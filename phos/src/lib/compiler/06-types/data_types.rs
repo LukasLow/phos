@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "constant_arithmetic.rs"]
 mod constant_arithmetic;
-use constant_arithmetic::{integer_overflow, integer_value, zero};
+pub(crate) use constant_arithmetic::zero;
+use constant_arithmetic::{integer_overflow, integer_value};
 
 pub fn number(name: &str) -> Option<String> {
     let s = name.to_ascii_lowercase();

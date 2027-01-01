@@ -92,6 +92,7 @@ impl Package {
 fn imports(
     file: &Path,
     root: &Path,
+    project_name: &str,
     ctx: &BuildContext,
     lookup: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<Vec<ModulePath>, CompileError> {
@@ -103,7 +104,7 @@ fn imports(
         .map_err(|e| CompileError::Frontend(e.render(&source)))?;
     evaluate_program(&mut program, ctx, &display)
         .map_err(|e| CompileError::Frontend(e.render(&source)))?;
-    crate::source::expand_reexports(&mut program, file, root, lookup)
+    crate::source::expand_reexports(&mut program, file, root, project_name, lookup)
         .map_err(CompileError::Frontend)?;
     Ok(program
         .imports
@@ -147,7 +148,7 @@ impl Reader<'_> {
         }
         let pkg = &self.packages[&owner_key];
         let mut links = Links::new();
-        for path in imports(file, root, self.ctx, |name| {
+        for path in imports(file, root, &pkg.manifest.name, self.ctx, |name| {
             if name == pkg.manifest.name {
                 return Some(root.clone());
             }

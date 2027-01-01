@@ -1,0 +1,20 @@
+import core:compute
+
+api def leading_zeros:
+    version "0.1.0"
+    docs:
+        summary "Zählt Nullen vom höchstwertigen Bit aus, bei null 64."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def leading_zeros(value U64) -> Int:
+    return compute:leading_zeros(value)
+
+test "leading_zeros für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert leading_zeros(0) == 64
+    assert leading_zeros(1) == 63
+    assert leading_zeros(high) == 0

@@ -165,14 +165,6 @@ fn walk(
     let mut includes = BTreeMap::<PathBuf, Vec<String>>::new();
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
-        let namespace = packages.as_ref().is_some_and(|packages| {
-            let name = dir
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "__");
-            dir.strip_prefix(root).unwrap().components().count() < 2 || !packages.contains(&name)
-        });
         let error = |e: io::Error| format!("{}: {e}", dir.display());
         let mut entries = fs::read_dir(&dir)
             .map_err(error)?
@@ -195,10 +187,22 @@ fn walk(
                 }
                 continue;
             }
-            let single = source == Source::Stdlib
-                && phos::source::stdlib_file_id(path.strip_prefix(root).unwrap()).is_some();
-            if (namespace && !single) || !ty.is_file() || !phos::source::is_source(&path) {
+            let public = packages.as_ref().is_none_or(|packages| {
+                phos::source::stdlib_file_id(path.strip_prefix(root).unwrap())
+                    .is_some_and(|name| packages.contains(&name))
+            });
+            if !ty.is_file() || !phos::source::is_source(&path) {
                 continue;
+            }
+            if public
+                && source == Source::Stdlib
+                && !phos::source::is_init(&path)
+                && path
+                    .with_extension("")
+                    .join(phos::source::INIT_FILE)
+                    .is_file()
+            {
+                return Err(format!("Mehrdeutiges Stdlib-Modul {}", path.display()));
             }
             let info = path.symlink_metadata().map_err(error)?;
             if !info.is_file() {
@@ -217,6 +221,9 @@ fn walk(
             {
                 module = name.join(module.strip_prefix(base).unwrap());
             }
+            // Keep explicitly exported names, but never advertise a private
+            // implementation path as an importable public module.
+            let public = public && !module.iter().any(|part| part == "_internal");
             let prefix = std::iter::once(alias)
                 .filter(|s| !s.is_empty())
                 .map(|alias| format!("{alias:?}"))
@@ -242,6 +249,7 @@ fn walk(
                     routes.insert(target, module.join(name));
                 }
                 for (segments, symbols) in super::super::sources::exports(&data) {
+                    phos::source::check_internal(&segments, &dir, Some(&dir))?;
                     let mut target = physical.clone();
                     if let Some(route) = aliases.get(&segments[0]) {
                         target.extend(route);
@@ -249,13 +257,15 @@ fn walk(
                     } else {
                         target.extend(segments);
                     }
-                    for (original, public) in symbols {
+                    for (original, exposed) in symbols {
                         // Propagate re-exports from ancestors through this router.
                         let mut names = includes
-                            .get(&physical.join(&public))
+                            .get(&physical.join(&exposed))
                             .cloned()
                             .unwrap_or_default();
-                        names.push(format!("{prefix}{public}"));
+                        if public {
+                            names.push(format!("{prefix}{exposed}"));
+                        }
                         includes
                             .entry(target.join(original))
                             .or_default()
@@ -267,9 +277,7 @@ fn walk(
                 .contains("docs")
                 .then(|| super::super::sources::declarations(&data, &file).ok())
                 .flatten();
-            let internal = source == Source::Stdlib && !single && !phos::source::is_init(&path);
-            if !internal && let Some(module) = program.as_ref().and_then(|p| p.module_docs.as_ref())
-            {
+            if public && let Some(module) = program.as_ref().and_then(|p| p.module_docs.as_ref()) {
                 add(Hit {
                     source,
                     kind: "module",
@@ -301,7 +309,7 @@ fn walk(
                         });
                     }
                 }
-                if !internal {
+                if public {
                     add(Hit {
                         source,
                         kind: sym.kind,
@@ -423,8 +431,7 @@ path = "../lib"
         let stdlib = root.join("std");
         let http = stdlib.join("web/http");
         fs::create_dir_all(&http).unwrap();
-        fs::write(stdlib.join("web/__init__.phos"), "def unimportable():").unwrap();
-        fs::write(stdlib.join("web.phos"), "def hidden():").unwrap();
+        fs::write(stdlib.join("bit.phos"), "def insert():").unwrap();
         fs::write(stdlib.join("web/other.phos"), "def internal():").unwrap();
         fs::write(
             http.join("__init__.phos"),
@@ -442,6 +449,13 @@ path = "../lib"
         })
         .unwrap();
         hits.sort();
-        assert_eq!(hits, ["web:http:get", "web:other:internal"]);
+        assert_eq!(hits, ["bit:insert", "web:http:get", "web:other:internal"]);
+        fs::create_dir(stdlib.join("bit")).unwrap();
+        fs::write(stdlib.join("bit/__init__.phos"), "def insert():").unwrap();
+        assert!(
+            walk(&stdlib, Source::Stdlib, "", &BTreeSet::new(), &mut |_| {})
+                .unwrap_err()
+                .contains("Mehrdeutig")
+        );
     }
 }
