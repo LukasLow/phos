@@ -328,7 +328,7 @@ def main():
 "#,
     );
     run_both(&p, "42\n17\n");
-    p.write("middle.phos", "from .paint import Color as shade\n");
+    p.write("middle.phos", "from .paint include Color as shade\n");
     p.write("app.phos", "from .middle import shade\n\ndef main():\n    match shade.Red:\n        shade.Red: print(42)\n");
     run_both(&p, "42\n");
 }
@@ -698,10 +698,13 @@ def main():
 fn lowercase_reexport_is_a_value_beside_a_build_alias() {
     let p = Project::new("reexport-constant");
     p.write("letters.phos", "ALPHABET := \"abc\"\n");
-    p.write("middle.phos", "from .letters import ALPHABET as alphabet\n");
+    p.write(
+        "middle.phos",
+        "from .letters include ALPHABET as alphabet\n",
+    );
     p.write(
         "lib/demo/letters/__init__.phos",
-        "from .value import ALPHABET as alphabet\n",
+        "from .value include ALPHABET as alphabet\n",
     );
     p.write("lib/demo/letters/value.phos", "ALPHABET := \"abcdef\"\n");
     for (module, length) in [("demo:letters", 6), (".middle", 3)] {

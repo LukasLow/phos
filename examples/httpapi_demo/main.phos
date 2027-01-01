@@ -1,6 +1,6 @@
 import:
     "httpapi_demo":httpapi
-    "math_numerics" as m
+    "phos_libs":math_numerics as m
 from "httpapi_demo":httpapi import User, Role, greet as say_hi, boost_score
 
 def main():
