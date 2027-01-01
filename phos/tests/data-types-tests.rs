@@ -2253,9 +2253,10 @@ def main():
 #[test]
 fn slices_borrow_from_contract_receiver() {
     Project::new().both(
-        r#"contract Views:
-    def view(self) -> Slice[Int]!read
-    def edit(self!mut) -> Slice[Int]!mut
+        r#"type Views contract:
+    has:
+        view(self) -> Slice[Int]!read
+        edit(self!mut) -> Slice[Int]!mut
 
 type Buffer all:
     data List[Int]

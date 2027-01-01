@@ -22,9 +22,13 @@ impl Parser<'_> {
     /// The one header grammar shared by ordinary parsing and the isolated
     /// signature prepass. A body header consumes its colon, not its body.
     pub(super) fn parse_fn_header(&mut self, signature_only: bool) -> Result<FnDecl, PhosError> {
-        let start = self.expect(&TokenKind::Fn, "`def`/`fn`")?.span;
+        let start = if signature_only {
+            self.peek().span
+        } else {
+            self.expect(&TokenKind::Fn, "`def`/`fn`")?.span
+        };
 
-        let foreign = if self.eat(&TokenKind::Bang) {
+        let foreign = if !signature_only && self.eat(&TokenKind::Bang) {
             let (lang_word, lspan) = self.expect_ident("Fremdsprache (`rs` oder `c`)")?;
             match lang_word.as_str() {
                 "rs" => Some(ForeignLang::Rust),
