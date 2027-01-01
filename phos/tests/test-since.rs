@@ -40,8 +40,15 @@ fn affected_local_tests_keep_transitive_dependencies_filter_and_profile() {
         "base",
     ]);
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_phos"))
-            .current_dir(&p.0)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        // Model the ordinary local invocation, independent of the test
+        // runner's ambient Git policy. The selector denies Git transports.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
             .env("PHOS_HOME", &local.0)
             .env("PHOS_STDLIB", local.0.join("lib"))
             .arg("test")
@@ -1881,8 +1888,15 @@ fn affected_tests_discover_hidden_test_tree_and_fallback_for_public_include() {
         "base",
     ]);
     let invoke = || {
-        Command::new(env!("CARGO_BIN_EXE_phos"))
-            .current_dir(&p.0)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        // Model the ordinary local invocation, independent of the test
+        // runner's ambient Git policy. The selector denies Git transports.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
             .env("PHOS_HOME", &local.0)
             .env("PHOS_STDLIB", local.0.join("lib"))
             .args(["test", "--list", "--since", "HEAD"])
@@ -1976,8 +1990,15 @@ fn affected_tests_fallback_when_a_historical_public_route_disappears() {
     commit("physical module route");
     let base = git(&["rev-parse", "HEAD"]);
     let invoke = |revision: &str| {
-        Command::new(env!("CARGO_BIN_EXE_phos"))
-            .current_dir(&p.0)
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        // Model the ordinary local invocation, independent of the test
+        // runner's ambient Git policy. The selector denies Git transports.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        cmd.current_dir(&p.0)
             .env("PHOS_HOME", &local.0)
             .env("PHOS_STDLIB", local.0.join("lib"))
             .args(["test", "--list", "--since", revision])
