@@ -67,7 +67,7 @@ fn imported_contract_requires_even_unused_methods() {
     let p = Project::new("contract-import");
     p.write(
         "traits.phos",
-        "contract Printable:\n    def display(self) -> Str\n",
+        "type Printable contract:\n    has:\n        display(self) -> Str\n",
     );
     let source = r#"from .traits import Printable as Named
 def keep[Value Named & Clone](value Value) -> Int:
@@ -84,8 +84,9 @@ def main():
 #[test]
 fn mutable_contract_and_inferred_argument() {
     let p = Project::new("contract-mut");
-    let source = r#"contract Counter:
-    def bump(self!mut, amount Int)
+    let source = r#"type Counter contract:
+    has:
+        bump(self!mut, amount Int)
 
 type Count all:
     value Int
@@ -137,11 +138,89 @@ def main():
 }
 
 #[test]
+fn contracts_require_one_has_block_of_bare_method_signatures() {
+    let p = Project::new("contract-syntax");
+    for (source, message) in [
+        (
+            "contract View:\n    def label(self) -> Str",
+            "type View contract:",
+        ),
+        ("type View contract:\n    label(self) -> Str", "has:"),
+        ("type View contract:\n    has:", "Methodensignatur"),
+        (
+            "type View contract:\n    has:\n        def label(self) -> Str",
+            "ohne `def`",
+        ),
+        (
+            "type View contract:\n    has:\n        label() -> Str",
+            "Contract-Methode",
+        ),
+        (
+            "type View contract:\n    has:\n        show(self):\n            print(1)",
+            "Zeilenende",
+        ),
+        (
+            "type View contract:\n    has:\n        show(self)\n    has:\n        hide(self)",
+            "Ende des Contracts",
+        ),
+        (
+            "type View contract:\n    has:\n        show(self)\n    where:\n        True",
+            "Ende des Contracts",
+        ),
+        ("type View contract:\n    where:\n        True", "has:"),
+    ] {
+        p.write(
+            "main.phos",
+            &format!("{source}\n\ndef main():\n    print(1)\n"),
+        );
+        rejects(&p, message);
+    }
+}
+
+#[test]
+fn has_is_contextual_and_contract_signatures_have_no_body() {
+    let p = Project::new("contract-context");
+    p.write(
+        "main.phos",
+        r#"type Named contract:
+    has:
+        # only a signature
+        has(self, key Str) -> Bool
+
+type Name all:
+    text Str
+
+def Name.has(self, key Str) -> Bool:
+    return self.text == key
+
+def test_name[Item Named](entry Item) -> Bool:
+    return entry.has("Eva")
+
+def main():
+    has := test_name(Name("Eva"))
+    if has:
+        print(42)
+"#,
+    );
+    both(&p, "42\n");
+    let found = p.invoke(
+        "api search",
+        &["Named.has", "--source", "project", "--kind", "def"],
+    );
+    assert!(
+        found.status.success() && String::from_utf8_lossy(&found.stdout).contains("Named.has"),
+        "{found:?}"
+    );
+    let fmt = p.invoke("fmt", &["--check", "main.phos"]);
+    assert!(fmt.status.success(), "{fmt:?}");
+}
+
+#[test]
 fn contracts_are_searchable_and_reject_duplicate_signatures() {
     let p = Project::new("contract-search");
     p.write(
         "main.phos",
-        "contract Printable:\n    def display(self) -> Str\n    def display(self) -> Int\n",
+        "type Printable contract:\n    has:\n        display(self) -> Str\n        display(self) -> Int\n",
     );
     rejects(&p, "Contract-Methode");
     let found = p.invoke(
@@ -159,7 +238,7 @@ fn borrowed_returns_from_contract_methods() {
     let p = Project::new("contract-borrowed-return");
     p.write(
         "views.phos",
-        "contract View:\n    def label_ref(self, context Str) -> Str!read\n    def point_ref(self!mut) -> Point!mut\n\ntype Point all:\n    number Int\n",
+        "type View contract:\n    has:\n        label_ref(self, context Str) -> Str!read\n        point_ref(self!mut) -> Point!mut\n\ntype Point all:\n    number Int\n",
     );
     p.write(
         "readers.phos",
@@ -257,7 +336,7 @@ def main():
     p.write("main.phos", source);
     p.write(
         "views.phos",
-        "contract View:\n    def point_ref(self) -> Int!mut\n",
+        "type View contract:\n    has:\n        point_ref(self) -> Int!mut\n",
     );
     rejects_both_profiles(&p, "self!mut");
 }
