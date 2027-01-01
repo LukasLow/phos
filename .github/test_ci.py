@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from ci import affected_files, check_stdlib, library_shards, matrix, packages, route, run_library, stdlib_matrix
-from compiler_tests import partition
+from compiler_tests import SLOW_TESTS, partition
 from release import validate
 from local_tests import baseline, changed
 
@@ -211,6 +211,27 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual(len(parts), 3)
         with self.assertRaises(ValueError):
             partition("", 0, 3)
+
+    def test_expensive_cases_are_distributed(self):
+        ordinary = [f"example::case_{i}" for i in range(14)]
+        names = ordinary + sorted(SLOW_TESTS)
+        listing = "".join(f"{n}: test\n" for n in reversed(names))
+        parts = [partition(listing, i, 3) for i in range(3)]
+        self.assertCountEqual([n for group in parts for n in group], names)
+        self.assertTrue(all(len(set(group) & SLOW_TESTS) == 1 for group in parts))
+        self.assertLessEqual(max(map(len, parts)) - min(map(len, parts)), 1)
+        self.assertEqual(parts, [partition("".join(f"{n}: test\n" for n in names), i, 3)
+                                 for i in range(3)])
+
+        # Removed or newly added tests must not be skipped or manufactured.
+        changed = ordinary + ["new::test"] + sorted(SLOW_TESTS)[:2]
+        listing = "".join(f"{n}: test\n" for n in changed)
+        for count in (1, 2, 3, 4):
+            groups = [partition(listing, i, count) for i in range(count)]
+            self.assertCountEqual([n for group in groups for n in group], changed)
+            self.assertLessEqual(max(map(len, groups)) - min(map(len, groups)), 1)
+        with self.assertRaises(ValueError):
+            partition(listing + "new::test: test\n", 0, 3)
 
     def test_release(self):
         jobs = matrix("full", True)["include"]

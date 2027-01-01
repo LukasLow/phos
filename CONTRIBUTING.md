@@ -164,7 +164,8 @@ Ready pull requests and pushes to main compare the checked-out revision with
 the base commit. Documentation changes run documentation checks. An isolated
 Rust integration test change runs the corresponding suite module plus format
 and Clippy checks. Changes to shared fixtures or the compiler run the full
-Linux suite. Three runners split the integration tests by exact test name.
+Linux suite. Three runners split the integration tests by exact test name,
+distributing known slow native-build cases before the remaining tests.
 Unit tests and Clippy run alongside them.
 
 CI plans stdlib checks separately. It follows changed files through imports
