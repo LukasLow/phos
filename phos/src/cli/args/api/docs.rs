@@ -17,7 +17,6 @@ Ein Punkt beginnt im aktuellen Ordner, zwei Punkte im übergeordneten.
 Doppelte Anführungszeichen kennzeichnen Projekte oder Abhängigkeiten.
 In der Shell erhalten einfache Anführungszeichen diese Zeichen.
 
-phos api docs core:compute:popcount
 phos api docs .utils
 phos api docs '"data_list"'   (bei eingetragenem Paket)
 phos api docs '"myproj":main'

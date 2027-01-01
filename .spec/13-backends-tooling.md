@@ -26,33 +26,10 @@ Sie definieren keine öffentliche, versionierte IR-Schnittstelle.
 
 ## Eingebaute Rechenoperationen
 
-`core:compute` stellt Compiler-Hooks und Intrinsics für skalare Berechnungen
-bereit. Der Compiler kennt die [Funktionssignaturen](../phos/src/lib/compiler/compute.phos).
-Das Backend wählt die Umsetzung für die Zielplattform. Im Rust-Backend
-verwendet die ohnehin kompilierte Laufzeitbibliothek die Operationen von
-`u64`. Die Verwendung garantiert keine bestimmte Maschineninstruktion
-und startet keine Berechnung auf einem anderen Gerät.
-
-```phos
-import core:compute
-
-def main():
-    word U64 := 13
-    print(compute:popcount(word))
-    print(64 - compute:leading_zeros(word))
-    print(compute:rotate_left(word, 1))
-```
-
-Die Ausgabe ist `3`, `4` und `26` auf getrennten Zeilen. Alle Funktionen
-akzeptieren ein U64-Wort. `popcount`, `leading_zeros` und `trailing_zeros`
-liefern ein `Int` zwischen 0 und 64. Für das Wort null ergeben sich
-0 gesetzte Bits sowie je 64 führende und abschließende Nullbits.
-
-`reverse_bits` kehrt die Reihenfolge aller Bits um, `swap_bytes` die der
-acht Bytes. `rotate_left` und `rotate_right` nehmen zusätzlich einen Abstand
-vom Typ `Int`. Dieser zählt modulo 64, negative Werte drehen in die
-Gegenrichtung. Diese vier Funktionen liefern ein `U64`.
-`phos api docs core:compute` zeigt alle Verträge offline.
+Der Compiler bettet die [API von `core:compute`](../phos/src/lib/compiler/compute.phos)
+für die Typprüfung und die Offline-Hilfe ein. Das Rust-Backend verwendet die
+`u64`-Operationen der Laufzeitbibliothek. Die konkrete Maschineninstruktion
+hängt von der Zielplattform ab.
 
 ## Prüfungen und Artefakte
 

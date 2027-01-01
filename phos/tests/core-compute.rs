@@ -101,6 +101,7 @@ fn offline_tools_agree_on_builtin_identity() {
         ),
         ("api docs", &["core:compute"], "Compiler-Hooks"),
         ("api docs", &["core:compute:popcount"], "value U64"),
+        ("api search", &["bit operatoren"], "core:compute"),
         (
             "api search",
             &["--source", "core", "popcount"],

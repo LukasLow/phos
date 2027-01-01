@@ -19,18 +19,8 @@ Wenn das Modul implementiert ist, lädt `import web:http` es unter dem Namen
 Die [Importregeln](../09-modules-stdlib.md) und die [API-Syntax](../15-api.md)
 beschreiben den Übergang von der Planung zum ausführbaren Modul.
 
-### Eingebaute Module
-
-Die Lib [`core:`](.index/core/+self.toml) bündelt Compiler-Hooks und Intrinsics.
-Ihr erstes Modul [`core:compute`](.index/core/compute.toml) verarbeitet einzelne
-U64-Werte. Seine [API-Verträge](../../phos/src/lib/compiler/compute.phos)
-gehören zum Compiler und sind auch ohne installierte Stdlib verfügbar.
-`phos api search --source core core:compute` listet die eingebauten Funktionen.
-
-Die geplante Lib [`compute:`](.index/compute/+self.toml) beschreibt
-datenparallele Berechnungen mit Vektoren, Puffern und Geräten.
-[`prim:bit`](.index/prim/bit.toml) kann die eingebauten Operationen etwa
-für Bitlängen, Zweierpotenzen und geprüfte Rotationen verwenden.
+[`core:compute`](.index/core/compute.toml) ist in den Compiler eingebaut.
+Die geplante Lib [`compute:`](.index/compute/+self.toml) ist für SIMD und GPU vorgesehen.
 
 ## Vom externen Paket zum Kern
 
