@@ -10,6 +10,8 @@ import tempfile
 import tomllib
 
 SHARDS = 3
+PLATFORMS = ["ubuntu-latest", "macos-latest", "windows-latest"]
+EXECUTABLE = "phos.exe" if os.name == "nt" else "phos"
 
 
 def git(*args):
@@ -21,9 +23,9 @@ def changes(base):
     # A missing baseline (first push, force push, manual/nightly run) means full.
     if not base or not re.fullmatch(r"[a-f0-9]{40,64}", base) or not base.strip("0"):
         return []
-    if subprocess.run(["git", "cat-file", "-e", base + "^{commit}"]).returncode:
+    if subprocess.run(["git", "merge-base", "--is-ancestor", base, "HEAD"]).returncode:
         return []
-    data = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD")
+    data = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--")
     return [Path(os.fsdecode(path)) for path in data.split(b"\0") if path]
 
 
@@ -49,19 +51,20 @@ def isolated_suites(paths):
     return modules
 
 
+def is_doc(path):
+    return path.suffix.lower() == ".md" or path.parts[0] in {".spec", "docs", ".changes", ".changie.yaml"}
+
+
 def route(paths):
     if not paths:
         return "full", True
-    docs = [
-        p for p in paths
-        if p.suffix.lower() == ".md" or p.parts[0] in {".spec", "docs", ".changes", ".changie.yaml"}
-    ]
+    docs = [p for p in paths if is_doc(p)]
     code = set(paths) - set(docs)
     if not code:
         return "docs", True
     if all(p.parts[0] == "stdlib" for p in code):
         return "stdlib", bool(docs)
-    if isolated_suites(code):
+    if isolated_suites({p for p in code if p.parts[0] != "stdlib"}):
         return "tests", bool(docs)
     return "full", True
 
@@ -88,8 +91,9 @@ def check_docs(local_changes=None):
                 raise ValueError(f"{path}: missing link target {link}")
 
 
-def packages(root):
-    sources = [p for p in root.rglob("*.phos")
+def packages(root, lib=None):
+    folder = root / lib if lib else root
+    sources = [p for p in folder.rglob("*.phos")
                if not any(s.startswith(".") for s in p.relative_to(root).parts)]
     modules = {p.parent for p in sources if p.name == "__init__.phos"}
     singles = {p.with_suffix(""): p for p in sources
@@ -125,9 +129,9 @@ def imports(text):
         line = line.strip()
         if block is not None and indent <= block:
             block = None
-        if re.fullmatch(r"import\s*:", line):
+        if re.fullmatch(r"(?:import|include)\s*:", line):
             block = indent
-        elif block is not None or re.match(r"(?:from|import)\s", line):
+        elif block is not None or re.match(r"(?:from|import|include)\s", line):
             line = re.sub(r"\s*:\s*", ":", line)
             yield from re.findall(r"(?<!\S)(?:\.+\w+(?::\w+)*|\w+(?::\w+)+)(?=\s|$)", line)
 
@@ -148,7 +152,7 @@ def affected_files(root, files, changes):
     reverse = {}
     for path in sources:
         text = path.read_text(encoding="utf-8")
-        if re.search(r'\b(?:embed|template|include)\b|(?:import|from)\s+"', text):
+        if re.search(r'\b(?:embed|template)\b|(?:import|from|include)\s+"', text):
             return sources
         for target in imports(text):
             relative = len(target) - len(target.lstrip("."))
@@ -167,46 +171,92 @@ def affected_files(root, files, changes):
     return changed
 
 
-def check_stdlib(root, paths):
+def library_shards(root, paths):
+    """Compute reverse dependencies once, before partitioning by library."""
     files = packages(root)
     affected = affected_files(root, files, paths)
-    targets = sorted(module for module, group in files.items() if affected.intersection(group))
-    print("Selected modules:", [str(p) for p in targets], flush=True)
-    if not targets:
-        return
-
-    # Assign every selected file to its own library once. The dependency
-    # traversal above is finished before any worker starts.
     groups = {}
-    for module in targets:
+    for module, sources in files.items():
         lib = module.relative_to(root).parts[0]
-        groups.setdefault(lib, []).append(module)
+        groups.setdefault(lib, set()).update(sources)
 
+    shards = []
+    for lib, sources in sorted(groups.items()):
+        selected = sources & affected
+        if selected:
+            shard = {"lib": lib}
+            # Omit the list on full runs to keep matrix outputs small.
+            if selected != sources:
+                shard["files"] = sorted(p.relative_to(root / lib).as_posix() for p in selected)
+            shards.append(shard)
+    return shards
+
+
+def stdlib_selection(root, paths):
+    """None skips the stdlib, an empty list selects all, other lists seed the graph."""
+    # CLI and Rust test changes have their own checks. Compiler, build
+    # infrastructure and unknown shared inputs can affect every library.
+    if not paths:
+        return []
+    selected = []
+    for path in paths:
+        if is_doc(path):
+            continue
+        if path.is_relative_to(root):
+            selected.append(path)
+        elif not (path.is_relative_to("phos/src/cli") or path.is_relative_to("phos/tests")):
+            return []
+    return selected or None
+
+
+def stdlib_matrix(root, paths, complete):
+    selected = [] if complete else stdlib_selection(root, paths)
+    shards = library_shards(root, selected) if selected is not None else []
+    if not shards:
+        return None
+    return {"os": PLATFORMS if complete else PLATFORMS[:1], "shard": shards}
+
+
+def run_library(root, shard, binary):
+    lib = shard["lib"]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", lib):
+        raise ValueError("Invalid stdlib shard")
+    files = packages(root, lib)
+    sources = {p for group in files.values() for p in group}
+    selected = ({root / lib / name for name in shard["files"]}
+                if "files" in shard else sources)
+    if not selected or not selected <= sources:
+        raise ValueError(f"{lib}: invalid or empty stdlib selection")
     with tempfile.TemporaryDirectory() as tmp:
-        build_env = dict(os.environ, PHOS_BUNDLE_DIR=str(Path(tmp) / "no-bundle"))
+        work = Path(tmp)
+        env = dict(os.environ, PHOS_STDLIB=str(root.resolve()), PHOS_HOME=str(work / "home"))
+        probe = work / "main.phos"
+        for module, group in files.items():
+            targets = sorted(selected.intersection(group))
+            if not targets:
+                continue
+            name = ":".join(module.relative_to(root).parts)
+            probe.write_text(f"import {name}\n\ndef main():\n    print(1)\n", encoding="utf-8")
+            tests = [p for p in targets if re.search(r'^\s*test\s+"', p.read_text(encoding="utf-8"), re.M)]
+            for profile in ("dev", "prod"):
+                print(f"{name} [{profile}]", flush=True)
+                subprocess.run([binary, "build", probe, "-p", profile], check=True, env=env)
+                for path in tests:
+                    subprocess.run([binary, "test", path, "-p", profile], check=True, env=env)
+
+
+def check_stdlib(root, paths):
+    """Local make test shares one build across the same groups as CI."""
+    shards = library_shards(root, paths)
+    if not shards:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, PHOS_BUNDLE_DIR=str(Path(tmp) / "no-bundle"))
         subprocess.run(["cargo", "build", "--locked", "--bin", "phos"],
-                       cwd="phos", env=build_env, check=True)
-        executable = "phos.exe" if os.name == "nt" else "phos"
-        binary = Path("phos/target/debug", executable).resolve()
-
-        def run_lib(lib):
-            work = Path(tmp) / lib
-            work.mkdir()
-            env = dict(os.environ, PHOS_STDLIB=str(root.resolve()), PHOS_HOME=str(work / "home"))
-            probe = work / "main.phos"
-            for module in groups[lib]:
-                name = ":".join(module.relative_to(root).parts)
-                probe.write_text(f"import {name}\n\ndef main():\n    print(1)\n", encoding="utf-8")
-                for profile in ("dev", "prod"):
-                    print(f"{name} [{profile}]", flush=True)
-                    subprocess.run([binary, "build", probe, "-p", profile], check=True, env=env)
-                    for path in sorted(affected.intersection(files[module])):
-                        if re.search(r'^\s*test\s+"', path.read_text(encoding="utf-8"), re.M):
-                            subprocess.run([binary, "test", path, "-p", profile], check=True, env=env)
-
-        workers = min(len(groups), os.cpu_count() or 1)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(run_lib, groups))
+                       cwd="phos", env=env, check=True)
+    binary = Path("phos/target/debug", EXECUTABLE).resolve()
+    with ThreadPoolExecutor(max_workers=min(len(shards), os.cpu_count() or 1)) as pool:
+        list(pool.map(lambda shard: run_library(root, shard, binary), shards))
 
 
 def output(**values):
@@ -216,22 +266,22 @@ def output(**values):
 
 
 def matrix(mode, complete, paths=()):
-    linux = "ubuntu-latest"
+    linux = PLATFORMS[0]
     if complete:
         jobs = [{"os": os_name, "task": "all"}
-                for os_name in (linux, "macos-latest", "windows-latest")]
+                for os_name in PLATFORMS]
     elif mode == "full":
         jobs = [{"os": linux, "task": "compiler"}]
         jobs.extend({"os": linux, "task": "suite", "index": i, "count": SHARDS}
                     for i in range(SHARDS))
-    else:
-        jobs = [{"os": linux, "task": mode}]
-    if mode == "tests":
+    elif mode == "tests":
         filters = isolated_suites({p for p in paths if p.parent == Path("phos/tests")
                                    and p.suffix == ".rs"})
         if not filters:
             raise ValueError("Missing test modules")
-        jobs[0]["filters"] = " ".join(filters)
+        jobs = [{"os": linux, "task": mode, "filters": " ".join(filters)}]
+    else:
+        return None
     return {"include": jobs}
 
 
@@ -242,12 +292,15 @@ def main(command):
         paths = [] if complete else changes(os.environ.get("BASE_SHA"))
         mode, docs = route(paths)
         print(f"mode={mode}, documentation={docs}")
-        output(mode=mode, docs=str(docs).lower(), matrix=json.dumps(matrix(mode, complete, paths)))
+        stdlib = stdlib_matrix(Path("stdlib"), paths, complete)
+        print("Stdlib:", stdlib)
+        output(mode=mode, docs=str(docs).lower(), stdlib=json.dumps(stdlib),
+               matrix=json.dumps(matrix(mode, complete, paths)))
     elif command == "docs":
         check_docs()
     elif command == "stdlib":
-        paths = changes(os.getenv("BASE_SHA")) if os.getenv("TASK") == "stdlib" else []
-        check_stdlib(Path("stdlib"), paths)
+        binary = Path(os.environ["RUNNER_TEMP"], "stdlib-cli", EXECUTABLE)
+        run_library(Path("stdlib"), json.loads(os.environ["SHARD"]), binary)
     else:
         raise SystemExit(f"unknown CI command {command}")
 

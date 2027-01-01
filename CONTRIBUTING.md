@@ -157,14 +157,19 @@ the base commit. Documentation changes run documentation checks. An isolated
 Rust integration test change runs the corresponding suite module plus format
 and Clippy checks. Changes to shared fixtures or the compiler run the full
 Linux suite. Three runners split the integration tests by exact test name.
-Unit tests, Clippy and stdlib checks run alongside them.
+Unit tests and Clippy run alongside them.
 
-For stdlib edits, CI checks imports and tests changed files and their transitive
-consumers in Dev and Prod. Each runner builds Phos once. It groups selected
-files by library and runs the groups concurrently with separate cache roots.
-A dependency can be compiled in multiple groups, but only its own group runs
-its tests. Missing files, unknown dependencies and shared inputs
-widen the selection. Manual and nightly runs cover all three operating systems.
+CI plans stdlib checks separately. It follows changed files through imports
+and reexports, then assigns each affected library to one runner. For example,
+a change to `core:compute` starts `stdlib-core` and a separate runner for
+each library that uses it. Each runner tests only its own affected files in
+Dev and Prod. All stdlib runners on a platform share one CLI build from the
+same workflow run. They keep separate caches.
+
+CLI-only edits and Rust tests do not trigger stdlib jobs. Compiler changes,
+shared CI inputs, deleted sources and unresolved dependencies trigger all
+libraries. Manual, nightly and release checks cover Linux, macOS and Windows.
+Use `make test-plan` to see the local selection.
 
 To release, open a same-repository PR from `release/vX.Y.Z` into `main`.
 Increase the version in [Cargo.toml](phos/Cargo.toml), update the lockfile

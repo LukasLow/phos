@@ -1,0 +1,21 @@
+api module:
+    docs:
+        summary "Bitoperationen für U64 mit den Intrinsics des Rust-Backends."
+        description """
+            Phos bietet für Ganzzahlen mit 64 Bit Operatoren wie << und >> zum
+            Verschieben. Dabei gehen herausgeschobene Bits verloren. Bei
+            rotate_left und rotate_right erscheinen sie am anderen Ende
+            des U64-Worts wieder. Alle Funktionen arbeiten auf Kopien und
+            benötigen konstanten Zusatzspeicher.
+        """
+        example:
+            word U64 := 13
+            print(compute:popcount(word))
+
+from .popcount include popcount
+from .leading_zeros include leading_zeros
+from .trailing_zeros include trailing_zeros
+from .reverse_bits include reverse_bits
+from .swap_bytes include swap_bytes
+from .rotate_left include rotate_left
+from .rotate_right include rotate_right

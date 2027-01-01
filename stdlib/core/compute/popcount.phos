@@ -1,0 +1,18 @@
+api def popcount:
+    version "0.1.0"
+    docs:
+        summary "Zählt gesetzte Bits im U64-Wort. Das Ergebnis liegt zwischen 0 und 64."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def!rs popcount(value U64) -> Int:
+    return rs(value) -> Int { value.count_ones().into() }
+
+test "popcount für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert popcount(0) == 0
+    assert popcount(13) == 3
+    assert popcount(high | (high - 1)) == 64
