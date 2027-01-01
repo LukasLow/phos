@@ -224,6 +224,20 @@ impl ModuleApi {
         type_info: &ModuleTypeInfo,
         dep_type_infos: &HashMap<String, ModuleTypeInfo>,
     ) -> Self {
+        Self::from_program_with_shared_deps(
+            program,
+            external_apis,
+            type_info,
+            TypeDeps::Owned(dep_type_infos),
+        )
+    }
+
+    pub(crate) fn from_program_with_shared_deps(
+        program: &Program,
+        external_apis: &HashMap<String, ModuleApi>,
+        type_info: &ModuleTypeInfo,
+        dep_type_infos: TypeDeps<'_>,
+    ) -> Self {
         let drop_types = crate::copyability::collect_drop_types(program);
         let mut api = Self {
             contracts: program.contracts.clone(),
@@ -302,7 +316,11 @@ impl ModuleApi {
                 }
                 Item::Alias(n, ty) => {
                     api.aliases.insert(n.clone(), ty.clone());
-                    if is_type_copy(ty, &api.type_info, dep_type_infos) {
+                    if crate::types_check::is_type_copy_with_deps(
+                        ty,
+                        &api.type_info,
+                        dep_type_infos,
+                    ) {
                         api.copy_types.insert(n.clone());
                     }
                 }
@@ -390,7 +408,11 @@ impl ModuleApi {
             for item in &program.items {
                 if let Item::TypeNewtype(n) = item
                     && !api.drop_types.contains(&n.name)
-                    && is_type_copy(&n.base, &api.type_info, dep_type_infos)
+                    && crate::types_check::is_type_copy_with_deps(
+                        &n.base,
+                        &api.type_info,
+                        dep_type_infos,
+                    )
                 {
                     api.copy_types.insert(n.name.clone());
                 }
@@ -405,7 +427,7 @@ impl ModuleApi {
                 .params
                 .iter()
                 .filter(|p| !p.is_self)
-                .map(|p| param_pass_mode_ctx(p, &api.type_info, dep_type_infos))
+                .map(|p| param_pass_mode_with_deps(p, &api.type_info, dep_type_infos))
                 .collect();
             let param_types: Vec<Option<TypeExpr>> = f
                 .params

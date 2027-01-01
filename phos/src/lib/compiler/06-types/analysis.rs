@@ -1,5 +1,7 @@
 //! Run analysis in dependency order, preserving the local alias of each import.
 use super::*;
+use crate::types_check::{TypeDeps, check_module_with_deps};
+use std::sync::Arc;
 
 pub(super) fn build_all_apis(
     modules: &mut [ParsedModule],
@@ -11,10 +13,12 @@ pub(super) fn build_all_apis(
         .iter()
         .map(|(name, api)| (ResolvedTarget::Std(name.clone()), api.clone()))
         .collect();
+    // Type metadata includes function bodies. Share finalized values between
+    // aliases and consumers instead of cloning all preceding modules.
     let mut infos: HashMap<_, _> = std
         .type_infos
         .iter()
-        .map(|(name, info)| (ResolvedTarget::Std(name.clone()), info.clone()))
+        .map(|(name, info)| (ResolvedTarget::Std(name.clone()), Arc::new(info.clone())))
         .collect();
     let std_names = std.apis.keys().cloned().collect();
     // A later consumer can encounter these private keys through re-exports.
@@ -108,7 +112,14 @@ pub(super) fn build_all_apis(
             m.warnings.push(warning);
         }
         crate::concurrency_check::check(&m.program, file).map_err(error)?;
-        let checked = check_module(&m.name, &m.program, file, &types, &std_names).map_err(error)?;
+        let checked = check_module_with_deps(
+            &m.name,
+            &m.program,
+            file,
+            TypeDeps::Shared(&types),
+            &std_names,
+        )
+        .map_err(error)?;
         m.program = checked.program;
         crate::data_types_check::check(
             &mut m.program,
@@ -130,12 +141,16 @@ pub(super) fn build_all_apis(
             m.fingerprint.module_head_hash =
                 hash_hex(&[m.fingerprint.module_head_hash.as_bytes(), shape.as_bytes()]);
         }
-        let mut api =
-            ModuleApi::from_program_with_deps(&m.program, &visible, &checked.type_info, &types);
+        let mut api = ModuleApi::from_program_with_shared_deps(
+            &m.program,
+            &visible,
+            &checked.type_info,
+            TypeDeps::Shared(&types),
+        );
         api.units = units.units;
         api.fn_params.remove("main");
         let target = ResolvedTarget::Local(m.name.clone());
-        infos.insert(target.clone(), checked.type_info);
+        infos.insert(target.clone(), Arc::new(checked.type_info));
         apis.insert(target, api);
     }
     Ok(apis)
