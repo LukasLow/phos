@@ -17,6 +17,7 @@ type Scope = HashMap<String, Rc<Definition>>;
 #[derive(Default)]
 pub(super) struct Module {
     pub(super) scope: Scope,
+    private: HashSet<String>,
     pub(super) lines: Vec<String>,
 }
 
@@ -79,15 +80,15 @@ impl Loader {
             let words: Vec<_> = line.split_whitespace().collect();
             if indent(line) == 0
                 && let Some((module, alias, symbol)) = match words.as_slice() {
-                    ["import", p] => Some((*p, None, None)),
-                    ["import", p, "as", a] => Some((*p, Some(*a), None)),
-                    ["from", p, "import", s] => Some((*p, None, Some(*s))),
+                    ["import" | "include", p] => Some((*p, None, None)),
+                    ["import" | "include", p, "as", a] => Some((*p, Some(*a), None)),
+                    ["from", p, "import" | "include", s] => Some((*p, None, Some(*s))),
                     _ => None,
                 }
                 && let Some(name) = module.strip_prefix('.').filter(|n| ident(n))
             {
                 let parent = path.parent().unwrap();
-                let dep = crate::source::select(&parent.join(name), true, || {
+                let dep = crate::source::module_file(parent, &[name.to_owned()], || {
                     format!("Mehrdeutiger Modul-Import {name}")
                 })?
                 .ok_or_else(|| {
@@ -101,11 +102,20 @@ impl Loader {
                 let other = &self.modules[&dep];
                 let template_only = !other.scope.is_empty()
                     && other.lines.iter().all(|l| {
-                        matches!(l.split_whitespace().next(), None | Some("import" | "from"))
-                            || l.trim_start().starts_with('#')
+                        matches!(
+                            l.split_whitespace().next(),
+                            None | Some("import" | "include" | "from")
+                        ) || l.trim_start().starts_with('#')
                     });
                 if let Some(sym) = symbol {
-                    if let Some(d) = other.scope.get(sym) {
+                    if let Some(d) = other
+                        .scope
+                        .get(sym)
+                        .filter(|_| !other.private.contains(sym))
+                    {
+                        if words[2] == "import" {
+                            m.private.insert(sym.to_owned());
+                        }
                         insert(&mut m.scope, sym.into(), d.clone())?;
                         m.lines[i].clear();
                     } else if template_only {
@@ -113,7 +123,7 @@ impl Loader {
                     }
                 } else {
                     for (key, d) in &other.scope {
-                        if !key.contains(':') {
+                        if !key.contains(':') && !other.private.contains(key) {
                             insert(
                                 &mut m.scope,
                                 format!("{}:{key}", alias.unwrap_or(name)),

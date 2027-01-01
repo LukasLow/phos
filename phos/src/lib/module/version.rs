@@ -29,6 +29,9 @@ fn parts(s: &str) -> Option<([&str; 3], Option<&str>)> {
     v.iter().all(|x| number(x)).then_some((v, pre))
 }
 pub(super) fn group(s: &str) -> Option<String> {
+    if super::git::valid_sha(s) {
+        return Some(s.into());
+    }
     let ([a, b, _], pre) = parts(s)?;
     Some(if pre.is_some() || (a == "0" && b == "0") {
         s.into()
@@ -49,6 +52,9 @@ fn id(s: &str) -> (bool, usize, &str) {
     }
 }
 pub(super) fn compare(a: &str, b: &str) -> Ordering {
+    if a == b {
+        return Ordering::Equal;
+    }
     let (x, p) = parts(a).unwrap();
     let (y, q) = parts(b).unwrap();
     x.map(id).cmp(&y.map(id)).then_with(|| match (p, q) {
