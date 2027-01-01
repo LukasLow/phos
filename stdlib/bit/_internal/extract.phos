@@ -1,0 +1,28 @@
+from .mask import mask
+
+api def extract:
+    version "0.1.0"
+    docs:
+        summary "Liest count Bits ab offset rechtsbündig. Leere Felder ergeben 0, ungültige Bereiche einen Fehler."
+    input:
+        value U64
+        offset Int
+        count Int
+    output U64
+    errors Str
+    permission None
+
+def extract(value U64, offset Int, count Int) -> Result[U64, Str]:
+    selected := mask(value, offset, count)?
+    if count == 0:
+        return selected
+    return (value & selected) >> offset
+
+test "extract für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert extract(225, 5, 3) == Ok(7)
+    assert extract(high, 63, 1) == Ok(1)
+    assert extract(full, 64, 0) == Ok(0)
+    assert extract(full, 0, 64) == Ok(full)
+    assert extract(0, 63, 2) == Err("Bitbereich außerhalb des Worts")

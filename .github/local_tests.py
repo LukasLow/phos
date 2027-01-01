@@ -55,9 +55,9 @@ def main(command):
     filters = ci.isolated_suites({p for p in paths if p.parent == Path("phos/tests")
                                   and p.suffix == ".rs"}) if mode == "tests" else []
     print("Checks:", mode, *filters, "+ documentation" if docs and mode != "docs" else "")
-    if mode in ("full", "stdlib"):
-        root = Path("stdlib")
-        selected = paths if mode == "stdlib" else []
+    root = Path("stdlib")
+    selected = ci.stdlib_selection(root, paths)
+    if selected is not None:
         for source in sorted(ci.affected_files(root, ci.packages(root), selected)):
             print(source)
     if command == "test-plan":
@@ -74,7 +74,7 @@ def main(command):
         cargo("clippy", "--workspace", "--locked", "--all-targets", "--", "-D", "warnings")
         target = ["--test", "suite"] if filters else ["--workspace"]
         cargo("test", "--locked", *target, "--", "--include-ignored", *filters)
-    if mode in ("full", "stdlib"):
+    if selected is not None:
         ci.check_stdlib(root, selected)
 
 

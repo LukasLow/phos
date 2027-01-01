@@ -11,7 +11,8 @@ bleibt auch bei fehlenden Dateien eindeutig.
 | `import ..shared:format` | Elternordner innerhalb der Projektwurzel |
 | `import "shop":orders` | Projektwurzel, wenn das Manifest den Namen `shop` hat |
 | `import "db":client` | Paket mit dem lokalen Alias `db` aus `[deps]` |
-| `import web:http` | Modul `http` im Stdlib-Namensraum `web`, sofern vorhanden |
+| `import bit` | Stdlib-Modul `bit` |
+| `import core:compute` | Stdlib-Modul `compute` unter `core` |
 | `import build` | Eingebautes Modul für die [Build-Konfiguration](13-backends-tooling.md) |
 
 Nur der Name des Projekts oder der Abhängigkeit steht in doppelten
@@ -122,6 +123,22 @@ fehlerhaftes Manifest bleibt ein Fehler.
 `run` verlangt ein Ziel mit einem eigenen parameterlosen `def main():`.
 Eine importierte Funktion namens `main` reicht dafür nicht.
 
+## Interne Module
+
+Das Pfadsegment `_internal` begrenzt direkte Importe auf den übergeordneten
+Ordner und dessen Unterordner im selben Paket. Bei verschachtelten Grenzen
+gilt die innerste. Andere Namen mit führendem Unterstrich bleiben unverändert.
+
+So darf `web/client.phos` mit `from ._internal:headers import parse` direkt
+auf `web/_internal/headers.phos` zugreifen. In einer Datei neben `web/`
+ist `from .web:_internal:headers import parse` unzulässig. Das gilt auch
+für Importe mit Paketnamen und für Abhängigkeiten.
+
+Mit `from ._internal:headers include parse` in `web/__init__.phos` kann
+das Modul gezielt `web:parse` veröffentlichen. Die Prüfung erfolgt am Ort
+des Reexports. Diese Regel betrifft die Modulauflösung. Sie schränkt den
+Dateizugriff des Betriebssystems nicht ein.
+
 ## Manifest und Abhängigkeiten
 
 ```toml
@@ -188,16 +205,32 @@ Ausführung oder Installation eines anderen Compilers statt.
 
 ## Standardbibliothek
 
-Die erste Ebene heißt **Lib**. Eine Lib wie `web:` ist ein Namensraum
-ohne eigene API. `http` ist darin ein **Modul**. Die Datei `web/http.phos`
-und der Ordnereinstieg `web/http/__init__.phos` haben beide den Importpfad
-`web:http`.
-`web` allein ist kein Modul, selbst wenn unter `web/` eine Datei
-`__init__.phos` liegt. Weitere Untergruppen dürfen als Ordner bestehen.
+Für Aufrufer sind `stdlib/bit.phos` und `stdlib/bit/__init__.phos`
+gleichwertig. Beide definieren das Modul `bit`. Dasselbe gilt für
+`stdlib/core/compute.phos` und `stdlib/core/compute/__init__.phos` mit
+dem Pfad `core:compute`. Existieren beide Formen gleichzeitig, ist der
+Import mehrdeutig. Die eingebauten Namen `build` und `core` bleiben belegt.
 Doppelte Unterstriche sind in den Segmenten eines Stdlib-Paketnamens
 unzulässig.
 
-Die aktuelle Distribution enthält noch keine Stdlib-Module. Für lokale
+Die Dateien direkt neben `__init__.phos` werden nicht automatisch öffentliche
+Stdlib-Module. Unter `_internal/` liegen interne Implementierungen. Der Einstieg
+bestimmt, welche Namen öffentlich sind. So stellt
+`from ._internal:insert include insert` in `bit/__init__.phos` die Funktion
+`bit:insert` bereit. Ein direkter Import von `bit:_internal:insert` ist ungültig.
+Das bleibt auch beim Wechsel von `_internal/insert.phos` zu
+`_internal/insert/__init__.phos` so.
+
+Ein absoluter Import wie `import core:compute` bleibt beim Verschieben
+gleich. Relative Pfade beginnen immer im Ordner der importierenden Datei.
+Beim Umzug einer Projektdatei von `bit.phos` nach `bit/__init__.phos` wird
+daher aus `import .helper` ein `import ..helper`, wenn `helper.phos`
+am bisherigen Ort bleibt.
+
+Mit `import bit` lädst du die [Bitoperationen für U64](../stdlib/bit/__init__.phos).
+`bit:shift_left(word, distance)` und `bit:shift_right(word, distance)` liefern
+bei Abständen außerhalb von 0 bis 63 ein `Err`. Die Operatoren `<<` und `>>`
+behalten ihre bisherige Fehlerbehandlung. Für lokale
 Prüfungen kann `PHOS_STDLIB` auf einen passenden Quellbaum verweisen.
 Eingebaute Typen und Funktionen wie `Int` und `print` bleiben direkt
 verfügbar. [API-Abfragen](15-api.md) verwenden dieselben Herkunftsregeln

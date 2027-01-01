@@ -139,6 +139,7 @@ impl Driver {
                         &mut program,
                         file,
                         &owner.manifest.root_dir,
+                        &owner.manifest.name,
                         |name| {
                             let package = if name == owner.manifest.name {
                                 owner
@@ -256,6 +257,7 @@ impl Driver {
             &mut program,
             hl_path,
             &owner.manifest.root_dir,
+            &owner.manifest.name,
             |name| {
                 let package = if name == owner.manifest.name {
                     owner

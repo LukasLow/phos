@@ -113,7 +113,7 @@ verfügbaren Themen. Für die Bedienung eines Befehls lesen `phos skill mod get`
 und `phos mod get --help` denselben Hilfetext.
 
 Der [Stdlib-Index](stdlib/README.md) ordnet die geplanten Module ihren
-Libs zu und verweist auf die [Queue für neue Module](../QUEUE.md).
+Libs zu und beschreibt die Aufnahme neuer Module.
 
 Die Dokumentation einer konkreten API steht direkt in der Quelldatei.
 Im [API-Beispiel](../examples/api) zeigt `phos api docs .main:double`
