@@ -570,7 +570,7 @@ impl<'a> Checker<'a> {
             Expr::WideInt(_, span) => Err(PhosError::new(
                 self.file,
                 *span,
-                "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096.",
+                "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096 oder BigInt.",
             )),
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
             Expr::Quantity { unit, span, .. } => self.check_unit_path(unit.as_deref(), *span),

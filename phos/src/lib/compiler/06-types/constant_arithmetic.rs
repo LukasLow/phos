@@ -17,10 +17,11 @@ macro_rules! evaluate_integer {
                     _,
                 ) => {
                     // Evaluate small constants only when the conversion is lossless.
-                    if magnitude[2..].iter().any(|&word| word != 0) {
+                    if magnitude.iter().skip(2).any(|&word| word != 0) {
                         return None;
                     }
-                    let value = u128::from(magnitude[0]) | (u128::from(magnitude[1]) << 64);
+                    let value = u128::from(magnitude.first().copied().unwrap_or(0))
+                        | (u128::from(magnitude.get(1).copied().unwrap_or(0)) << 64);
                     let value = i128::try_from(value).ok()?;
                     <$ty>::try_from(if *negative { -value } else { value }).ok()
                 }

@@ -1533,7 +1533,7 @@ fn wider_fixed_decimal_invalid_bounds_and_missing_type_reject_before_lowering() 
             "def main():\n    value U4096 := {}\n    print(value)\n",
             "9".repeat(1235)
         ),
-        "4096-Bit",
+        "U4096-Bereich",
     );
     reject(
         &format!(
@@ -2319,5 +2319,68 @@ fn wide_review_imported_zero_constant_is_rejected() {
     fs::write(p.dir.join("numbers.phos"), "ZERO U256 := 0\n").unwrap();
     for op in ["//", "%"] {
         p.rejects(&format!("import .numbers\ndef main():\n    word U256 := 3\n    print(word {op} numbers:ZERO)\n"),"Division durch 0");
+    }
+}
+
+#[test]
+fn bigint_exceeds_fixed_width_and_retains_literal_digits() {
+    let n = "9".repeat(1500);
+    Project::new().both(
+        &format!("LIMIT BigInt := {n}\ndef main():\n    value BigInt := LIMIT + 1\n    print(value, value - 1 == LIMIT)\n    print((value * value) // value == value, (value * value) % value)\n"),
+        &format!("1{} true\ntrue 0\n", "0".repeat(1500)),
+    );
+}
+
+#[test]
+fn bigint_arithmetic_keeps_sign_and_ownership() {
+    Project::new().both(
+        r#"def double(value BigInt) -> BigInt:
+    return value + value
+
+def main():
+    left BigInt := -18446744073709551617
+    right BigInt := 18446744073709551616
+    other := right!copy
+    other += 1
+    print(left + right, left - right, left * right, left // right, left % right)
+    print(double(other), right, -left == other, left < right, left - left, left * 0)
+    print(right // left, right % left, left // -1)
+    print((left & 255), left | 1, left ^ -1, left >> 64)
+    print(((right << 5000) >> 5000) == right)
+    other -= other
+    other += left
+    other += other
+    other -= -1
+    print(other, right)
+"#,
+        "-1 -36893488147419103233 -340282366920938463481821351505477763072 -1 -1\n36893488147419103234 18446744073709551616 true true 0 0\n0 18446744073709551616 18446744073709551617\n255 -18446744073709551617 18446744073709551616 -2\ntrue\n-36893488147419103233 18446744073709551616\n",
+    );
+}
+
+#[test]
+fn bigint_import_and_errors() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("numbers.phos"),
+        "LIMIT BigInt := 340282366920938463463374607431768211456\n",
+    )
+    .unwrap();
+    p.both(
+        "from .numbers import LIMIT\ndef main():\n    print(LIMIT + 1, LIMIT >> 128)\n",
+        "340282366920938463463374607431768211457 1\n",
+    );
+    for (expr, error) in [
+        ("value // 0", "Division durch 0"),
+        ("value % (5 - 5)", "Division durch 0"),
+        ("value / 2", "Ganzzahldivision"),
+        ("value << -1", "Shift-Abstand"),
+        ("value + small", "Erwartet: U256, erhalten: BigInt"),
+    ] {
+        p.rejects(&format!("def main():\n    value BigInt := 10\n    small U256 := 3\n    print(small, {expr})\n"), error);
+    }
+    for prod in [false, true] {
+        let out = p.run("def divide(numerator BigInt, denominator BigInt) -> BigInt:\n    return numerator // denominator\ndef main():\n    print(divide(10, 0))\n", prod);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("Division durch 0"));
     }
 }

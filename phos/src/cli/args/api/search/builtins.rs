@@ -3,6 +3,11 @@ use super::{Hit, Source};
 // Names understood by codegen and the runtime prelude without an import.
 pub(super) fn collect(add: &mut impl FnMut(Hit)) {
     for (kind, name, description) in [
+        (
+            "type",
+            "BigInt",
+            "Ganze Zahl mit Vorzeichen und dynamischer Bitbreite. Division mit //, Rest mit %.",
+        ),
         ("type", "Int", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
         ("type", "I32", "Vorzeichenbehaftete Ganzzahl mit 32 Bit."),
         ("type", "I64", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
