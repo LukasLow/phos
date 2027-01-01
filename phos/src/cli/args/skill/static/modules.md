@@ -25,7 +25,9 @@ Manifest. Bei einem Paket namens `meinproj` kannst du auch `from "meinproj":grus
 Du kannst `gruss.phos` nach `gruss/__init__.phos` verschieben.
 `import .gruss` bleibt dabei gleich. Weitere Dateien im Ordner sind
 eigene Module. Bündle ihre Namen explizit in `__init__.phos`, zum Beispiel
-mit `from .morgen import hallo`. Ohne `__init__.phos` hat der Ordner selbst
+mit `from .morgen include hallo`. Mit `include .morgen as frueh` reichst
+du das ganze Modul als `frueh` weiter. Beide Namen sind auch lokal nutzbar.
+Ein gewöhnlicher `import` bindet Namen nur in der aktuellen Datei. Ohne `__init__.phos` hat der Ordner selbst
 keine API.
 Vermeide es, gleichzeitig `gruss.phos` und `gruss/__init__.phos` anzulegen.
 Das macht die Auflösung mehrdeutig. Beim Bauen verwendest du `phos build meinproj:gruss`.

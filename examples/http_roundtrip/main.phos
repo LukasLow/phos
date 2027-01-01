@@ -1,5 +1,5 @@
-import "web_http" as http
-import "sync_thread" as thread
+import "phos_libs":web_http as http
+import "phos_libs":sync_thread as thread
 
 def handle(req http:Request) -> http:Response:
     if req.path == "/health":
