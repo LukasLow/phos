@@ -1,0 +1,18 @@
+api def swap_bytes:
+    version "0.1.0"
+    docs:
+        summary "Kehrt die Reihenfolge der acht Bytes um. Die Bitfolge in jedem Byte bleibt erhalten."
+    input:
+        value U64
+    output U64
+    errors None
+    permission None
+
+def!rs swap_bytes(value U64) -> U64:
+    return rs(value) -> U64 { value.swap_bytes() }
+
+test "swap_bytes für U64 und Grenzwerte":
+    one U64 := 1
+    assert swap_bytes(0) == 0
+    assert swap_bytes(1) == (one << 56)
+    assert swap_bytes(swap_bytes(13)) == 13
