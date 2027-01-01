@@ -24,6 +24,28 @@ impl Lock {
         }
     }
 
+    // A refreshed CLI @current becomes a new exact key. Keep the old
+    // commit only if another alias or transitive dependency still selects it.
+    pub fn prune_unused_commits(&mut self, selected: &BTreeMap<String, String>) {
+        self.pins
+            .retain(|key, (version, _)| !git::valid_sha(version) || selected.contains_key(key));
+        self.text = self
+            .text
+            .split_inclusive('\n')
+            .filter(|line| {
+                let Some((key, _)) = line
+                    .trim_start()
+                    .strip_prefix('"')
+                    .and_then(|s| s.split_once('"'))
+                else {
+                    return true;
+                };
+                !key.rsplit_once('@').is_some_and(|(_, v)| git::valid_sha(v))
+                    || selected.contains_key(key)
+            })
+            .collect();
+    }
+
     pub fn read(root: &Path) -> Result<Self> {
         let mut lock = Self::default();
         let path = root.join("phos.lock");
@@ -52,6 +74,7 @@ impl Lock {
                     return Err("Ungültige Versionsauswahl".into());
                 }
             } else if !git::valid_sha(val)
+                || (git::valid_sha(&r.version) && r.version != val)
                 || lock.pins.insert(r.key(), (r.version, val.into())).is_some()
             {
                 return Err("Ungültiger oder doppelter Pin".into());
