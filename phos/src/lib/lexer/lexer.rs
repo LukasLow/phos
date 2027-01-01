@@ -399,6 +399,7 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
 
                 let kind = match word {
                     "import" => TokenKind::Import,
+                    "include" => TokenKind::Include,
                     "from" => TokenKind::From,
                     "as" => TokenKind::As,
                     "extern" => TokenKind::Extern,

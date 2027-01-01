@@ -67,7 +67,9 @@ impl Module {
                 repo.clone(),
                 format!("repo={repo} version={version}"),
             ),
-            Self::Unresolved { owner, name, dep } => {
+            Self::Unresolved {
+                owner, name, dep, ..
+            } => {
                 let mut origin = relative(owner, root);
                 for (key, value) in [
                     ("repo", &dep.repo),
