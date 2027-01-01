@@ -820,10 +820,15 @@ pub(crate) fn qualify_scoped_type(
             let qualified_path = if path.len() == 1
                 && !is_always_copyable_builtin(&path[0])
                 && container_components(path).is_none()
-                && api.copy_summaries.contains_key(&path[0])
                 && !generics.iter().any(|g| split_generic_param(g).0 == path[0])
             {
-                vec![module.to_string(), path[0].clone()]
+                if let Some((route, name)) = api.private_types.get(&path[0]) {
+                    vec![format!("{module}:{route}"), name.clone()]
+                } else if api.copy_summaries.contains_key(&path[0]) {
+                    vec![module.to_string(), path[0].clone()]
+                } else {
+                    path.clone()
+                }
             } else if let [route, name] = path.as_slice()
                 && api.dependency_summary(route, name).is_some()
             {

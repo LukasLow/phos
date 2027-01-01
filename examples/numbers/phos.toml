@@ -1,5 +1,4 @@
 name = "numbers"
 
 [deps]
-math_big_numbers = { path = "../../../phos_libs/math_big_numbers" }
-math_numerics = { path = "../../../phos_libs/math_numerics" }
+phos_libs = { path = "../../../phos_libs" }

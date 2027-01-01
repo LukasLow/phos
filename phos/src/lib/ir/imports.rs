@@ -39,6 +39,7 @@ impl ModulePath {
 
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
+    pub exported: bool,
     pub path: ModulePath,
     pub alias: Option<String>,
     pub span: Span,
@@ -67,6 +68,7 @@ impl ImportedSymbol {
 
 #[derive(Debug, Clone)]
 pub struct FromImportDecl {
+    pub exported: bool,
     pub path: ModulePath,
     pub symbols: Vec<ImportedSymbol>,
     pub span: Span,

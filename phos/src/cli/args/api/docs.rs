@@ -178,11 +178,15 @@ fn show_exports(
     path: &Path,
     name: Option<&str>,
     errors: bool,
+    depth: usize,
 ) -> Result<bool, String> {
+    if depth > 128 {
+        return Err("Zu tief verschachteltes Symbol-Include".into());
+    }
+    let base = path.parent().ok_or("Modulpfad fehlt")?;
     let index = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut found = false;
     for (module, names) in super::sources::exports(&index) {
-        let file = path.with_file_name(module).with_extension("phos");
         for (original, public) in names {
             let renamed = public != original;
             let target = match name {
@@ -200,7 +204,14 @@ fn show_exports(
                 output.push_str(&public);
                 output.push('\n');
             }
-            found |= show(output, &file, Some(&target), errors, true)?;
+            let Some(file) = source::module_file(base, &module, || {
+                format!("Mehrdeutiges Modul .{}", module.join(":"))
+            })?
+            else {
+                continue;
+            };
+            found |= show(output, &file, Some(&target), errors, true)?
+                || show_exports(output, &file, Some(&target), errors, depth + 1)?;
         }
     }
     Ok(found)
@@ -235,9 +246,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut stdlib = None;
         let (path, name) = resolve(query, &cwd, &mut stdlib)?;
         found = show(&mut output, &path, name.as_deref(), errors, true)?;
-        if source::is_init(&path) {
-            found |= show_exports(&mut output, &path, name.as_deref(), errors)?;
-        }
+        found |= show_exports(&mut output, &path, name.as_deref(), errors, 0)?;
     }
     if !found {
         return Err(format!("Keine API für {query}"));

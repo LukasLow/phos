@@ -38,6 +38,30 @@ Rust-Übersetzungseinheit zusammen und optimiert den erzeugten Code.
 Lokale Programmziele von `build` und `run` nutzen in `prod` standardmäßig
 ThinLTO. `--lto off` schaltet es für den jeweiligen Aufruf aus.
 
+Der Compiler berechnet für Funktionen getrennte Fingerprints für Signatur
+und Körper. Marker im Cache zeigen, welche Teile sich geändert haben. Die kleinste
+wiederverwendbare Rust-Bibliothek im Dev-Build umfasst ein Modul.
+
+Vom Einstieg aus folgt der Compiler den aktiven Importen. Erst nach der
+Template-Expansion stehen die verwendeten Module fest. Für die Berechnung
+der Fingerprints kann er je Modul eine Aufgabe einplanen. Bei einem großen
+Einzelmodul kann er Gruppen von Deklarationen verteilen.
+
+Im Prod-Profil kann der Compiler auch die Rust-Codegenerierung auf die
+verwendeten Module verteilen, sobald deren Typen und APIs feststehen.
+Er setzt den Rust-Code, die C-Anteile und die Zuordnung zu Phos-Quellzeilen
+in der bisherigen Modulreihenfolge zusammen. Für das fertige Bundle bleibt
+es bei einem Aufruf von `rustc` zur Übersetzung.
+
+Die verfügbare CPU-Parallelität und die Zahl der Aufgaben begrenzen die
+Zahl der Threads. Gleichzeitige Aufträge im selben Prozess teilen sich die
+Hilfsthreads. Während des Starts prüft der Scheduler, ob noch Arbeit
+für weitere Threads ansteht. Freie Threads übernehmen Aufgaben anderer
+Threads. Kleine Eingaben verarbeitet der Aufrufer selbst. Die Ergebnisse
+fließen in Quellreihenfolge in den Modulschlüssel ein. Mit `--timings`
+laufen beide Schritte seriell, damit die Messung auf dem aufrufenden
+Thread alle Phasen erfasst.
+
 ## Profile und bedingte Kompilierung
 
 Die explizite Wahl mit `-p` hat Vorrang vor `default_profile` im Manifest.
