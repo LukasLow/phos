@@ -83,14 +83,20 @@ fn resolve_local_candidate(
     hl_display: &str,
     span: Span,
     orig: &ModulePath,
+    export_root: Option<&Path>,
 ) -> Result<Option<PathBuf>, CompileError> {
-    local_module_file(base_dir, segments, || {
-        format!(
-            "Fehler [{hl_display}:{}]: Mehrdeutiger Modul-Import `{}`",
-            span.line,
-            orig.display_str()
-        )
-    })
+    local_module_file_with_policy(
+        base_dir,
+        segments,
+        || {
+            format!(
+                "Fehler [{hl_display}:{}]: Mehrdeutiger Modul-Import `{}`",
+                span.line,
+                orig.display_str()
+            )
+        },
+        export_root,
+    )
 }
 
 pub(super) fn local_module_file(
@@ -98,7 +104,16 @@ pub(super) fn local_module_file(
     segments: &[String],
     ambiguity: impl Fn() -> String,
 ) -> Result<Option<PathBuf>, CompileError> {
-    crate::source::module_file(base_dir, segments, ambiguity)
+    local_module_file_with_policy(base_dir, segments, ambiguity, None)
+}
+
+pub(super) fn local_module_file_with_policy(
+    base_dir: &Path,
+    segments: &[String],
+    ambiguity: impl Fn() -> String,
+    export_root: Option<&Path>,
+) -> Result<Option<PathBuf>, CompileError> {
+    crate::source::module_file_with_policy(base_dir, segments, ambiguity, export_root)
         .map_err(CompileError::Frontend)?
         .map(|p| {
             fs::canonicalize(p)
@@ -107,6 +122,7 @@ pub(super) fn local_module_file(
         .transpose()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_package_import<'a>(
     graph: &'a Graph,
     owner: &'a Package,
@@ -115,6 +131,7 @@ pub(super) fn resolve_package_import<'a>(
     display: &str,
     span: Span,
     std_names: &HashSet<String>,
+    export: bool,
 ) -> Result<(&'a Package, ResolvedPathResult), CompileError> {
     if owner.manifestless_file && path.root.is_some() {
         return Err(CompileError::Frontend(format!(
@@ -137,6 +154,10 @@ pub(super) fn resolve_package_import<'a>(
         && !owner.prefix.is_empty()
         && owner.prefix != graph.root.prefix
     {
+        if export {
+            crate::source::require_export_source(&owner.entry, &owner.manifest.root_dir)
+                .map_err(CompileError::Frontend)?;
+        }
         let mod_id = canonical_module_id(
             &owner.entry,
             &owner.manifest.root_dir,
@@ -151,7 +172,15 @@ pub(super) fn resolve_package_import<'a>(
             },
         ));
     }
-    let mut result = resolve_module_path(path, file, display, span, &owner.manifest, std_names)?;
+    let mut result = resolve_module_path_with_policy(
+        path,
+        file,
+        display,
+        span,
+        &owner.manifest,
+        std_names,
+        export,
+    )?;
     if let ResolvedPathResult::Local { mod_id, .. } = &mut result {
         mod_id.insert_str(0, &owner.prefix)
     }
@@ -164,7 +193,17 @@ pub(super) fn rooted_module_file(
     display: &str,
     span: Span,
 ) -> Result<PathBuf, CompileError> {
-    resolve_local_candidate(base, &path.segments, display, span, path)?.ok_or_else(|| {
+    rooted_module_file_with_policy(base, path, display, span, None)
+}
+
+fn rooted_module_file_with_policy(
+    base: &Path,
+    path: &ModulePath,
+    display: &str,
+    span: Span,
+    export_root: Option<&Path>,
+) -> Result<PathBuf, CompileError> {
+    resolve_local_candidate(base, &path.segments, display, span, path, export_root)?.ok_or_else(|| {
         let expected = base.join(path.segments.iter().collect::<PathBuf>());
         CompileError::Frontend(format!(
             "Fehler [{display}:{}]: Modul `{}` nicht gefunden (erwartet `{}.phos` oder `{}/__init__.phos`).\n",
@@ -181,6 +220,26 @@ pub(super) fn resolve_module_path(
     manifest: &PackageManifest,
     std_names: &HashSet<String>,
 ) -> Result<ResolvedPathResult, CompileError> {
+    resolve_module_path_with_policy(
+        path,
+        current_file,
+        hl_display,
+        span,
+        manifest,
+        std_names,
+        false,
+    )
+}
+
+fn resolve_module_path_with_policy(
+    path: &ModulePath,
+    current_file: &Path,
+    hl_display: &str,
+    span: Span,
+    manifest: &PackageManifest,
+    std_names: &HashSet<String>,
+    export: bool,
+) -> Result<ResolvedPathResult, CompileError> {
     if !path.is_bare() {
         let base = if path.root.is_some() {
             &manifest.root_dir
@@ -192,7 +251,13 @@ pub(super) fn resolve_module_path(
                     span.line, path.display_str(), manifest.root_dir.display()
                 )))?
         };
-        let file_path = rooted_module_file(base, path, hl_display, span)?;
+        let file_path = rooted_module_file_with_policy(
+            base,
+            path,
+            hl_display,
+            span,
+            export.then_some(manifest.root_dir.as_path()),
+        )?;
         let mod_id = canonical_module_id(&file_path, &manifest.root_dir, &manifest.name, false);
         return Ok(ResolvedPathResult::Local { mod_id, file_path });
     }
@@ -209,7 +274,13 @@ pub(super) fn resolve_module_path(
     {
         return Ok(ResolvedPathResult::Std(name));
     }
-    let hint = local_import_suggestion(path, current_file, manifest, std_names).map(|suggested| format!(
+    // Export diagnostics must not examine additional, unadmitted local inputs.
+    let suggestion = if export {
+        None
+    } else {
+        local_import_suggestion(path, current_file, manifest, std_names)
+    };
+    let hint = suggestion.map(|suggested| format!(
         "Hinweis: Das lokale Modul existiert. Verwende den Modulpfad `{suggested}`, z. B. `import {suggested}`."
     )).unwrap_or_else(|| {
         "Lokale Module mit Punkt, Projekte und Abhängigkeiten mit zitiertem Namen importieren."

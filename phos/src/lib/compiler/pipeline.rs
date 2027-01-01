@@ -385,7 +385,7 @@ mod imports;
 mod resolution;
 pub(crate) use resolution::local_import_suggestion;
 use resolution::{
-    canonical_module_id, local_module_file, resolve_entry_path, resolve_module_path,
+    canonical_module_id, local_module_file_with_policy, resolve_entry_path, resolve_module_path,
     resolve_package_import, sanitize_ident,
 };
 

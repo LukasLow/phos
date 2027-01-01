@@ -112,8 +112,11 @@ Comptime, Stdlib-Abhängigkeiten, native Fremdfunktionen und eingebettete
 Dateien sind ausgeschlossen. Maximal 32 externe Pakete, 16 Aliasnamen
 pro Besitzer, 128 Paketkanten, 16 Paketkanten Tiefe, 256 Module und
 1 MiB pro Eingabedatei; Template-Quellen sind pro Expansion auf 128 begrenzt.
-Jede Modulquelle bleibt unter ihrer eigenen Paketwurzel. Die gewählte
-Bibliothekswurzel ist keine Dateisystem-Sandbox.
+Jede Modulquelle bleibt unter ihrer eigenen Paketwurzel. Auch für die
+statische Auflösung von Reexporten werden Moduleinstiege vor dem Lesen
+nach derselben Quellregel geprüft. Ändert eine abschließende Registry-
+Expansion die zuvor aufgelösten Importbindungen, wird der Export abgelehnt.
+Die gewählte Bibliothekswurzel ist keine Dateisystem-Sandbox.
 Der Ausgabeordner darf nicht existieren. Die generierte Rust-API ist
 experimentell; fatale Laufzeitprüfungen können noch den gesamten aufrufenden
 Rust-Prozess beenden. Vertraue der Quelle und ändere den Projektbaum während

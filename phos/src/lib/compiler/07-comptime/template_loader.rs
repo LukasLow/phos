@@ -107,9 +107,12 @@ impl Loader {
                 && let Some(name) = module.strip_prefix('.').filter(|n| ident(n))
             {
                 let parent = path.parent().unwrap();
-                let dep = crate::source::module_file(parent, &[name.to_owned()], || {
-                    format!("Mehrdeutiger Modul-Import {name}")
-                })?
+                let dep = crate::source::module_file_with_policy(
+                    parent,
+                    &[name.to_owned()],
+                    || format!("Mehrdeutiger Modul-Import {name}"),
+                    export_root,
+                )?
                 .ok_or_else(|| {
                     format!("{}:{}: Modul {name} nicht gefunden", path.display(), i + 1)
                 })?;

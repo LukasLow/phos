@@ -65,8 +65,25 @@ pub fn module_file(
     segments: &[String],
     ambiguity: impl Fn() -> String,
 ) -> Result<Option<PathBuf>, String> {
+    module_file_with_policy(base, segments, ambiguity, None)
+}
+
+/// Resolve the same aliases while applying the export source admission rule
+/// before any entry is opened or returned to the caller.
+pub(crate) fn module_file_with_policy(
+    base: &Path,
+    segments: &[String],
+    ambiguity: impl Fn() -> String,
+    export_root: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let admitted = |entry: Option<PathBuf>| {
+        if let (Some(root), Some(path)) = (export_root, &entry) {
+            require_export_source(path, root)?;
+        }
+        Ok::<_, String>(entry)
+    };
     if segments.is_empty() {
-        return Ok(init_file(base));
+        return admitted(init_file(base));
     }
     let mut dir = base.to_owned();
     let mut current = init_file(base);
@@ -75,7 +92,7 @@ pub fn module_file(
     while let Some(name) = pending.pop_front() {
         let mut stem = dir.join(&name);
         if let Some(entry) = &current
-            && let Some(route) = reexports::file_exports(entry)?.remove(&name)
+            && let Some(route) = reexports::file_exports_with_policy(entry, export_root)?.remove(&name)
         {
             // The first segment of an include is relative to its declaring
             // file. The remaining segments may themselves be re-exports.
@@ -92,7 +109,7 @@ pub fn module_file(
         }
         current = select(&stem, true, &ambiguity)?;
         if pending.is_empty() {
-            return Ok(current);
+            return admitted(current);
         }
         if current.as_deref().is_some_and(|file| !is_init(file)) {
             dir = stem.parent().unwrap().to_owned();
@@ -103,6 +120,8 @@ pub fn module_file(
     Ok(None)
 }
 
+mod export;
 mod reexports;
-pub(crate) use reexports::expand_reexports;
+pub(crate) use export::{read_export_text, require_export_source};
+pub(crate) use reexports::{expand_reexports, expand_reexports_with_policy};
 pub use reexports::module_exports;

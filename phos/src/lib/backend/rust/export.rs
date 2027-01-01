@@ -295,7 +295,7 @@ impl Driver {
             export_manifest_at(&cwd)?
                 .ok_or_else(|| error("Keine phos.toml im aktuellen Projektordner gefunden."))?
         };
-        let path = module_target::resolve(target, "build")?;
+        let path = module_target::resolve_with_export_manifest(target, "build", Some(&manifest))?;
         let path = crate::templ::require_export_source(&path, &manifest.root_dir).map_err(error)?;
         let name = format!("phos_export_{}", manifest.name.replace('-', "_"));
         if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {

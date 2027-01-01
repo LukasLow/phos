@@ -104,7 +104,7 @@ impl Driver {
         registry.freeze();
         for module in &mut ordered {
             if readers.contains(&module.name) {
-                module.program = crate::templ::expand_module_with_policy(
+                let mut program = crate::templ::expand_module_with_policy(
                     Path::new(&module.hl_display),
                     &module.hl_source,
                     &registry,
@@ -128,8 +128,35 @@ impl Driver {
                             .is_some_and(|p| !p.prefix.is_empty()),
                 )
                 .map_err(CompileError::Frontend)?;
-                evaluate_program(&mut module.program, ctx, &module.hl_display)
+                evaluate_program(&mut program, ctx, &module.hl_display)
                     .map_err(|e| CompileError::Frontend(e.render(&module.hl_source)))?;
+                if export_root.is_some() {
+                    let file = Path::new(&module.hl_display);
+                    let owner = graph.export_owner(file).ok_or_else(|| {
+                        CompileError::Frontend("Export-Paket fehlt.".into())
+                    })?;
+                    crate::source::expand_reexports_with_policy(
+                        &mut program,
+                        file,
+                        &owner.manifest.root_dir,
+                        |name| {
+                            let package = if name == owner.manifest.name {
+                                owner
+                            } else {
+                                graph.dependency(owner, name)?
+                            };
+                            Some(package.manifest.root_dir.clone())
+                        },
+                        true,
+                    )
+                    .map_err(CompileError::Frontend)?;
+                    if !same_export_bindings(&module.program, &program) {
+                        return Err(CompileError::Frontend(
+                            "Importbindungen nach Registry-Expansion beim Export geändert.".into(),
+                        ));
+                    }
+                }
+                module.program = program;
             }
         }
         // Only the final expansion may enter the cache. Work across modules
@@ -225,14 +252,20 @@ impl Driver {
         }
         evaluate_program(&mut program, ctx, &hl_display)
             .map_err(|e| CompileError::Frontend(e.render(&hl_source)))?;
-        crate::source::expand_reexports(&mut program, hl_path, &owner.manifest.root_dir, |name| {
-            let package = if name == owner.manifest.name {
-                owner
-            } else {
-                graph.dependency(owner, name)?
-            };
-            Some(package.manifest.root_dir.clone())
-        })
+        crate::source::expand_reexports_with_policy(
+            &mut program,
+            hl_path,
+            &owner.manifest.root_dir,
+            |name| {
+                let package = if name == owner.manifest.name {
+                    owner
+                } else {
+                    graph.dependency(owner, name)?
+                };
+                Some(package.manifest.root_dir.clone())
+            },
+            export_root.is_some(),
+        )
         .map_err(CompileError::Frontend)?;
         let mut local_deps = Vec::new();
         let mut std_deps = Vec::new();
@@ -249,6 +282,7 @@ impl Driver {
                 &hl_display,
                 imp.span,
                 std_names,
+                export_root.is_some(),
             )?;
             let target = match resolved {
                 ResolvedPathResult::Core => ResolvedTarget::Core,
@@ -308,6 +342,7 @@ impl Driver {
                 &hl_display,
                 fimp.span,
                 std_names,
+                export_root.is_some(),
             )?;
             let target = match resolved {
                 ResolvedPathResult::Core => ResolvedTarget::Core,
@@ -368,4 +403,22 @@ impl Driver {
         });
         Ok(())
     }
+}
+
+// The first discovery pass resolved a fixed graph. An export must not
+// silently keep stale links if the final registry pass changes bindings.
+fn same_export_bindings(old: &Program, new: &Program) -> bool {
+    old.imports.len() == new.imports.len()
+        && old.imports.iter().zip(&new.imports).all(|(a, b)| {
+            a.path == b.path && a.alias == b.alias && a.exported == b.exported
+        })
+        && old.from_imports.len() == new.from_imports.len()
+        && old.from_imports.iter().zip(&new.from_imports).all(|(a, b)| {
+            a.path == b.path
+                && a.exported == b.exported
+                && a.symbols.len() == b.symbols.len()
+                && a.symbols.iter().zip(&b.symbols).all(|(a, b)| {
+                    a.name == b.name && a.alias == b.alias
+                })
+        })
 }

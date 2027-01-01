@@ -1169,3 +1169,82 @@ fn rustify_transitive_aliases_are_owner_scoped_and_used_leaf_needs_license() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn rustify_resolves_contained_public_module_routes() {
+    let project = Project::new("rustify-contained-routes");
+    project.write("__init__.phos", "include .nested:helper as exposed\n");
+    project.write("nested/helper.phos", "def value() -> Int:\n    return 42\n");
+    project.write(
+        "main.phos",
+        "from .exposed import value\ndef answer() -> Int:\n    return value()\n",
+    );
+    let normal = project.invoke("check", &["main.phos"]);
+    assert!(normal.status.success(), "{normal:?}");
+    for (target, output) in [("main.phos", "exported"), ("meinproj:exposed", "direct")] {
+        let out = project.invoke("rustify", &[target, "-o", output]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(project.0.join(output).join("Cargo.toml").is_file());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rustify_public_route_reads_are_limited_to_admitted_source_roots() {
+    use std::os::unix::fs::symlink;
+
+    let project = Project::new("rustify-public-route-boundary");
+    let sibling = Project::new("rustify-public-route-synthetic-sibling");
+    // Synthetic input only. Reject the package boundary before parsing or
+    // reading an entry's public route; no real user data is involved.
+    fs::write(sibling.0.join("__init__.phos"), [0xff]).unwrap();
+    sibling.write("helper.phos", "def value() -> Int:\n    return 42\n");
+    symlink(&sibling.0, project.0.join("linked")).unwrap();
+    project.write("__init__.phos", "include .linked:helper as exposed\n");
+    project.write(
+        "main.phos",
+        "from .exposed import value\ndef answer() -> Int:\n    return value()\n",
+    );
+    for (target, output) in [("main.phos", "exported"), ("meinproj:exposed", "direct")] {
+        let out = project.invoke("rustify", &[target, "-o", output]);
+        assert!(!out.status.success(), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("unterhalb des Projekts"), "{stderr}");
+        assert!(!project.0.join(output).exists());
+    }
+}
+
+#[test]
+fn rustify_resolves_public_module_from_an_admitted_local_package() {
+    let project = Project::new("rustify-local-public-package-route");
+    project.write(
+        "app/phos.toml",
+        "[package]\nname = \"app\"\n[deps]\nother = { path = \"../libraries/provider\" }\n",
+    );
+    project.write(
+        "app/__init__.phos",
+        "from \"other\" import exposed as selected\ndef answer() -> Int:\n    return selected:value()\n",
+    );
+    project.write("libraries/provider/phos.toml", "name = \"provider\"\n");
+    project.write(
+        "libraries/provider/__init__.phos",
+        "include .nested:helper as exposed\n",
+    );
+    project.write(
+        "libraries/provider/nested/helper.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    project.write("libraries/LICENSE", "Synthetic test library license\n");
+    let out = project.invoke(
+        "rustify",
+        &[
+            "app/__init__.phos",
+            "-o",
+            "exported",
+            "--local-library-root",
+            "libraries",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(project.0.join("exported/Cargo.toml").is_file());
+}

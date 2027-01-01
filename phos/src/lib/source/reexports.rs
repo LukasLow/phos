@@ -15,13 +15,24 @@ pub fn module_exports(
 pub(super) fn file_exports(
     entry: &Path,
 ) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+    file_exports_with_policy(entry, None)
+}
+
+pub(super) fn file_exports_with_policy(
+    entry: &Path,
+    export_root: Option<&Path>,
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
     let mut exports = std::collections::BTreeMap::new();
     let root = entry.parent().ok_or("Modulpfad fehlt")?;
-    if entry.is_symlink() {
-        return Ok(exports);
-    }
     let display = entry.to_string_lossy();
-    let source = std::fs::read_to_string(entry).map_err(|e| format!("{display}: {e}"))?;
+    let source = if let Some(root) = export_root {
+        super::read_export_text(entry, root)?
+    } else {
+        if entry.is_symlink() {
+            return Ok(exports);
+        }
+        std::fs::read_to_string(entry).map_err(|e| format!("{display}: {e}"))?
+    };
     if !source.contains("include") {
         return Ok(exports);
     }
@@ -119,8 +130,18 @@ pub(crate) fn expand_reexports(
     project: &Path,
     lookup: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<(), String> {
+    expand_reexports_with_policy(program, file, project, lookup, false)
+}
+
+pub(crate) fn expand_reexports_with_policy(
+    program: &mut crate::ast::Program,
+    file: &Path,
+    project: &Path,
+    lookup: impl Fn(&str) -> Option<PathBuf>,
+    export: bool,
+) -> Result<(), String> {
     if program.imports.iter().any(|imp| imp.exported) {
-        file_exports(file)?;
+        file_exports_with_policy(file, export.then_some(project))?;
     }
     for decl in &mut program.from_imports {
         let base = if let Some(name) = &decl.path.root {
@@ -138,13 +159,23 @@ pub(crate) fn expand_reexports(
         } else {
             continue;
         };
-        let Some(entry) = super::module_file(&base, &decl.path.segments, || {
-            format!("Mehrdeutiger Modul-Import {}", decl.path.display_str())
-        })?
+        // A quoted import belongs to its admitted target package; a
+        // relative import belongs to the current source's package.
+        let export_root = export.then_some(if decl.path.root.is_some() {
+            base.as_path()
+        } else {
+            project
+        });
+        let Some(entry) = super::module_file_with_policy(
+            &base,
+            &decl.path.segments,
+            || format!("Mehrdeutiger Modul-Import {}", decl.path.display_str()),
+            export_root,
+        )?
         else {
             continue;
         };
-        let exports = file_exports(&entry)?;
+        let exports = file_exports_with_policy(&entry, export_root)?;
         if decl.exported
             && let Some(symbol) = decl
                 .symbols
