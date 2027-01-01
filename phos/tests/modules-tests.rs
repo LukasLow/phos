@@ -466,3 +466,142 @@ fn include_aliases_are_unambiguous_and_can_be_chained() {
         }
     }
 }
+
+#[test]
+fn internal_imports_follow_the_owning_tree_for_local_and_quoted_paths() {
+    let p = crate::cli_project::Project::new("internal-tree");
+    p.write(
+        "web/_internal/answer.phos",
+        "def value() -> Int:\n    return 40\n",
+    );
+    p.write(
+        "web/__init__.phos",
+        "from ._internal:answer include value\n",
+    );
+    p.write(
+        "web/client/read.phos",
+        r#"from .._internal:answer import value
+import "meinproj":web:_internal:answer as shared
+def read() -> Int:
+    return value() + shared:value()
+"#,
+    );
+    p.write(
+        "main.phos",
+        "import .web\nimport .web:client:read\ndef main():\n    print(web:value(), read:read())\n",
+    );
+    for profile in ["dev", "prod"] {
+        let run = p.invoke("run", &["main.phos", "-p", profile]);
+        assert_eq!(run.stdout, b"40 80\n", "{run:?}");
+    }
+    assert!(p.invoke("mod graph", &["main.phos"]).status.success());
+    p.write(
+        "web/client/_internal/key.phos",
+        "def value() -> Int:\n    return 1\n",
+    );
+    for (file, statement) in [
+        ("main.phos", "import .web:_internal:answer as hidden"),
+        (
+            "main.phos",
+            "from \"meinproj\":web:_internal:answer import value",
+        ),
+        ("cli/main.phos", "from ..web:_internal:answer include value"),
+        ("web/main.phos", "import .client:_internal:key"),
+        (
+            "web/main.phos",
+            "import \"meinproj\":web:client:_internal:key",
+        ),
+    ] {
+        p.write(file, &format!("{statement}\n\ndef main():\n    print(1)\n"));
+        for cmd in ["check", "mod graph"] {
+            let out = p.invoke(cmd, &[file]);
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("Interner Modulpfad"),
+                "{cmd}: {statement}: {out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn internal_routes_require_permission_at_the_export_site() {
+    let p = crate::cli_project::Project::new("internal-router");
+    p.write(
+        "web/_internal/answer.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    p.write(
+        "web/__init__.phos",
+        "include ._internal:answer as public_answer\n",
+    );
+    p.write(
+        "main.phos",
+        "import .web:public_answer\ndef main():\n    print(public_answer:value())\n",
+    );
+    let run = p.invoke("run", &["main.phos"]);
+    assert_eq!(run.stdout, b"42\n", "{run:?}");
+    p.write(
+        "__init__.phos",
+        "include .web:_internal:answer as invalid\n",
+    );
+    p.write(
+        "main.phos",
+        "import .invalid\ndef main():\n    print(invalid:value())\n",
+    );
+    let out = p.invoke("check", &["main.phos"]);
+    assert!(
+        !out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("Interner Modulpfad"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn internal_dependencies_publish_only_explicit_exports() {
+    let p = crate::cli_project::Project::new("internal-dep");
+    p.write(
+        "phos.toml",
+        "name = \"app\"\n[deps.tool]\npath = \"./lib\"\n",
+    );
+    p.write("lib/phos.toml", "name = \"library\"\n");
+    p.write("lib/__init__.phos", "from ._internal:calc include answer\n");
+    p.write(
+        "lib/_internal/calc.phos",
+        "def answer() -> Int:\n    return 42\n\ndef hidden() -> Int:\n    return 17\n",
+    );
+    p.write(
+        "main.phos",
+        "import \"tool\"\ndef main():\n    print(tool:answer())\n",
+    );
+    let run = p.invoke("run", &["main.phos"]);
+    assert_eq!(run.stdout, b"42\n", "{run:?}");
+    let docs = p.invoke("api docs", &[r#""tool":answer"#]);
+    assert!(docs.status.success(), "{docs:?}");
+    let search = p.invoke("api search", &["--source", "deps", "--json"]);
+    let hits = String::from_utf8_lossy(&search.stdout);
+    assert!(
+        search.status.success()
+            && hits.contains("answer")
+            && !hits.contains("hidden")
+            && !hits.contains("_internal:calc"),
+        "{search:?}"
+    );
+    assert!(
+        !p.invoke("api docs", &[r#""tool":_internal:calc:answer"#])
+            .status
+            .success()
+    );
+    p.write(
+        "main.phos",
+        "from \"tool\":_internal:calc import answer\ndef main():\n    print(answer())\n",
+    );
+    for cmd in ["check", "mod graph"] {
+        let out = p.invoke(cmd, &["main.phos"]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("Interner Modulpfad"),
+            "{cmd}: {out:?}"
+        );
+    }
+}

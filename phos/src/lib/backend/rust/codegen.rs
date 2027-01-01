@@ -225,7 +225,6 @@ pub fn generate_with_context(
         enum_variants: Default::default(),
         method_sigs: Default::default(),
         typed_methods: Default::default(),
-        local_const_types: Default::default(),
         local_const_str_values: Default::default(),
         current_fn_ret: Default::default(),
         borrowed_vars: Default::default(),
@@ -314,7 +313,6 @@ struct Codegen {
     enum_variants: HashMap<String, HashMap<String, Vec<TypeExpr>>>,
     method_sigs: HashMap<String, MethodSig>,
     typed_methods: HashMap<(String, String), MethodSig>,
-    local_const_types: HashMap<String, TypeExpr>,
     local_const_str_values: HashMap<String, String>,
     current_fn_ret: Option<ReturnType>,
     borrowed_vars: Vec<HashSet<String>>,
@@ -495,7 +493,6 @@ impl Codegen {
             .collect();
         self.aliases = own.aliases;
         self.type_info = own.type_info;
-        self.local_const_types = own.const_types;
         self.local_const_str_values = own.const_str_values;
         for ext in self
             .resolved_imports
@@ -908,6 +905,7 @@ impl Codegen {
     fn infer_expr_type_raw(&self, expr: &Expr) -> Option<TypeExpr> {
         let sp = expr.span();
         match expr {
+            Expr::WideInt(literal, span) => literal.ty(*span),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],
@@ -930,11 +928,11 @@ impl Codegen {
             }),
             Expr::Ident(n, _) => self
                 .lookup_var_type(n)
-                .or_else(|| self.local_const_types.get(n).cloned()),
+                .or_else(|| self.type_info.const_types.get(n).cloned()),
             Expr::ModuleAccess { module, member, .. } => self
                 .external_apis
                 .get(module)
-                .and_then(|api| api.const_types.get(member).cloned()),
+                .and_then(|api| api.type_info.const_types.get(member).cloned()),
             Expr::Field { object, field, .. } => {
                 if let Expr::Ident(n, _) = object.as_ref()
                     && !self.is_declared(n)
@@ -952,6 +950,14 @@ impl Codegen {
                     .and_then(|shape| shape.field(field))
                     .map(|f| f.ty.clone())
                     .or_else(|| self.lookup_struct_field_type(&obj_ty, field))
+            }
+            Expr::Map(pairs, span) => {
+                let (key, value) = pairs.first()?;
+                Some(TypeExpr::Named {
+                    path: vec!["Map".into()],
+                    args: vec![self.infer_expr_type(key)?, self.infer_expr_type(value)?],
+                    span: *span,
+                })
             }
             Expr::List(items, _) => Some(TypeExpr::Named {
                 path: vec!["List".into()],
@@ -1073,8 +1079,22 @@ impl Codegen {
                     }
                     _ => None,
                 };
-                key.and_then(|key| self.returns.get(&key).cloned())
-                    .or_else(|| self.lookup_call_return(callee).map(|r| r.ty))
+                let ret = key
+                    .and_then(|key| self.returns.get(&key).cloned())
+                    .or_else(|| self.lookup_call_return(callee).map(|r| r.ty))?;
+                if let Some(generics) = self.lookup_fn_generics(callee)
+                    && !generics.is_empty()
+                    && let Some(params) = self.lookup_fn_param_types(callee)
+                {
+                    return Some(crate::copyability::call_result(
+                        &ret,
+                        generics,
+                        params.iter().map(Option::as_ref),
+                        args,
+                        |expr| self.infer_expr_type(expr),
+                    ));
+                }
+                Some(ret)
             }
             Expr::Match {
                 scrutinee, arms, ..
@@ -1283,7 +1303,7 @@ impl Codegen {
             self.emit_line(methods[0].span, "}");
         }
         for imp in &program.imports {
-            if imp.path.segments.len() > 1 && imp.path.is_bare() {
+            if imp.path.is_bare() {
                 let module = imp.local_name();
                 if let Some(api) = self.external_apis.get(module) {
                     let mut names: Vec<_> = api.units.declared_names().cloned().collect();
@@ -1993,19 +2013,23 @@ impl Codegen {
         }
     }
     fn is_local_str_const(&self, name: &str) -> bool {
-        self.local_const_types.get(name).is_some_and(is_str_type)
+        self.type_info
+            .const_types
+            .get(name)
+            .is_some_and(is_str_type)
     }
 
     fn is_external_str_const(&self, module: &str, member: &str) -> bool {
         self.external_apis
             .get(module)
-            .and_then(|api| api.const_types.get(member))
+            .and_then(|api| api.type_info.const_types.get(member))
             .is_some_and(is_str_type)
     }
 
     fn emit_const(&mut self, c: &ConstDecl) {
         let ty = self
-            .local_const_types
+            .type_info
+            .const_types
             .get(&c.name)
             .cloned()
             .or_else(|| c.ty.clone())
@@ -2028,8 +2052,36 @@ impl Codegen {
         }
     }
 
+    fn lower_wide_literal(&self, literal: &WideLiteral) -> String {
+        let WideLiteral::Checked {
+            kind,
+            negative,
+            magnitude,
+        } = literal
+        else {
+            return "compile_error!(\"Breites Literal ohne Typ\")".into();
+        };
+        if *kind == WideIntKind::BigInt {
+            return format!(
+                "{}::BigInt::from_words({negative}, &{magnitude:?})",
+                self.prelude_path()
+            );
+        }
+        let sign = if kind.signed() {
+            format!("{negative}, ")
+        } else {
+            String::new()
+        };
+        format!(
+            "{}::{}::from_words({sign}{magnitude:?})",
+            self.prelude_path(),
+            kind.name()
+        )
+    }
+
     fn lower_const_expr(&self, expr: &Expr) -> String {
         match expr {
+            Expr::WideInt(literal, _) => self.lower_wide_literal(literal),
             Expr::Int(v, _) => v.to_string(),
             Expr::Float(v, _) => {
                 let s = format!("{v}");
@@ -2263,6 +2315,43 @@ impl Codegen {
                 } else {
                     self.lower_expr(target)
                 };
+                if let Some(kind) = self
+                    .infer_expr_type(target)
+                    .as_ref()
+                    .and_then(WideIntKind::from_type)
+                    && *op != CompoundOp::Div
+                {
+                    let method = match op {
+                        CompoundOp::Add => "add_checked",
+                        CompoundOp::Sub => "sub_checked",
+                        CompoundOp::Mul => "mul_checked",
+                        CompoundOp::Div => unreachable!(),
+                    };
+                    let arg = self.lower_call_arg(value, Some(ParamPass::BorrowRead));
+                    let place = match target {
+                        Expr::Ident(n, _) if self.lookup_var_mode(n) == VarMode::BorrowMut => {
+                            format!("*{n}")
+                        }
+                        _ => self.lower_lvalue(target),
+                    };
+                    // Evaluate the RHS before borrowing the destination (also for x += x).
+                    let update = if kind == WideIntKind::BigInt
+                        && matches!(op, CompoundOp::Add | CompoundOp::Sub)
+                    {
+                        format!(
+                            "__hl_slot.accumulate(&__hl_rhs, {});",
+                            *op == CompoundOp::Sub
+                        )
+                    } else {
+                        format!(
+                            "*__hl_slot = {}::{}::{method}(__hl_slot, &__hl_rhs);",
+                            self.prelude_path(),
+                            kind.name()
+                        )
+                    };
+                    self.emit_line(*span, &format!("{{ let __hl_rhs = (*({arg})).clone(); let __hl_slot = &mut {place}; {update} }}"));
+                    return;
+                }
                 let rhs = self.lower_expr(value);
                 if self
                     .infer_expr_type(target)
@@ -2420,12 +2509,22 @@ impl Codegen {
                     .map_or_else(|| var.clone(), |v| format!("({var},{v})"));
                 self.emit_line(*span, &format!("for {binding} in {it} {{"));
                 self.indent += 1;
+                let (first_ty, second_ty) =
+                    iter.iteration_types(self.infer_expr_type(iter), second.is_some());
                 self.push_scope();
-                for name in std::iter::once(var).chain(second) {
-                    self.scopes
-                        .last_mut()
-                        .unwrap()
-                        .insert(name.clone(), borrowed);
+                for (name, ty) in std::iter::once(var)
+                    .chain(second)
+                    .zip([first_ty, second_ty])
+                {
+                    if borrowed && ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                        self.declare(name, ty, VarMode::BorrowRead);
+                    } else {
+                        self.declare(name, ty, VarMode::Owned);
+                        self.scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(name.clone(), borrowed);
+                    }
                 }
                 for s in body {
                     self.emit_stmt(s);
@@ -2573,6 +2672,12 @@ impl Codegen {
             self.emit_line(span, &format!("return {e};"));
             return;
         };
+
+        if r.attach.is_none() && WideIntKind::from_type(&r.ty).is_some() {
+            let value = self.lower_expr_for_expected(v, Some(&r.ty));
+            self.emit_line(span, &format!("return {value};"));
+            return;
+        }
 
         if matches!(r.attach, Some(AttachKind::Read | AttachKind::Mut)) {
             if r.attach == Some(AttachKind::Read)
@@ -3164,7 +3269,14 @@ impl Codegen {
 
     fn lower_match_arm_expr(&mut self, expr: &Expr, result_mode: VarMode) -> String {
         match result_mode {
-            VarMode::Owned => self.lower_expr(expr),
+            VarMode::Owned => {
+                let ty = self.infer_expr_type(expr);
+                if ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                    self.lower_expr_for_expected(expr, ty.as_ref())
+                } else {
+                    self.lower_expr(expr)
+                }
+            }
             VarMode::BorrowRead => {
                 if matches!(
                     expr,
@@ -3370,6 +3482,36 @@ impl Codegen {
         let Some(exp_ty) = expected else {
             return self.lower_expr(expr);
         };
+        if WideIntKind::from_type(exp_ty).is_some() {
+            match expr {
+                Expr::Ident(name, _)
+                    if matches!(
+                        self.lookup_var_mode(name),
+                        VarMode::BorrowRead | VarMode::BorrowMut
+                    ) =>
+                {
+                    return format!("(*{name}).clone()");
+                }
+                Expr::Attach {
+                    kind: AttachKind::Read | AttachKind::Mut,
+                    ..
+                } => {
+                    return format!("(*({})).clone()", self.lower_expr(expr));
+                }
+                Expr::Field { .. } | Expr::Index { .. } => {
+                    return format!("({}).clone()", self.lower_expr(expr));
+                }
+                Expr::Call { callee, .. }
+                    if matches!(
+                        self.lookup_call_return(callee).and_then(|ret| ret.attach),
+                        Some(AttachKind::Read | AttachKind::Mut)
+                    ) =>
+                {
+                    return format!("(*({})).clone()", self.lower_expr(expr));
+                }
+                _ => {}
+            }
+        }
         if is_optional_type(exp_ty).is_some() && !is_nested_optional(exp_ty) {
             if is_none_literal(expr) {
                 return "None".to_string();
@@ -3486,6 +3628,9 @@ impl Codegen {
                         "U32" => "u32".to_string(),
                         "U64" => "u64".to_string(),
                         "U128" => "u128".to_string(),
+                        name if WideIntKind::from_name(name).is_some() => {
+                            format!("{}::{name}", self.prelude_path())
+                        }
                         "Usize" => "usize".to_string(),
                         "F32" => "f32".to_string(),
                         "List" | "list" => "Vec".to_string(),
@@ -3713,6 +3858,7 @@ impl Codegen {
             }
             Expr::Cast(e, t) => format!("{}::from({})", t, self.lower_expr(e)),
             Expr::Int(v, _) => v.to_string(),
+            Expr::WideInt(literal, _) => self.lower_wide_literal(literal),
             Expr::Float(v, _) => {
                 let s = format!("{v}");
                 if s.contains('.') { s } else { format!("{s}.0") }
@@ -3813,6 +3959,16 @@ impl Codegen {
                 }
             }
             Expr::Unary { op, expr, .. } => {
+                if *op == UnaryOp::Neg
+                    && let Some(kind) = self
+                        .infer_expr_type(expr)
+                        .as_ref()
+                        .and_then(WideIntKind::from_type)
+                    && kind.signed()
+                {
+                    let arg = self.lower_call_arg(expr, Some(ParamPass::BorrowRead));
+                    return format!("{prelude}::{}::neg_checked({arg})", kind.name());
+                }
                 let op_s = match op {
                     UnaryOp::Neg if matches!(expr.as_ref(), Expr::Int(..)) => "-",
                     UnaryOp::Neg => {
@@ -3825,6 +3981,55 @@ impl Codegen {
             Expr::Binary {
                 op, left, right, ..
             } => {
+                if let Some(kind) = self
+                    .infer_expr_type(left)
+                    .as_ref()
+                    .and_then(WideIntKind::from_type)
+                {
+                    let method = match op {
+                        BinaryOp::Add => Some("add_checked"),
+                        BinaryOp::Sub => Some("sub_checked"),
+                        BinaryOp::Mul => Some("mul_checked"),
+                        BinaryOp::FloorDiv => Some("quotient_checked"),
+                        BinaryOp::Rem => Some("remainder_checked"),
+                        BinaryOp::BitAnd => Some("bit_and"),
+                        BinaryOp::BitOr => Some("bit_or"),
+                        BinaryOp::BitXor => Some("bit_xor"),
+                        _ => None,
+                    };
+                    if let Some(method) = method {
+                        let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                        let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));
+                        return format!("{prelude}::{}::{method}({l}, {r})", kind.name());
+                    }
+                    if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+                        let distance = if let Some(value) = right.wide_shift_literal_distance() {
+                            format!("{value}u128")
+                        } else {
+                            self.lower_expr(right)
+                        };
+                        let operand = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                        return format!(
+                            "{prelude}::{}::shift_checked({operand}, {distance}, {})",
+                            kind.name(),
+                            *op == BinaryOp::Shl
+                        );
+                    }
+                    let comparison = match op {
+                        BinaryOp::Eq => Some("is_eq"),
+                        BinaryOp::Ne => Some("is_ne"),
+                        BinaryOp::Lt => Some("is_lt"),
+                        BinaryOp::Le => Some("is_le"),
+                        BinaryOp::Gt => Some("is_gt"),
+                        BinaryOp::Ge => Some("is_ge"),
+                        _ => None,
+                    };
+                    if let Some(test) = comparison {
+                        let l = self.lower_call_arg(left, Some(ParamPass::BorrowRead));
+                        let r = self.lower_call_arg(right, Some(ParamPass::BorrowRead));
+                        return format!("{prelude}::{}::compare({l}, {r}).{test}()", kind.name());
+                    }
+                }
                 if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
                     && (is_none_literal(left) || is_none_literal(right))
                 {
@@ -5130,7 +5335,7 @@ fn infer_const_type(
         Expr::Ident(n, _) => local_consts.get(n).cloned(),
         Expr::ModuleAccess { module, member, .. } => external_apis
             .get(module)
-            .and_then(|api| api.const_types.get(member).cloned()),
+            .and_then(|api| api.type_info.const_types.get(member).cloned()),
         Expr::Unary { op, expr, .. } => match op {
             UnaryOp::Not => Some(named("bool")),
             UnaryOp::Neg => infer_const_type(expr, local_consts, external_apis),
