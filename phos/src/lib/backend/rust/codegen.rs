@@ -4372,6 +4372,13 @@ impl Codegen {
                 return r#"{ std::io::Write::flush(&mut std::io::stdout()).unwrap(); std::fs::read_to_string(std::env::var_os("PHOS_TEST_STDOUT").unwrap()).unwrap() }"#.into();
             }
             if name == "print" {
+                // A sole literal already has the desired text. Leave all
+                // dynamic values on the existing PhosShow dispatch path.
+                if let [arg] = args
+                    && let Expr::Str(text, _) = &arg.value
+                {
+                    return format!("{prelude}::print_text({text:?})");
+                }
                 let parts: Vec<String> = args
                     .iter()
                     .map(|a| {
