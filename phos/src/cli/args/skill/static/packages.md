@@ -88,12 +88,19 @@ client = "."
 
 Git verwendet HTTPS. Symlinks und Submodule werden abgelehnt. Die
 angeforderte Quelle bleibt auch nach einer Weiterleitung die Paketidentität.
-Phos speichert die Quellen unter `$PHOS_HOME/cache/packages`. Git-Pakete aus
-derselben angeforderten Repository-Quelle und exakt demselben Commit teilen
-einen Quellbaum. Paketidentität, Alias, Version und Lockfile-Pin bleiben
-getrennt, auch für relative Pfadabhängigkeiten im Git-Paket. Bestehende
-fixierte Paketkopien bleiben ohne Migration nutzbar. Andere Commits teilen
-keinen Quellbaum. Standardmäßig ist `PHOS_HOME` das Verzeichnis `~/.phos`.
+Unter `$PHOS_HOME/external-modules-v0.1/QUELLE/PAKET@vVERSION/COMMIT/`
+liegt der Quellbaum in `package/`. Standardmäßig ist `PHOS_HOME` das
+Verzeichnis `~/.phos`. Jede Git-Abhängigkeit hat einen eigenen Eintrag.
+Relative Pfadabhängigkeiten bleiben innerhalb desselben Commits auflösbar.
+Vorhandene, exakt fixierte Kopien in `cache/packages` bleiben lesbar.
+
+Der automatische GC berücksichtigt nach 30 Tagen ohne Nutzung einen
+Eintrag zur Löschung. Eine leere Datei `keep` neben `meta.toml` schützt
+diesen Commit dauerhaft. Entferne sie, um die Bereinigung wieder zuzulassen.
+Bei mehreren Abhängigkeiten gilt das je Eintrag. Für ein vollständig
+offline nutzbares Projekt verwende `phos mod vendor`. Ein verschobener Tag
+ersetzt nie den Commit in `phos.lock`. Fehlt dieser Commit lokal und auf
+dem Server, bricht Phos ab.
 
 Ab Version 1 teilen sich Anforderungen derselben Hauptversion die höchste
 angeforderte Version. Bei `0.y.z` mit positivem `y` gilt das je `y`, bei

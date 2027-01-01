@@ -1,5 +1,5 @@
 //! Read Git objects directly. No checkout hooks, smudge filters or submodules.
-use super::{Result, version};
+use super::{Dependency, Result, manifest, store, version};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -63,21 +63,6 @@ pub(super) fn valid_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-// The exact requested repository is the cache identity, not a redirected
-// transport URL. Encode bytes without case folding or hash collisions.
-fn repository_base(cache: &Path, source: &str) -> PathBuf {
-    use std::fmt::Write;
-    let mut path = cache.join("packages").join(".repository-v1");
-    for chunk in source.as_bytes().chunks(60) {
-        let mut encoded = String::with_capacity(chunk.len() * 2);
-        for byte in chunk {
-            write!(encoded, "{byte:02x}").unwrap();
-        }
-        path.push(encoded);
-    }
-    path.join("commits")
-}
-
 fn owned_stage(base: &Path) -> Result<PathBuf> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
@@ -100,20 +85,26 @@ pub(super) fn snapshot(
     v: &str,
     pin: Option<&str>,
     offline: bool,
-) -> Result<(String, PathBuf)> {
+) -> Result<store::Snapshot> {
     let (source, name) = id.split_once('#').unwrap();
-    let base = repository_base(cache, source);
+    let relative = Path::new(source).join(format!("{name}@v{v}"));
+    let base = store::root(cache).join(&relative);
+    let spec = format!("{id}@{v}");
     if let Some(sha) = pin {
-        // New shared snapshots take precedence. Existing exact per-package
-        // snapshots remain a read-only fallback for pinned offline use.
-        let legacy = cache
-            .join("packages")
-            .join(source)
-            .join(format!("{name}@v{v}"));
-        for dir in [base.join(sha), legacy.join(sha)] {
+        let dir = base.join(sha);
+        if dir.is_dir() {
+            let _guard = store::guard(&base)?;
             if dir.is_dir() {
-                return Ok((sha.into(), dir.canonicalize()?));
+                return store::open(&dir, &spec, sha);
             }
+        }
+        let legacy = cache.join("packages").join(relative).join(sha);
+        if legacy.is_dir() {
+            return Ok(store::Snapshot {
+                sha: sha.into(),
+                tree: legacy.canonicalize()?,
+                lease: None,
+            });
         }
     }
     if offline {
@@ -142,34 +133,127 @@ pub(super) fn snapshot(
             return Err("Commit stimmt nicht mit phos.lock überein".into());
         }
         let dest = base.join(&sha);
-        if !dest.exists() {
-            let tree = tmp.join("snapshot");
-            fs::create_dir(&tree)?;
-            let listing = git(&tmp, &["ls-tree", "-rz", &sha])?;
-            for row in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
-                let (meta, path) = std::str::from_utf8(row)?
-                    .split_once('\t')
-                    .ok_or("Git-Baum ungültig")?;
-                let oid = meta
-                    .strip_prefix("100644 blob ")
-                    .or_else(|| meta.strip_prefix("100755 blob "))
-                    .ok_or("Symlinks und Submodule sind nicht erlaubt")?;
-                if !super::safe_path(path) {
-                    return Err(format!("Unsicherer Git-Pfad: {path}").into());
-                }
-                let file = tree.join(path);
-                fs::create_dir_all(file.parent().unwrap())?;
-                use std::io::Write;
-                fs::File::create_new(file)?.write_all(&git(&tmp, &["cat-file", "blob", oid])?)?;
-            }
-            if let Err(e) = fs::rename(tree, &dest)
-                && !dest.is_dir()
-            {
-                return Err(e.into());
+        {
+            let _guard = store::guard(&base)?;
+            if dest.is_dir() {
+                return store::open(&dest, &spec, &sha);
             }
         }
-        Ok((sha, dest.canonicalize()?))
+        {
+            let tree = tmp.join("snapshot");
+            let package = tree.join("package");
+            fs::create_dir_all(&package)?;
+            let bytes = extract(&tmp, &sha, name, &package)?;
+            store::prepare(&tree, &spec, bytes)?;
+            let _guard = store::guard(&base)?;
+            if !dest.is_dir() {
+                fs::rename(tree, &dest)?;
+            }
+            store::open(&dest, &spec, &sha)
+        }
     })();
     let _ = fs::remove_dir_all(tmp);
     result
+}
+
+// Resolve paths in the Git tree, before writing any package files.
+fn relative(mut base: PathBuf, path: &str) -> Result<PathBuf> {
+    for component in Path::new(path).components() {
+        use std::path::Component::*;
+        match component {
+            Normal(part) => base.push(part),
+            CurDir => (),
+            ParentDir if base.pop() => (),
+            _ => return Err("path-Abhängigkeit verlässt das Repository".into()),
+        }
+    }
+    Ok(base)
+}
+
+fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::io::Write;
+    let listing = git(repo, &["ls-tree", "-rz", sha])?;
+    let mut blobs = BTreeMap::new();
+    for row in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let (meta, path) = std::str::from_utf8(row)?
+            .split_once('\t')
+            .ok_or("Git-Baum ungültig")?;
+        let oid = meta
+            .strip_prefix("100644 blob ")
+            .or_else(|| meta.strip_prefix("100755 blob "))
+            .ok_or("Symlinks und Submodule sind nicht erlaubt")?;
+        if !super::safe_path(path) {
+            return Err(format!("Unsicherer Git-Pfad: {path}").into());
+        }
+        blobs.insert(Path::new(path), oid);
+    }
+    let read = |path: &Path| -> Result<Vec<u8>> {
+        let oid = blobs
+            .get(path)
+            .ok_or_else(|| format!("{} fehlt im Git-Baum", path.display()))?;
+        git(repo, &["cat-file", "blob", oid])
+    };
+    let index = Path::new("phos.mod.toml");
+    let target = manifest::mapping(std::str::from_utf8(&read(index)?)?, name)?;
+    let entry = relative(PathBuf::new(), &target)?;
+    let mut pending = vec![entry.clone()];
+    let mut seen = BTreeSet::new();
+    let mut files = BTreeSet::from([index]);
+    while let Some(target) = pending.pop() {
+        if !seen.insert(target.clone()) {
+            continue;
+        }
+        let root = if blobs.contains_key(target.as_path()) {
+            target.parent().ok_or("Paketpfad fehlt")?
+        } else {
+            &target
+        };
+        // Keep sibling modules and assets in the package, plus any inherited
+        // manifest for standalone tools. Do not copy unrelated repo directories.
+        files.extend(blobs.keys().copied().filter(|path| path.starts_with(root)));
+        for dir in root.ancestors() {
+            let Some((&path, _)) = blobs.get_key_value(dir.join("phos.toml").as_path()) else {
+                continue;
+            };
+            files.insert(path);
+            if let Some((&lock, _)) = blobs.get_key_value(dir.join("phos.lock").as_path()) {
+                files.insert(lock);
+            }
+            for dep in manifest::dependencies(std::str::from_utf8(&read(path)?)?)?.into_values() {
+                if let Dependency::Path(child) = dep {
+                    pending.push(relative(dir.to_owned(), &child)?);
+                }
+            }
+            break;
+        }
+    }
+    // A self-contained directory can sit directly at package/. Preserve
+    // repository-relative paths for tools, inherited manifests and path edges.
+    let flat = seen.len() == 1
+        && !entry.as_os_str().is_empty()
+        && !blobs.contains_key(entry.as_path())
+        && !blobs.contains_key(entry.join(index).as_path())
+        && files.iter().all(|p| *p == index || p.starts_with(&entry));
+    let mut bytes = 0;
+    if flat {
+        files.remove(index);
+        let mapping = format!("{name} = \".\"\n");
+        fs::File::create_new(tree.join(index))?.write_all(mapping.as_bytes())?;
+        bytes += mapping.len() as u64;
+    }
+    for path in files {
+        let file = tree.join(if flat {
+            path.strip_prefix(&entry)?
+        } else {
+            path
+        });
+        fs::create_dir_all(file.parent().unwrap())?;
+        let data = read(path)?;
+        fs::File::create_new(file)?.write_all(&data)?;
+        bytes += data.len() as u64;
+    }
+    let target = tree.join(entry);
+    super::package_entry(if flat { tree } else { &target })?;
+    Ok(bytes)
 }

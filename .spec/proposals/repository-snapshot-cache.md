@@ -1,22 +1,35 @@
-# Entwurf: Gemeinsame Repository-Snapshots für Pakete
+# Paket-Store für externe Git-Quellen
 
-Status: Implementierung zur Prüfung; keine zugesagte Geschwindigkeitssteigerung.
+Unter `$PHOS_HOME/external-modules-v0.1/<Quelle>/<Paket>@v<Version>/<Commit>/`
+liegen die Quellen in `package/`. Die ursprüngliche Quelle bleibt auch
+bei einer Transportumleitung Teil der Identität. Der volle Commit aus
+`phos.lock` hat Vorrang vor dem Tag.
 
-## Ausgangslage
+## Umfang
 
-Paket, Version und Commit bestimmen derzeit einen Cache-Eintrag, obwohl ein Git-Stand den vollständigen Quellbaum enthält. Mehrere Pakete aus demselben Repository und Commit können daher denselben Quellbaum mehrfach speichern.
+Ein flacher Eintrag enthält den ausgewählten Ordner und eine auf diesen
+Ordner angepasste Zuordnung in `phos.mod.toml`. Für relative Abhängigkeiten,
+geerbte Manifeste und Einzeldateien bleiben die nötigen Repository-Pfade
+erhalten. Einzeldateien verwenden ihren Ordner einschließlich Geschwistern.
+Ist die Repository-Wurzel selbst der Paketordner, umfasst das Paket den
+gesamten Baum. Ein flacher Git-Fetch kann vorübergehend alle Objekte des
+Commits laden. Die temporären Git-Daten werden nach dem Abruf entfernt.
 
-## Ziel
+Git-Abhängigkeiten werden separat aufgelöst. Relative Pfadabhängigkeiten
+werden innerhalb desselben Commits rekursiv verfolgt. Der bisherige
+Store unter `cache/packages` bleibt als schreibgeschützte Ausweichquelle
+für exakte Pins erhalten.
 
-- Einen physischen, unveränderlichen Snapshot pro exakt angeforderter Repository-Identität und exaktem Commit gemeinsam nutzen.
-- Paketname, Version, Alias und Lockfile-Pin weiterhin getrennt behandeln. Paketpfade werden aus der Manifestzuordnung aufgelöst; mehrere Pakete müssen ihre unabhängigen Identitäten behalten.
-- Unterschiedliche Commits bleiben getrennt. Nur benötigte Module werden kompiliert. Lokale Pfadabhängigkeiten bleiben unverändert.
-- Bestehende exakt fixierte Paketkopien als lesbaren Fallback erhalten. Die explizite Cache-Bereinigung behält externe Paketquellen weiterhin unverändert.
+## Lebensdauer
 
-## Abnahme
-
-- Zwei Pakete aus einem Commit teilen einen Quellbaum; Pakete aus unterschiedlichen Commits nicht.
-- Wiederholte Offline-Auflösung mit gültigen Pins funktioniert; fehlende Quellen werden weiterhin eindeutig gemeldet.
-- Bestehende Paket-/Versionsauflösung, Typidentität, Vendor-Verhalten und Cache-Bereinigung bleiben verständlich und getestet.
-
-Keine Zusage einer bestimmten Leistungsverbesserung vor Messung.
+- `meta.toml` enthält die Anforderung, Erstellungszeit und letzte Nutzung
+  in Unix-Sekunden sowie die Summe der Dateigrößen in Bytes.
+- Eine kurze Sperre pro Version koordiniert Veröffentlichung, Zugriff und
+  Entfernung. Während der Nutzung bleibt eine gemeinsame Sperre auf `lease`.
+- Die automatische Bereinigung prüft Einträge beim regulären GC-Lauf.
+  Ab 30 Tagen ohne Nutzung darf sie einen Eintrag exklusiv sperren und
+  entfernen. Eine Datei `keep` im Commit-Ordner schützt ihn dauerhaft.
+  Beschädigte Metadaten verhindern die automatische Löschung.
+- `PHOS_CACHE_TTL=0` deaktiviert den automatischen Lauf. Manuelles
+  `phos cache clean` einschließlich `--all` lässt externe Quellen bestehen.
+  Für dauerhaft verfügbare Projektkopien dient `phos mod vendor`.

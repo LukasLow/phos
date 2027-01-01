@@ -1,3 +1,3 @@
 kind: Changed
-body: Share cached Git repository sources for packages pinned to the same repository and commit while preserving independent package and nested path identities.
+body: Store pinned Git packages and their relative dependencies separately and reclaim inactive sources after 30 days unless protected for offline use.
 time: 2026-12-31T18:28:34.65725572+01:00

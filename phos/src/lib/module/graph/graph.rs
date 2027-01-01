@@ -335,7 +335,7 @@ pub fn render(
             ((root.clone(), None), Package::load(manifest)?),
         ]),
     };
-    if let Some(g) = cached {
+    if let Some(g) = &cached {
         for owner in std::iter::once(&g.root).chain(g.edges.values()) {
             let key = (
                 owner.manifest.root_dir.clone(),

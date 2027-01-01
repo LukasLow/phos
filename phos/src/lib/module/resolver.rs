@@ -3,6 +3,7 @@ mod git;
 mod lock;
 mod manifest;
 mod request;
+pub(crate) mod store;
 mod vendor;
 mod version;
 use crate::{
@@ -61,6 +62,7 @@ pub(crate) struct Package {
     pub manifest: PackageManifest,
     pub entry: PathBuf,
     pub prefix: String,
+    lease: Option<std::sync::Arc<fs::File>>,
     boundary: Option<PathBuf>,
     git_origin: Option<GitOrigin>,
     pub(crate) manifestless_file: bool,
@@ -77,6 +79,7 @@ impl Package {
             manifest,
             entry,
             prefix: String::new(),
+            lease: None,
             boundary: None,
             git_origin: None,
             manifestless_file: false,
@@ -143,6 +146,7 @@ impl Package {
             manifest,
             entry,
             prefix,
+            lease: None,
             boundary,
             git_origin,
             manifestless_file: false,
@@ -231,12 +235,20 @@ impl<'a> Resolver<'a> {
             return Ok(pkg.clone());
         }
         let pin = self.lock.pins.get(&r.key()).map(|p| p.1.as_str());
-        let (sha, repo) = if let Some(root) = &self.vendored {
+        let store::Snapshot {
+            sha,
+            tree: repo,
+            lease,
+        } = if let Some(root) = &self.vendored {
             let sha = pin.ok_or("Commit fehlt in phos.lock")?;
             let path = vendor::snapshot(root, r, sha).map_err(|e| {
                 format!("vendor für {r}: {e}. Prüfe phos.lock und führe phos mod vendor aus.")
             })?;
-            (sha.to_owned(), path)
+            store::Snapshot {
+                sha: sha.to_owned(),
+                tree: path,
+                lease: None,
+            }
         } else {
             git::snapshot(self.cache, &r.id, &r.version, pin, self.offline)?
         };
@@ -249,7 +261,8 @@ impl<'a> Resolver<'a> {
             spec: spec.clone(),
             commit: sha.clone(),
         };
-        let pkg = Package::load(repo.join(path), Some(repo), &spec, Some(origin))?;
+        let mut pkg = Package::load(repo.join(path), Some(repo), &spec, Some(origin))?;
+        pkg.lease = lease;
         self.downloads.insert(spec, (sha, pkg.clone()));
         Ok(pkg)
     }
@@ -290,12 +303,14 @@ impl<'a> Resolver<'a> {
                             {
                                 root.clone()
                             } else {
-                                Package::load(
+                                let mut child = Package::load(
                                     path,
                                     owner.boundary.clone(),
                                     "path",
                                     owner.git_origin.clone(),
-                                )?
+                                )?;
+                                child.lease = owner.lease.clone();
+                                child
                             }
                         }
                         Dependency::Git(req) => {
