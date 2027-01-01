@@ -1369,3 +1369,24 @@ fn rustify_shared_library_package_can_be_the_selected_root() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn rustify_preserves_an_explicit_public_route_to_internal_implementation() {
+    let project = Project::new("rustify-explicit-internal-public-route");
+    project.write("__init__.phos", "include ._internal:helper as exposed\n");
+    project.write(
+        "_internal/helper.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    project.write(
+        "main.phos",
+        "from .exposed import value\ndef answer() -> Int:\n    return value()\n",
+    );
+    let normal = project.invoke("check", &["main.phos"]);
+    assert!(normal.status.success(), "{normal:?}");
+    for (target, output) in [("main.phos", "exported"), ("meinproj:exposed", "direct")] {
+        let out = project.invoke("rustify", &[target, "-o", output]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(project.0.join(output).join("Cargo.toml").is_file());
+    }
+}
