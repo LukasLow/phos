@@ -1,5 +1,5 @@
 //! Conservative evaluation of numeric literal expressions.
-use crate::ast::{BinaryOp, Expr, UnaryOp, WideLiteral};
+use crate::ast::{BinaryOp, Expr, UnaryOp, WideLiteral, WideNumberKind};
 
 // Evaluate only literal trees. The caller supplies the numeric context, since
 // the same expression can fit in one integer type and overflow in another.
@@ -8,7 +8,7 @@ macro_rules! evaluate_integer {
         fn $name(e: &Expr) -> Option<Result<$ty, ()>> {
             let value = match e {
                 Expr::Int(n, _) => <$ty>::try_from(*n).ok(),
-                Expr::WideInt(
+                Expr::WideNumber(
                     WideLiteral::Checked {
                         magnitude,
                         negative,
@@ -95,7 +95,7 @@ macro_rules! evaluate_float {
     ($name:ident, $ty:ty) => {
         fn $name(e: &Expr) -> Option<$ty> {
             Some(match e {
-                Expr::Float(n, _) => *n as $ty,
+                Expr::Float(n, _) => n.native as $ty,
                 Expr::Unary {
                     op: UnaryOp::Neg,
                     expr,
@@ -122,26 +122,32 @@ macro_rules! evaluate_float {
 evaluate_float!(eval_f32, f32);
 evaluate_float!(eval_f64, f64);
 
-// Exact cancellation does not require narrowing a 4096-bit literal to i128.
+// Directly compare normalized words so cancellation is exact even beyond
+// the range of i128 or the precision of f64.
+fn wide_parts(e: &Expr) -> Option<(WideNumberKind, bool, &[u64], i64)> {
+    match e {
+        Expr::WideNumber(
+            WideLiteral::Checked {
+                kind,
+                magnitude,
+                negative,
+            },
+            _,
+        ) => Some((*kind, *negative, magnitude, 0)),
+        Expr::WideNumber(
+            WideLiteral::BinaryFloat {
+                negative,
+                significand,
+                exponent,
+            },
+            _,
+        ) => Some((WideNumberKind::BigFloat, *negative, significand, *exponent)),
+        _ => None,
+    }
+}
+
 fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
-    let (
-        Expr::WideInt(
-            WideLiteral::Checked {
-                kind: lk,
-                magnitude: l,
-                negative: ln,
-            },
-            _,
-        ),
-        Expr::WideInt(
-            WideLiteral::Checked {
-                kind: rk,
-                magnitude: r,
-                negative: rn,
-            },
-            _,
-        ),
-    ) = (left, right)
+    let (Some((lk, ln, l, le)), Some((rk, rn, r, re))) = (wide_parts(left), wide_parts(right))
     else {
         return false;
     };
@@ -149,8 +155,8 @@ fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
         return false;
     }
     match op {
-        BinaryOp::Sub => l == r && ln == rn,
-        BinaryOp::Add => l == r && ln != rn,
+        BinaryOp::Sub => le == re && l == r && ln == rn,
+        BinaryOp::Add => le == re && l == r && (ln != rn || zero(left)),
         BinaryOp::Mul => zero(left) || zero(right),
         _ => false,
     }
@@ -159,10 +165,11 @@ fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
 pub(crate) fn zero(e: &Expr) -> bool {
     match e {
         Expr::Int(n, _) => *n == 0,
-        Expr::WideInt(WideLiteral::Checked { magnitude, .. }, _) => {
+        Expr::WideNumber(WideLiteral::Checked { magnitude, .. }, _) => {
             magnitude.iter().all(|&word| word == 0)
         }
-        Expr::Float(n, _) => *n == 0.0,
+        Expr::WideNumber(WideLiteral::BinaryFloat { significand, .. }, _) => significand.is_empty(),
+        Expr::Float(n, _) => n.native == 0.0,
         Expr::Unary {
             op: UnaryOp::Neg,
             expr,

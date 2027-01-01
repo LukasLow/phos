@@ -8,7 +8,7 @@
 | Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128`, `U256`, `U512`, `U1024`, `U2048`, `U4096` |
 | Ganze Zahlen mit dynamischer Bitbreite | `BigInt` |
 | Plattformabhängige Größe | `Usize` |
-| Gleitkommazahlen | `F32`, `F64` |
+| Gleitkommazahlen | `F32`, `F64`, `BigFloat` (Entwurf) |
 
 `Int` steht für `I64`, `Float` für `F64`. Ein nicht typisiertes Zahlenliteral in einer festen Bindung lässt sich in verschiedenen Zieltypen verwenden, solange der Wert hineinpasst. Ein bereits typisiertes Ganzzahlargument lässt sich erweitern, wenn der gesamte Quellbereich in den Zieltyp passt. So passt `U16` in `I32`. Ein kleines Exemplar von `I64` genügt dafür nicht. Die Erweiterung gilt weder für eine veränderbare Ausleihe noch automatisch für jedes Element eines Containers.
 
@@ -97,6 +97,38 @@ Vorzeichen. Ein Linksshift erweitert die Zahl, ein Rechtsshift erweitert
 das Vorzeichen. Beispielsweise ergibt `-3 >> 1` im BigInt-Kontext `-2`.
 Der Abstand muss eine nichtnegative native Ganzzahl sein, die in `Usize`
 passt. Der verfügbare Speicher begrenzt die Größe eines Ergebnisses.
+
+### BigFloat (Entwurf)
+
+`BigFloat` speichert einen endlichen Wert als vorzeichenbehaftete Mantisse
+mal zwei hoch Exponent. Der Exponent ist ein `I64`. Der erste Stand verwendet
+128 Bit Genauigkeit einschließlich des führenden Bits. Die Wahl der Genauigkeit
+im Phos-Quelltext ist noch offen. `Float` bleibt ein Alias für `F64`.
+
+```phos
+def main():
+    before BigFloat := 9007199254740992.25
+    after BigFloat := 9007199254740993.25
+    print(after - before)
+```
+
+Das Beispiel gibt `1` aus. Der Compiler verwendet die ursprünglichen
+Dezimalziffern und rundet den exakten Bruch einmal auf die binäre Genauigkeit.
+Für Literale und jede einzelne Rechnung gilt Rundung zur nächsten darstellbaren
+Zahl. Bei gleichem Abstand gewinnt die Mantisse mit geradem niederwertigstem
+Bit. Ein hier bereits als `F64` typisierter Wert lässt sich nicht durch eine
+nachträgliche Zuweisung präziser machen.
+
+Unterstützt werden `+`, `-`, `*`, `/`, Vergleiche und die entsprechenden
+zusammengesetzten Zuweisungen. Division durch null ist ein Fehler.
+Ganzzahldivision, Rest, Shifts und bitweise Operatoren sind ausgeschlossen.
+`BigFloat` hat dieselben Regeln für Ausleihen und `!copy` wie `BigInt`.
+
+Zur Kontrolle zeigt der Entwurf den gespeicherten Wert in exakter
+Dezimalschreibweise. Das kann etwa für `0.1` viele Stellen ergeben.
+Bei einem Exponenten außerhalb von −16384 bis 16384 zeigt die Ausgabe
+Mantisse und Zweierpotenz, um die Textmenge zu begrenzen. Die endgültige
+kurze Ausgabe bleibt offen.
 
 ## Texte und Sammlungen
 

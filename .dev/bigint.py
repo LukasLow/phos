@@ -1,4 +1,6 @@
-"""Compare a Phos BigInt accumulator with Go math/big. Set PHOS to the CLI."""
+"""Compare BigInt or BigFloat (--float) with Go math/big. Set PHOS to the CLI."""
+import argparse
+from fractions import Fraction
 import os
 from pathlib import Path
 from statistics import median
@@ -7,14 +9,18 @@ import tempfile
 import time
 
 
-def compare(directory):
-    step = (1 << 256) - 1
-    count = 2_000_000
-    expected = str(1 + step * count)
+def compare(directory, floating):
+    kind = "BigFloat" if floating else "BigInt"
+    step = "12345678901234567890.125" if floating else str((1 << 256) - 1)
+    count = 200_000 if floating else 2_000_000
+    expected = str(1 + Fraction(step) * count)
+    init = "new(big.Float).SetPrec(128)" if floating else "new(big.Int)"
+    radix = "" if floating else ", 10"
+    output = "total.Text('f', 0)" if floating else "total"
     (directory / "phos.toml").write_text('name = "bigtest"\n')
     (directory / "add.phos").write_text(f"""def main():
-    total BigInt := 1
-    step BigInt := {step}
+    total {kind} := 1
+    step {kind} := {step}
     for _ in 0..{count}:
         total += step
     print(total)
@@ -25,12 +31,12 @@ import (
     "fmt"
 )
 func main() {{
-    total := big.NewInt(1)
-    step, _ := new(big.Int).SetString("{step}", 10)
+    total := {init}.SetInt64(1)
+    step, _ := {init}.SetString("{step}"{radix})
     for i := 0; i < {count}; i++ {{
         total.Add(total, step)
     }}
-    fmt.Println(total)
+    fmt.Println({output})
 }}
 """)
     cli = os.getenv("PHOS", "phos")
@@ -57,5 +63,7 @@ func main() {{
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--float", action="store_true")
     with tempfile.TemporaryDirectory() as temp:
-        compare(Path(temp).resolve())
+        compare(Path(temp).resolve(), parser.parse_args().float)

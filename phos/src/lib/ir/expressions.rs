@@ -9,8 +9,9 @@ pub struct CallArg {
 
 /// Compiler-owned wide value kinds, distinct from primitive Copy types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WideIntKind {
+pub enum WideNumberKind {
     BigInt,
+    BigFloat,
     I256,
     U256,
     I512,
@@ -22,12 +23,13 @@ pub enum WideIntKind {
     I4096,
     U4096,
 }
-impl WideIntKind {
+impl WideNumberKind {
     // ceil(log10(2^4096)); only fixed-width integers use this limit.
     pub(crate) const MAX_DECIMAL_DIGITS: usize = 1234;
 
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
+            "BigFloat" => Some(Self::BigFloat),
             "BigInt" => Some(Self::BigInt),
             "I256" => Some(Self::I256),
             "U256" => Some(Self::U256),
@@ -45,6 +47,7 @@ impl WideIntKind {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::BigFloat => "BigFloat",
             Self::BigInt => "BigInt",
             Self::I256 => "I256",
             Self::U256 => "U256",
@@ -61,7 +64,7 @@ impl WideIntKind {
 
     fn fixed_limbs(self) -> Option<usize> {
         Some(match self {
-            Self::BigInt => return None,
+            Self::BigInt | Self::BigFloat => return None,
             Self::I256 | Self::U256 => 4,
             Self::I512 | Self::U512 => 8,
             Self::I1024 | Self::U1024 => 16,
@@ -80,7 +83,13 @@ impl WideIntKind {
     pub(crate) fn signed(self) -> bool {
         matches!(
             self,
-            Self::BigInt | Self::I256 | Self::I512 | Self::I1024 | Self::I2048 | Self::I4096
+            Self::BigFloat
+                | Self::BigInt
+                | Self::I256
+                | Self::I512
+                | Self::I1024
+                | Self::I2048
+                | Self::I4096
         )
     }
 
@@ -104,6 +113,26 @@ impl WideIntKind {
     }
 
     pub(crate) fn literal(self, digits: &str, negative: bool) -> Option<WideLiteral> {
+        if self == Self::BigFloat {
+            let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+            let fraction = fraction.trim_end_matches('0');
+            let numerator = format!("{whole}{fraction}");
+            let divisor = format!("1{}", "0".repeat(fraction.len()));
+            let words = |text: &str| match Self::BigInt.literal(text, false)? {
+                WideLiteral::Checked { magnitude, .. } => Some(magnitude),
+                _ => None,
+            };
+            let (significand, exponent) = crate::binary_ratio::rounded(
+                &words(&numerator)?,
+                &words(&divisor)?,
+                crate::binary_ratio::PRECISION,
+            );
+            return Some(WideLiteral::BinaryFloat {
+                negative: negative && !significand.is_empty(),
+                significand: significand.into(),
+                exponent,
+            });
+        }
         if digits.is_empty()
             || !digits.bytes().all(|b| b.is_ascii_digit())
             || (negative && !self.signed())
@@ -157,8 +186,13 @@ impl WideIntKind {
 #[derive(Debug, Clone)]
 pub enum WideLiteral {
     Decimal(String),
+    BinaryFloat {
+        negative: bool,
+        significand: Box<[u64]>,
+        exponent: i64,
+    },
     Checked {
-        kind: WideIntKind,
+        kind: WideNumberKind,
         negative: bool,
         magnitude: Box<[u64]>,
     },
@@ -168,8 +202,22 @@ impl WideLiteral {
     pub(crate) fn ty(&self, span: Span) -> Option<TypeExpr> {
         match self {
             Self::Decimal(_) => None,
+            Self::BinaryFloat { .. } => Some(WideNumberKind::BigFloat.ty(span)),
             Self::Checked { kind, .. } => Some(kind.ty(span)),
         }
+    }
+}
+
+// Retain the original decimal for contextual BigFloat conversion and cache keys.
+#[derive(Debug, Clone)]
+pub struct FloatLiteral {
+    pub native: f64,
+    pub digits: String,
+}
+
+impl std::fmt::Display for FloatLiteral {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.native.fmt(f)
     }
 }
 
@@ -195,8 +243,8 @@ pub enum Expr {
 
     Int(u128, Span),
     /// Decimal text above U128 is kept exact until its context selects a width.
-    WideInt(WideLiteral, Span),
-    Float(f64, Span),
+    WideNumber(WideLiteral, Span),
+    Float(FloatLiteral, Span),
     Str(String, Span),
     Bool(bool, Span),
     Ident(String, Span),
@@ -399,7 +447,7 @@ impl Expr {
             | Expr::Map(_, s)
             | Expr::Format(_, s)
             | Expr::Int(_, s)
-            | Expr::WideInt(_, s)
+            | Expr::WideNumber(_, s)
             | Expr::Float(_, s)
             | Expr::Str(_, s)
             | Expr::Bool(_, s)
