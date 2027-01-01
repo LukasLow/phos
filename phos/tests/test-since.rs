@@ -1837,3 +1837,80 @@ fn affected_tests_dependent_identical_rename_keeps_consumer_and_proves_new_leaf(
     commit("dependent rename");
     verify();
 }
+
+#[cfg(unix)]
+#[test]
+fn affected_tests_discover_hidden_test_tree_and_fallback_for_public_include() {
+    use crate::cli_project::Project;
+    use std::{fs, process::Command};
+
+    let p = Project::new("test-since-module-layout");
+    let local = Project::new("test-since-module-layout-cache");
+    fs::create_dir(local.0.join("lib")).unwrap();
+    p.write("phos.toml", "[package]\nname = \"meinproj\"\n");
+    p.write("helper.phos", "def number() -> Int:\n    return 1\n");
+    p.write(
+        ".tests/check.phos",
+        "from ..helper import number\ntest \"affected\":\n    assert number() == 1\n",
+    );
+    p.write(".tests/other.phos", "test \"unrelated\":\n    assert true\n");
+    p.write(".dev/ignored.phos", "test \"not selected\":\n    assert false\n");
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&p.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "base",
+    ]);
+    let invoke = || {
+        Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(&p.0)
+            .env("PHOS_HOME", &local.0)
+            .env("PHOS_STDLIB", local.0.join("lib"))
+            .args(["test", "--list", "--since", "HEAD"])
+            .output()
+            .unwrap()
+    };
+    p.write("helper.phos", "def number() -> Int:\n    return 2\n");
+    let out = invoke();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout.contains("affected") && !stdout.contains("unrelated"));
+    assert!(!stdout.contains("not selected") && out.stderr.is_empty());
+
+    // Public include changes module API exposure. The original structural
+    // proof does not cover that grammar; keep the exact full test scope.
+    p.write("facade.phos", "from .helper include number\n");
+    p.write(
+        ".tests/check.phos",
+        "from ..facade import number\ntest \"affected\":\n    assert number() == 2\n",
+    );
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "public facade",
+    ]);
+    let out = invoke();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(stdout.contains("affected") && stdout.contains("unrelated"));
+    assert!(!stdout.contains("not selected"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("alle Tests im gewählten Umfang"));
+}

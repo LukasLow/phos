@@ -121,7 +121,9 @@ keine Tests. Entfernte Verträge steuern keine aktiven Tests mehr bei.
 `phos test --since REF` kann den gewählten Testumfang anhand des gemeinsamen
 Git-Vorfahren, der lokalen Änderungen und der tatsächlich geladenen
 Quellgraphen einschränken. Der erste begrenzte Modus prüft nur kleine,
-reguläre lokale Projekte mit bereits versionierten Phos-Dateien.
+reguläre lokale Projekte mit bereits versionierten Phos-Dateien. Die
+Testsuche verwendet auch `.tests/`; öffentliche Reexporte mit `include`
+fallen in dieser begrenzten Auswahl zunächst auf den vollen Umfang zurück.
 Eine einzelne neu versionierte gewöhnliche Testdatei auf Projektebene kann
 ebenfalls allein gewählt werden, wenn alle bisherigen Dateien unverändert
 sind, sämtliche Phos-Dateien auf dieser Ebene ohne Imports auskommen und

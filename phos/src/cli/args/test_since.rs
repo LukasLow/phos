@@ -1,6 +1,6 @@
 //! Conservative selection for small, regular local Git-backed projects.
 //! Any uncertainty returns the original requested test scope.
-use super::{files, has_tests};
+use super::{has_tests, test_files};
 use phos::{
     comptime::BuildContext,
     driver::{PreparedTests, TestDiscovery},
@@ -392,11 +392,18 @@ fn tree(bytes: &[u8], index: bool) -> Result<Tree> {
 fn plain_manifest(content: &str) -> bool {
     let mut names = 0;
     let mut profiles = 0;
+    let mut package_section = false;
     for line in content
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
+        // Accept the modern single [package] section as well as legacy
+        // flat manifests. Other sections/fields keep the conservative fallback.
+        if line == "[package]" && !package_section && names == 0 && profiles == 0 {
+            package_section = true;
+            continue;
+        }
         let Some((key, raw)) = line.split_once('=') else {
             return false;
         };
@@ -429,6 +436,7 @@ fn ordinary_source(source: &str, path: &Path, isolated: bool) -> bool {
                         | TokenKind::As
                         | TokenKind::Bang
                         | TokenKind::Format(..)
+                        | TokenKind::Include
                 ) && !matches!(&token.kind, TokenKind::Ident(name) if name == "templ")
                     && (!isolated || !matches!(&token.kind, TokenKind::Import | TokenKind::From))
             })
@@ -1272,7 +1280,7 @@ pub(super) fn select(
     }
     if (snapshot.added.is_some() && !added_verified)
         || Snapshot::observe(root, revision)? != snapshot
-        || files(root).map_err(|_| FALLBACK)? != paths
+        || test_files(root).map_err(|_| FALLBACK)? != paths
     {
         return Err(FALLBACK);
     }
@@ -1316,6 +1324,19 @@ mod dependency_proof_tests {
             tree.insert(PathBuf::from(unsafe_path), entry.clone());
             assert!(!simple_dependency_topology(&tree), "{unsafe_path}");
             tree.remove(Path::new(unsafe_path));
+        }
+    }
+
+    #[test]
+    fn new_package_header_and_reexport_fallback() {
+        assert!(plain_manifest("[package]\nname = \"local\"\n"));
+        assert!(plain_manifest("name = \"local\"\n"));
+        assert!(!plain_manifest("[package]\nname = \"local\"\n[deps]\n"));
+        let path = Path::new("root.phos");
+        for source in ["include .leaf\n", "from .leaf include NUMBER\n"] {
+            assert!(!ordinary_source(source, path, false));
+            assert!(!relative_source(source, path));
+            assert!(unchanged_relative_edges(source, path).is_none());
         }
     }
 
