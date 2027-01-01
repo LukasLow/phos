@@ -87,6 +87,8 @@ mod structural_generics;
 mod test_list;
 #[path = "timings-tests.rs"]
 mod timings_tests;
+#[path = "toolchain-tests.rs"]
+mod toolchain_tests;
 #[path = "types-tests.rs"]
 mod types_tests;
 #[path = "units-tests.rs"]

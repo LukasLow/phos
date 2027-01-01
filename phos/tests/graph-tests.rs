@@ -195,7 +195,7 @@ fn import_origins_are_disjoint_in_graph_and_compiler() {
     p.write("phos.toml", "name=\"math\"\n[deps]\nhttp={path=\"lib\"}\n");
     p.write("lib/phos.toml", "name=\"database\"\n");
     p.write("lib/__init__.phos", "def answer() -> Int:\n    return 17\n");
-    p.write("lib/client/__init__.phos", "from ..common import answer\n");
+    p.write("lib/client/__init__.phos", "from ..common include answer\n");
     p.write("lib/common.phos", "def answer() -> Int:\n    return 23\n");
     p.write(
         "lib/math/numbers.phos",
@@ -305,7 +305,7 @@ fn import_origins_dependency_self_entry_matches_compiler() {
             &format!("lib/{entry}"),
             "def answer() -> Int:\n    return 17\n",
         );
-        p.write("lib/client.phos", "from \"library\" import answer\n");
+        p.write("lib/client.phos", "from \"library\" include answer\n");
         p.write(
             "main.phos",
             "from \"other\":client import answer\ndef main():\n    print(answer())\n",
@@ -375,7 +375,7 @@ fn import_origins_distinct_selected_entries_keep_their_own_roots() {
     p.write("lib/phos.toml", "name=\"library\"\n");
     p.write("lib/first.phos", "def answer() -> Int:\n    return 17\n");
     p.write("lib/second.phos", "def answer() -> Int:\n    return 29\n");
-    p.write("lib/client.phos", "from \"library\" import answer\n");
+    p.write("lib/client.phos", "from \"library\" include answer\n");
     p.write("main.phos", "from \"first\":client import answer as left\nfrom \"second\":client import answer as right\ndef main():\n    print(left(), right())\n");
     let offline = graph(&p, &["main.phos", "--json"]);
     for profile in ["dev", "prod"] {

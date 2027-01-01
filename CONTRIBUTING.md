@@ -6,6 +6,14 @@ work. Base independent changes on the latest `main`. Keep each pull request
 focused on one change. Discuss changes to language semantics or existing
 public signatures before implementing them.
 
+## Module changes
+
+Keep one Phos module per file. Use `__init__.phos` for a directory API,
+`import` for local bindings and `include` for public bindings. Test both
+the public path and the absence of private names from that API. Keep
+the Rust directory entry in `_rust.rs` and register new integration tests
+in `phos/tests/suite.rs`. See [module rules](.spec/09-modules-stdlib.md).
+
 ## Pull request stages
 
 Open new pull requests as **Draft** (`gh pr create --draft`) while you work
@@ -47,6 +55,30 @@ cd ../examples/api
 Run only [trusted projects](SECURITY.md). Check for a `PHOS_STDLIB`
 override if your local standard library differs from the bundled sources.
 An isolated `PHOS_HOME` lets you reproduce a build with an empty cache.
+
+## Local test selection
+
+Run these targets at the repository root with Make and Python 3.11 or newer.
+
+| Command | Scope |
+| --- | --- |
+| `make test-plan` | Print the baseline and selected checks without building |
+| `make test` | Run the selected checks on the working tree |
+| `make test BASE=release` | Compare with the latest reachable stable release on any branch |
+| `make test BASE=HEAD` | Check uncommitted changes only |
+| `make test-all` | Run the full suite on the current platform |
+
+The default comparison on a feature branch or detached checkout starts at
+the merge base with `origin/main`. On `main` it starts at the highest reachable
+stable `vX.Y.Z` tag, falling back to the merge base before the first release.
+An explicit `BASE=release` without a release runs everything. You can also
+set `BASE` to a commit. An empty diff skips tests. The comparison includes
+staged changes, unstaged changes and new files outside Git's ignore rules.
+
+By default Make fetches main and version tags without moving your branch.
+Use `OFFLINE=1` to select tests from local refs. This does not disable network
+access inside the tests. An unavailable comparison base triggers a full run.
+A misspelled explicit revision fails with an error.
 
 ## Compiler and language changes
 
@@ -114,6 +146,31 @@ The maintainer can refresh [CHANGELOG.md](CHANGELOG.md) with
 `changie merge --include-unreleased '## Unreleased'`. For a release, run
 `changie batch VERSION` with the agreed version number, then `changie merge`.
 Review the version file and the generated changelog together before committing.
+
+## CI selection and releases
+
+Ready pull requests and pushes to main compare the checked-out revision with
+the base commit. Documentation changes run documentation checks. An isolated
+Rust integration test change runs the corresponding suite module plus format
+and Clippy checks. Changes to shared fixtures or the compiler run the full
+Linux suite. Three runners split the integration tests by exact test name.
+Unit tests, Clippy and stdlib checks run alongside them.
+
+For stdlib edits, CI checks imports and tests changed files and their transitive
+consumers in Dev and Prod. Each runner builds Phos once. It groups selected
+files by library and runs the groups concurrently with separate cache roots.
+A dependency can be compiled in multiple groups, but only its own group runs
+its tests. Missing files, unknown dependencies and shared inputs
+widen the selection. Manual and nightly runs cover all three operating systems.
+
+To release, open a same-repository PR from `release/vX.Y.Z` into `main`.
+Increase the version in [Cargo.toml](phos/Cargo.toml), update the lockfile
+and include the changelog above. Use a new stable version such as `0.0.3`.
+The [release workflow](.github/workflows/release.yml) starts publication only
+after that PR merges. It checks the merged commit on Linux, macOS and Windows,
+then publishes the native CLI archives and SHA-256 checksums in GitHub Releases.
+Ordinary pushes, tags and manual CI runs cannot publish. The CLI still needs
+the Rust toolchain for native compilation.
 
 ## Review
 

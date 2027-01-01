@@ -30,7 +30,7 @@ use crate::types_check::{ModuleTypeInfo, check_module};
 
 #[path = "artifact_output.rs"]
 mod artifact_output;
-#[path = "../module/graph/graph.rs"]
+#[path = "../module/graph/_rust.rs"]
 pub mod graph;
 #[path = "04-imports/target.rs"]
 mod module_target;
@@ -102,6 +102,14 @@ struct ParsedModule {
     local_deps: Vec<String>,
     std_deps: Vec<String>,
     warnings: Vec<String>,
+}
+
+// Timing captures are thread-local. Keep small graphs and instrumented
+// invocations on the caller, including all nested phase counters.
+fn parallel_module_work(modules: &[ParsedModule]) -> bool {
+    modules.len() > 1
+        && !crate::timings::enabled()
+        && modules.iter().map(|m| m.hl_source.len()).sum::<usize>() >= 64 * 1024
 }
 
 struct LoadedStd {
