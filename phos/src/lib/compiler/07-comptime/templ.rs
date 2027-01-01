@@ -353,47 +353,53 @@ pub(crate) fn expand_module(
         let lines = &mut loader.modules.get_mut(&root).unwrap().lines;
         omit_test_macros(lines, include_tests);
     }
-    let mut prefix = "__hl_t".to_owned();
-    while src.contains(&prefix)
-        || loader
-            .modules
-            .values()
-            .any(|m| m.lines.iter().any(|l| l.contains(&prefix)))
-    {
-        prefix.push('_');
-    }
-    let mut engine = Expander {
-        loader: &loader,
-        registry,
-        module: path,
-        used: 0,
-        assets: HashMap::new(),
-        serial: 0,
-        prefix,
-    };
+    // The loader has already validated and rewritten definitions/imports. If
+    // the remaining text has no @ at all, the expander would only enumerate and
+    // copy its lines; no call, note, or embedded asset can be produced.
+    let input = loader.modules[&root].lines.join("\n");
     let mut notes = HashMap::new();
-    let expanded = engine.expand(
-        &loader.modules[&root].lines.join("\n"),
-        Site {
-            scope: &root,
-            depth: 0,
-            origin: None,
-            direct: true,
-        },
-        &mut notes,
-    )?;
-    let text = expanded
-        .iter()
-        .map(|(_, l)| l.to_string())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let (expanded, text, plain_lines, mut assets) = if input.contains('@') {
+        let mut prefix = "__hl_t".to_owned();
+        while src.contains(&prefix)
+            || loader
+                .modules
+                .values()
+                .any(|m| m.lines.iter().any(|l| l.contains(&prefix)))
+        {
+            prefix.push('_');
+        }
+        let mut engine = Expander {
+            loader: &loader,
+            registry,
+            module: path,
+            used: 0,
+            assets: HashMap::new(),
+            serial: 0,
+            prefix,
+        };
+        let expanded = engine.expand(
+            &input,
+            Site {
+                scope: &root,
+                depth: 0,
+                origin: None,
+                direct: true,
+            },
+            &mut notes,
+        )?;
+        let text = expanded
+            .iter()
+            .map(|(_, l)| l.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        (Some(expanded), text, 0, engine.assets)
+    } else {
+        let (text, lines) = plain_expansion(input);
+        (None, text, lines, HashMap::new())
+    };
     // Translate token spans before parsing, so all subsequent AST nodes, including
     // generated code in a combined prod bundle, retain the original call line.
-    let original = |n: usize| {
-        expanded
-            .get(n.saturating_sub(1))
-            .map_or_else(|| src.lines().count().max(1), |x| x.0)
-    };
+    let original = |n: usize| original_line(src, expanded.as_deref(), plain_lines, n);
     let render = |e: PhosError| {
         let mut msg = e.render(src);
         if let Some(note) = notes.get(&e.span.line) {
@@ -408,7 +414,7 @@ pub(crate) fn expand_module(
     for tok in &mut tokens {
         tok.span.line = original(tok.span.line);
         if let TokenKind::Ident(key) = &tok.kind
-            && let Some(asset) = engine.assets.remove(key)
+            && let Some(asset) = assets.remove(key)
         {
             tok.kind = TokenKind::Embed(asset);
         }
@@ -433,6 +439,35 @@ pub(crate) fn expand_module(
     }
     program.origins = notes;
     Ok(program)
+}
+
+// Match the old lines().enumerate()/join("\n") representation exactly:
+// strip CRLF separators and omit precisely one trailing LF. On the common
+// LF-only path reuse the already joined buffer instead of copying each line.
+fn plain_expansion(mut input: String) -> (String, usize) {
+    if input.contains("\r\n") {
+        let lines: Vec<_> = input.lines().collect();
+        return (lines.join("\n"), lines.len());
+    }
+    let count = input.lines().count();
+    if input.ends_with('\n') {
+        input.truncate(input.len() - 1);
+    }
+    (input, count)
+}
+
+fn original_line(
+    src: &str,
+    expanded: Option<&[(usize, String)]>,
+    plain_lines: usize,
+    line: usize,
+) -> usize {
+    let index = line.saturating_sub(1);
+    let mapped = match expanded {
+        Some(lines) => lines.get(index).map(|x| x.0),
+        None => (index < plain_lines).then_some(index + 1),
+    };
+    mapped.unwrap_or_else(|| src.lines().count().max(1))
 }
 
 // Preserve line numbers when excluding examples containing template invocations.
@@ -476,5 +511,55 @@ fn omit_test_macros(lines: &mut [String], include_tests: bool) {
     }
     for range in ignored {
         lines[range].fill(String::new());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_expansion_matches_identity_expansion_and_token_line_mapping() {
+        // The helper sees the loader's joined text, which may contain blank
+        // lines where declarations/imports were removed.
+        for input in [
+            "",
+            "\n",
+            "\n\n",
+            "def main():\n    print(1)",
+            "def main():\n    print(1)\n\n",
+            "\n\ndef main():\n    print(\"Grüße\")\n",
+            "def main():\r\n    print(1)\r\n\r\n",
+            "one\rtwo\n",
+            "\r",
+        ] {
+            let previous: Vec<_> = input
+                .lines()
+                .enumerate()
+                .map(|(i, line)| (i + 1, line.to_owned()))
+                .collect();
+            let old_text = previous
+                .iter()
+                .map(|(_, line)| line.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let (new_text, count) = plain_expansion(input.to_owned());
+            assert_eq!(new_text, old_text, "{input:?}");
+            assert_eq!(count, previous.len());
+            // Use more original source lines than transformed lines and also
+            // ask beyond EOF, covering clamped diagnostic/token positions.
+            let source = format!("{input}\n# omitted declaration\n# tail\n");
+            for n in 0..=previous.len() + 2 {
+                let expected = previous
+                    .get(n.saturating_sub(1))
+                    .map_or_else(|| source.lines().count().max(1), |x| x.0);
+                assert_eq!(
+                    original_line(&source, None, count, n),
+                    expected,
+                    "{input:?} at {n}",
+                );
+                assert_eq!(original_line(&source, Some(&previous), 0, n), expected,);
+            }
+        }
     }
 }
