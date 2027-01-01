@@ -1,0 +1,3 @@
+kind: Changed
+body: Avoid allocating short lists of string literals for membership checks.
+time: 2027-01-01T13:30:56.788026564+01:00

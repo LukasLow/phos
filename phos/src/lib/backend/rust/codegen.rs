@@ -3823,6 +3823,32 @@ impl Codegen {
                         format!("({raw}).is_some()")
                     };
                 }
+                // A short literal list of strings has no element effects.
+                // Keep the original String item type at the membership ABI,
+                // but borrow the static list fragments instead of a Vec.
+                if matches!(op, BinaryOp::In | BinaryOp::NotIn)
+                    && let Expr::List(items, _) = right.as_ref()
+                    && (1..=8).contains(&items.len())
+                    && items.iter().all(|item| matches!(item, Expr::Str(..)))
+                {
+                    let l = self.lower_expr(left);
+                    let elems: Vec<String> = items
+                        .iter()
+                        .map(|item| match item {
+                            Expr::Str(text, _) => format!("{text:?}"),
+                            _ => unreachable!("checked string literal"),
+                        })
+                        .collect();
+                    let test = format!(
+                        "{prelude}::PhosContains::phos_in(&[{}], &({l}))",
+                        elems.join(", ")
+                    );
+                    return if *op == BinaryOp::NotIn {
+                        format!("(!{test})")
+                    } else {
+                        test
+                    };
+                }
                 if *op == BinaryOp::In && !crate::data_types_check::is_index_guard(expr) {
                     let l = self.lower_expr(left);
                     let r = self.lower_expr(right);

@@ -151,6 +151,13 @@ pub mod prelude {
             self.contains(x)
         }
     }
+    // Static string-list membership compares the same owned String item
+    // against borrowed literal slices, without allocating list entries.
+    impl<const N: usize> PhosContains<String> for [&str; N] {
+        fn phos_in(&self, x: &String) -> bool {
+            self.contains(&x.as_str())
+        }
+    }
     impl<T: PartialOrd> PhosContains<T> for std::ops::Range<T> {
         fn phos_in(&self, x: &T) -> bool {
             self.contains(x)
