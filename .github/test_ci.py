@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci import affected_files, check_stdlib, matrix, packages, route
+from ci import affected_files, check_stdlib, matrix, packages, route, run_library, stdlib_matrix
 from compiler_tests import partition
 from release import validate
 from local_tests import baseline, changed
@@ -23,8 +23,9 @@ class CommandLine(unittest.TestCase):
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output), BASE_SHA="")
             subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
                            env=env, check=True, capture_output=True)
-            self.assertTrue(output.read_text().startswith("mode=full\ndocs=true\nmatrix="))
-            self.assertTrue(json.loads(output.read_text().split("matrix=")[1])["include"])
+            plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual((plan["mode"], plan["docs"], plan["stdlib"]), ("full", "true", "null"))
+            self.assertTrue(json.loads(plan["matrix"])["include"])
 
 
 class Selection(unittest.TestCase):
@@ -39,6 +40,7 @@ class Selection(unittest.TestCase):
             (["stdlib/format/json/__init__.phos"], ("stdlib", False)),
             (["README.md", "stdlib/web/http/socket.c"], ("stdlib", True)),
             (["phos/tests/api-search.rs"], ("tests", False)),
+            (["phos/tests/api-search.rs", "stdlib/core/compute.phos"], ("tests", False)),
             (["phos/tests/cli-project.rs"], ("full", True)),
             (["phos/tests/codegen-tests.rs"], ("full", True)),
             (["phos/tests/suite.rs"], ("full", True)),
@@ -135,8 +137,8 @@ class CompilerTests(unittest.TestCase):
                        PR_ACTION="closed", BASE_SHA="a" * 40)
             subprocess.run([sys.executable, "-B", script, "plan"], cwd=tmp,
                            env=env, check=True, capture_output=True)
-            self.assertEqual(json.loads(output.read_text().split("matrix=")[1]),
-                             matrix("full", True))
+            plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+            self.assertEqual(json.loads(plan["matrix"]), matrix("full", True))
 
     def test_partition(self):
         names = [f"example::case_{i}" for i in range(401)]
@@ -191,6 +193,55 @@ class LocalSelection(unittest.TestCase):
 
 
 class StandardLibraryChecks(unittest.TestCase):
+    def test_matrix_selects_consumers_once_across_libraries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "stdlib"
+            for name, code in {
+                "core/compute/popcount": "",
+                "core/compute/rotate": "",
+                "core/compute/__init__": "from .popcount include popcount",
+                "prim/bit": "import core:compute",
+                "web/http": "from prim:bit import length",
+                "web/path": "",
+                "fs/file": "",
+            }.items():
+                file = root / (name + ".phos")
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(code)
+            edit = root / "core/compute/popcount.phos"
+            cli = Path("phos/src/cli/args/api/search.rs")
+            partial = stdlib_matrix(root, [edit, cli], False)
+            self.assertEqual(partial, {"os": ["ubuntu-latest"], "shard": [
+                {"lib": "core", "files": ["compute/__init__.phos", "compute/popcount.phos"]},
+                {"lib": "prim"}, {"lib": "web", "files": ["http.phos"]}]})
+            self.assertIsNone(matrix("stdlib", False))
+            self.assertIsNone(stdlib_matrix(root, [cli], False))
+            self.assertIsNone(stdlib_matrix(root, [Path("README.md")], False))
+            full = stdlib_matrix(root, [edit], True)
+            self.assertEqual(len(full["os"]), 3)
+            self.assertEqual(full["shard"], [{"lib": n} for n in ("core", "fs", "prim", "web")])
+            for paths in ([], [root / "old/deleted.phos"], [Path("phos/src/lib/_rust.rs")],
+                          [Path(".github/ci.py"), edit]):
+                self.assertEqual(stdlib_matrix(root, paths, False)["shard"], full["shard"])
+
+    def test_worker_reuses_cli_and_rejects_empty_or_foreign_targets(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
+            root = Path(tmp)
+            (root / "web").mkdir()
+            for name in ("http", "path"):
+                (root / f"web/{name}.phos").write_text('test "public":\n    assert true\n')
+            binary = Path("download/phos")
+            run_library(root, {"lib": "web", "files": ["http.phos"]}, binary)
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertTrue(all(c[0] == binary for c in commands))
+            self.assertEqual([(c[1], c[-1]) for c in commands],
+                             [(c, p) for p in ("dev", "prod") for c in ("build", "test")])
+            self.assertTrue(all(c[2] == root / "web/http.phos" for c in commands if c[1] == "test"))
+            for shard in ({"lib": "unknown"}, {"lib": "web", "files": []},
+                          {"lib": "web", "files": ["../net/ip.phos"]}):
+                with self.assertRaises(ValueError):
+                    run_library(root, shard, binary)
+
     def test_one_build_and_each_library_owns_its_tests(self):
         with tempfile.TemporaryDirectory() as tmp, patch("ci.subprocess.run") as run:
             root = Path(tmp)
