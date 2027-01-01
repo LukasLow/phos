@@ -61,8 +61,8 @@ bindet direkt den Namen `double`.
 `phos api docs '"numbers":double'` zeigt nur die Funktion. Verwende den
 Alias aus dem Manifest auch dann, wenn das Projekt im Code `as calc` nutzt.
 
-Ein geplanter Stdlib-Namensraum wie `web:` hat keine eigene API.
-Erst ein eingebundenes Modul wie `web:http` kannst du abfragen.
+Für Stdlib-Module verwendest du den Importpfad, etwa `phos api docs bit`
+oder `phos api docs core:compute`.
 Ein externes Modul wie `"phos_libs":web_http` behält seinen eigenen Importpfad.
 
 ## Ein Paket aus Git beziehen

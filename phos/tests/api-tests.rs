@@ -376,7 +376,7 @@ def kein_treffer():
         see:
             .main:show
             "other":math:Box.open
-            prim:bit:count_ones"#,
+            bit:count_ones"#,
     );
     p.write("main.phos", &source);
     let shown = p.invoke("api docs", &[r#""meinproj":main:double"#]);

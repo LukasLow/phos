@@ -35,7 +35,15 @@ pub fn runtime_for_context(
     ctx: &crate::comptime::BuildContext,
 ) -> Result<BuiltRuntime, CompileError> {
     let flags = library_flags(ctx);
-    let runtime_src = include_str!("runtime.rs");
+    let runtime_src = concat!(
+        include_str!("runtime.rs"),
+        "\nmod integer_words {\n",
+        include_str!("integer_words.rs"),
+        "\n}",
+        "\nmod bigint {\n",
+        include_str!("bigint.rs"),
+        "\n}",
+    );
 
     let hash = hash_hex(&[
         crate::version::CACHE_ID.as_bytes(),

@@ -1,6 +1,83 @@
 use super::*;
 
 impl Parser<'_> {
+    pub(super) fn parse_contract(
+        &mut self,
+        contracts: &mut std::collections::BTreeMap<String, Vec<FnDecl>>,
+    ) -> Result<(), PhosError> {
+        self.bump(); // type
+        let (name, span) = self.expect_ident("Contract-Name")?;
+        if matches!(name.as_str(), "Ord" | "Clone")
+            || !name.starts_with(char::is_uppercase)
+            || contracts.contains_key(&name)
+        {
+            return Err(PhosError::new(
+                self.file,
+                span,
+                format!("Ungültiger oder bereits belegter Contract `{name}`."),
+            ));
+        }
+        self.bump(); // contract
+        self.expect(&TokenKind::Colon, "`:` nach `contract`")?;
+        self.skip_newlines();
+        self.expect(&TokenKind::Indent, "eingerückter `has:`-Block")?;
+        self.skip_newlines();
+        if !self.word("has") {
+            return Err(PhosError::new(
+                self.file,
+                self.peek().span,
+                "Ein Contract erwartet einen `has:`-Block.",
+            ));
+        }
+        self.bump();
+        self.expect(&TokenKind::Colon, "`:` nach `has`")?;
+        self.skip_newlines();
+        self.expect(
+            &TokenKind::Indent,
+            "mindestens eine eingerückte Methodensignatur nach `has:`",
+        )?;
+        self.skip_newlines();
+        let mut methods: Vec<FnDecl> = Vec::new();
+        loop {
+            if self.check(&TokenKind::Fn) {
+                return Err(PhosError::new(
+                    self.file,
+                    self.peek().span,
+                    "Schreibe die Methodensignatur unter `has:` ohne `def`.",
+                ));
+            }
+            let method = self.parse_fn(true)?;
+            if !method.has_self()
+                || method.params.iter().skip(1).any(|p| p.is_self)
+                || method.receiver.is_some()
+                || !method.generics.is_empty()
+                || methods.iter().any(|m| m.name == method.name)
+                || !matches!(
+                    method.params[0].attach,
+                    None | Some(AttachKind::Read | AttachKind::Mut)
+                )
+            {
+                return Err(PhosError::new(
+                    self.file,
+                    method.span,
+                    "Erwartet eindeutige Contract-Methode mit self, self!read oder self!mut",
+                ));
+            }
+            methods.push(method);
+            self.skip_newlines();
+            if self.eat(&TokenKind::Dedent) {
+                break;
+            }
+        }
+        self.skip_newlines();
+        self.expect(
+            &TokenKind::Dedent,
+            "Ende des Contracts nach einem `has:`-Block",
+        )?;
+        contracts.insert(name, methods);
+        Ok(())
+    }
+
     pub(super) fn parse_type_decl(&mut self) -> Result<Item, PhosError> {
         let start = self.expect(&TokenKind::Type, "`type`")?.span;
         let (name, name_span) = self.expect_ident("Typname")?;

@@ -30,7 +30,7 @@ Die dafür nötigen APIs gehören in Bibliotheken.
 | Ebene | Typische Sprachmittel |
 | --- | --- |
 | Anwendungen schreiben | Funktionen, `type … all` und `one`, `where`, `match`, Fehler und nebenläufige Aufgaben |
-| Bibliotheken entwickeln | Zusätzlich nach Bedarf Generics, `contract`, Bitmasken mit `any` und Templates mit `templ` und `@` |
+| Bibliotheken entwickeln | Zusätzlich nach Bedarf Generics, `type Name contract:`, Bitmasken mit `any` und Templates mit `templ` und `@` |
 | Systemnah arbeiten | Speicherverwaltung, native Schnittstellen mit `def!rs`, `def!c` und `extern` sowie plattformspezifische Optimierungen |
 
 Jede Ebene soll sich nutzen lassen, ohne die nächste beherrschen zu müssen.
@@ -113,7 +113,7 @@ verfügbaren Themen. Für die Bedienung eines Befehls lesen `phos skill mod get`
 und `phos mod get --help` denselben Hilfetext.
 
 Der [Stdlib-Index](stdlib/README.md) ordnet die geplanten Module ihren
-Libs zu und verweist auf die [Queue für neue Module](../QUEUE.md).
+Libs zu und beschreibt die Aufnahme neuer Module.
 
 Die Dokumentation einer konkreten API steht direkt in der Quelldatei.
 Im [API-Beispiel](../examples/api) zeigt `phos api docs .main:double`

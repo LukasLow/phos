@@ -1,0 +1,22 @@
+import core:compute
+
+api def swap_bytes:
+    version "0.1.0"
+    docs:
+        summary "Kehrt die Reihenfolge der acht Bytes um und erhält die Bitfolge in jedem Byte."
+    input:
+        value U64
+    output U64
+    errors None
+    permission None
+
+def swap_bytes(value U64) -> U64:
+    return compute:swap_bytes(value)
+
+test "swap_bytes für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert swap_bytes(0) == 0
+    assert swap_bytes(128) == high
+    assert swap_bytes(high) == 128
+    assert swap_bytes(full) == full

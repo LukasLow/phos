@@ -1,0 +1,25 @@
+import core:compute
+
+api def trailing_zeros:
+    version "0.1.0"
+    docs:
+        summary "Zählt Nullen vom niedrigstwertigen Bit aus, bei null 64."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def trailing_zeros(value U64) -> Int:
+    return compute:trailing_zeros(value)
+
+test "trailing_zeros für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert trailing_zeros(0) == 64
+    assert trailing_zeros(12) == 2
+    assert trailing_zeros(high) == 63
+
+test "Jede einzelne Bitposition":
+    one U64 := 1
+    for index in 0..64:
+        assert trailing_zeros(one << index) == index
