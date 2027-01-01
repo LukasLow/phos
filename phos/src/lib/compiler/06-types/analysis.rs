@@ -20,9 +20,9 @@ pub(super) fn build_all_apis(
     // A later consumer can encounter these private keys through re-exports.
     // Keep them available to type resolution, outside the visible module set.
     let mut symbol_types = HashMap::new();
-    for index in 0..modules.len() {
-        let (previous, remaining) = modules.split_at_mut(index);
-        let m = &mut remaining[0];
+    let mut numeric_signatures = crate::data_types_check::Signatures::default();
+    let module_count = modules.len();
+    for (index, m) in modules.iter_mut().enumerate() {
         let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&m.hl_source));
         let mut visible = HashMap::new();
         let mut types = symbol_types.clone();
@@ -110,12 +110,7 @@ pub(super) fn build_all_apis(
         crate::concurrency_check::check(&m.program, file).map_err(error)?;
         let checked = check_module(&m.name, &m.program, file, &types, &std_names).map_err(error)?;
         m.program = checked.program;
-        crate::data_types_check::check(
-            &mut m.program,
-            file,
-            previous.iter().map(|dep| (dep.name.as_str(), &dep.program)),
-        )
-        .map_err(error)?;
+        crate::data_types_check::check(&mut m.program, file, &numeric_signatures).map_err(error)?;
         validate_program(&m.program, file, &visible).map_err(error)?;
         crate::requirements::analyze(&mut m.program, &visible, file).map_err(error)?;
         let ownership_warnings = check_program(&m.program, file, &visible).map_err(error)?;
@@ -137,6 +132,9 @@ pub(super) fn build_all_apis(
         let target = ResolvedTarget::Local(m.name.clone());
         infos.insert(target.clone(), checked.type_info);
         apis.insert(target, api);
+        if index + 1 < module_count {
+            numeric_signatures.add_dependency(&m.name, &m.program);
+        }
     }
     Ok(apis)
 }
