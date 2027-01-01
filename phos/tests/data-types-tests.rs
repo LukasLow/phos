@@ -562,3 +562,38 @@ def main():
         p.rejects(&source, "Indexgrenze");
     }
 }
+
+#[test]
+fn single_value_format_keeps_owned_display_and_evaluates_once() {
+    let p = Project::new();
+    let source = r#"def render(number Int) -> Str:
+    return f"{number}"
+
+def source() -> Str:
+    print("once")
+    return "text"
+
+def main():
+    print(render(123), f"{true}")
+    items := [1, 2]
+    print(f"{items}")
+    word := "Mira"
+    rendered := f"{word}"
+    word = "other"
+    print(rendered, word)
+    print(f"{source()}")
+    print(f"prefix:{word}", f"{word}{word}")
+    print(f"literal-only")
+"#;
+    p.both(
+        source,
+        "123 true\n[1, 2]\nMira other\nonce\ntext\nprefix:other otherother\nliteral-only\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("return (&number).phos_show();"));
+        assert!(rust.contains("rendered = (&word).phos_show()"));
+        assert!(rust.contains("(&items).phos_show()"));
+        assert!(rust.contains(".concat()"));
+    }
+}
