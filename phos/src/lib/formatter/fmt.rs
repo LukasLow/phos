@@ -886,7 +886,6 @@ fn detect_expr_block_in_slice(tokens: &[Tok], allow_direct: bool) -> Option<(Blo
                 | "type"
                 | "struct"
                 | "enum"
-                | "contract"
                 | "api"
                 | "test"
                 | "templ"

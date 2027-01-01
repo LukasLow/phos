@@ -229,7 +229,7 @@ def main():
 fn contract_uses_the_imported_type_name() {
     let p = Project::new("module-contract");
     p.write("state.phos", "type State all\n");
-    let source = "import .state as other\n\ncontract Reader:\n    def read(self) -> other:State\n\ndef main():\n    print(42)\n";
+    let source = "import .state as other\n\ntype Reader contract:\n    has:\n        read(self) -> other:State\n\ndef main():\n    print(42)\n";
     let bad = source.replace("other:State", "state:State");
     reject_both(&p, &bad, "Modul `state`");
     reject_both(

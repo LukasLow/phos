@@ -1,12 +1,13 @@
 # 05 — Eigene Typen und Regeln
 
-`type` führt einen Typ mit eigenem Namen ein. Seine Form legt fest, welche Werte gemeinsam oder alternativ vorkommen können.
+`type` benennt einen Typ oder eine Anforderung an Typen.
 
 | Form | Bedeutung |
 |---|---|
 | `type Point all:` | Alle deklarierten Felder gehören zum Wert |
 | `type Message one:` | Genau eine Variante ist aktiv |
 | `type Rights any:` | Eine Kombination von Merkmalen, auch die leere Menge |
+| `type Printable contract:` | Erforderliche Methoden für einen Typparameter |
 | `type UserId Str` | Eigenständiger Typ auf Grundlage von `Str` |
 | `type Percent Int where self in 0..=100` | Eigenständiger Typ mit geprüfter Bedingung |
 
@@ -108,11 +109,16 @@ Eine freie Funktion kann Typparameter in eckigen Klammern angeben. Bei
 des Arguments. Verwendet der Funktionskörper `return value.display()`,
 ergibt sich daraus die Anforderung einer Methode, die einen Text liefert.
 
-Mit `contract` erhält eine Gruppe solcher Anforderungen einen Namen.
+Mit `type Printable contract:` erhält eine Gruppe von Anforderungen einen
+Namen. Der Contract enthält genau einen `has:`-Block mit mindestens einer
+Methodensignatur. Jede Signatur nennt den Empfänger, die Parameter und
+gegebenenfalls den Rückgabetyp. Sie hat weder `def` noch einen Funktionsrumpf.
+Die Implementierung steht am konkreten Typ.
 
 ```phos
-contract Printable:
-    def display(self) -> Str
+type Printable contract:
+    has:
+        display(self) -> Str
 
 type Invoice all:
     number Int
@@ -139,6 +145,9 @@ importieren. Die abgeleiteten Anforderungen aus dem Funktionskörper
 bleiben wirksam. Das [Beispiel mit mehreren Modulen](../examples/generics/main.phos)
 zeigt die Weitergabe zwischen generischen Funktionen.
 
-Ein `contract` formuliert Anforderungen an eingesetzte Typen.
+Ein Contract dient als Schranke für Typparameter. Er hat keinen Konstruktor.
+Beim Umstieg von `contract Printable:` verschiebe die bisherigen Signaturen
+in den `has:`-Block von `type Printable contract:` und entferne dort das `def`.
+Die Implementierung `def Invoice.display` bleibt unverändert.
 Ein [API-Vertrag](15-api.md) dokumentiert die Zusagen einer Funktion
 oder eines Templates gegenüber deren Aufrufern.

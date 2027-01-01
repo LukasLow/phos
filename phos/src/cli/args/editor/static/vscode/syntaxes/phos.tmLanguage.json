@@ -107,7 +107,11 @@
           }
         },
         {
-          "match": "^\\s*(type)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit)\\b)?",
+          "name": "storage.modifier.phos",
+          "match": "^\\s*has(?=\\s*:(?!=))"
+        },
+        {
+          "match": "^\\s*(type)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit|contract)\\b)?",
           "captures": {
             "1": {
               "name": "storage.type.class.phos"
