@@ -2008,11 +2008,21 @@ fn lsp_observed_include_routes_decline_lexical_path_guesses() {
             .get("result")
             .unwrap()
     };
-    for (id, uri) in [(10, leaf), (12, leaf), (14, nested), (16, nested), (18, nested)] {
+    for (id, uri) in [
+        (10, leaf),
+        (12, leaf),
+        (14, nested),
+        (16, nested),
+        (18, nested),
+    ] {
         assert_eq!(reply(id).get("uri").and_then(JsonValue::as_str), Some(uri));
     }
     for id in [11, 13, 15, 17] {
-        assert!(matches!(reply(id), JsonValue::Null), "{id}: {:?}", reply(id));
+        assert!(
+            matches!(reply(id), JsonValue::Null),
+            "{id}: {:?}",
+            reply(id)
+        );
     }
     assert!(!project.0.join("no-cache").exists());
 }
@@ -2062,7 +2072,10 @@ fn lsp_include_uses_direct_local_bindings_without_guessing_reexports() {
     for (key, column) in [("start", 4), ("end", 10)] {
         let point = range.get(key).unwrap();
         assert_eq!(point.get("line").and_then(JsonValue::as_u64), Some(0));
-        assert_eq!(point.get("character").and_then(JsonValue::as_u64), Some(column));
+        assert_eq!(
+            point.get("character").and_then(JsonValue::as_u64),
+            Some(column)
+        );
     }
     // Private imports must never resolve as exports. Public re-export
     // traversal remains deliberately outside this direct-declaration LSP slice.
