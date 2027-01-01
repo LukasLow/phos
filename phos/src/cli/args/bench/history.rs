@@ -1,6 +1,7 @@
 //! Project-local, append-only benchmark history. No toolchain required to read.
 use super::bench_report;
 use phos::cache::{hash_hex, resolve_cache_dir};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -172,23 +173,72 @@ impl History {
         Ok(self.dir.join(format!("{id}.json")))
     }
     pub(crate) fn list(&self) -> Result<Vec<String>, String> {
-        let mut ids = Vec::new();
+        self.list_with_workers(std::thread::available_parallelism().map_or(1, usize::from))
+    }
+    fn read_entry(&self, name: &OsStr) -> Result<String, String> {
+        let name = name.to_str().ok_or("Ungültiger Historieneintrag")?;
+        let id = name
+            .strip_suffix(".json")
+            .ok_or("Ungültiger Historieneintrag")?;
+        bench_report::history_line(&self.snapshot_path(id)?, id)
+    }
+    fn list_with_workers(&self, workers: usize) -> Result<Vec<String>, String> {
+        let mut names: Vec<OsString> = Vec::new();
         for entry in fs::read_dir(&self.dir).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                return Err("Ungültiger Historieneintrag".into());
-            };
-            if name.starts_with(".pending-") {
+            let name = entry.map_err(|e| e.to_string())?.file_name();
+            if name.to_str().is_some_and(|s| s.starts_with(".pending-")) {
                 continue;
             }
-            let Some(id) = name.strip_suffix(".json") else {
-                return Err("Ungültiger Historieneintrag".into());
-            };
-            ids.push(bench_report::history_line(&self.snapshot_path(id)?, id)?);
+            names.push(name);
         }
-        ids.sort_unstable();
-        Ok(ids)
+        // Directory iteration order is unspecified. Validate and report the
+        // first error in name order, not scheduling or creation order.
+        names.sort_unstable();
+        let workers = workers.clamp(1, 4);
+        // Small histories stay serial; the end-to-end benchmark
+        // demonstrated clearer benefits on larger archives.
+        if workers == 1 || names.len() < 128 {
+            return names.iter().map(|name| self.read_entry(name)).collect();
+        }
+        let mut lines = Vec::with_capacity(names.len());
+        // At most four complete reports are read at once. Do not retain
+        // intermediate reports or parse arbitrarily far beyond a failure.
+        for batch in names.chunks(64) {
+            for result in self.read_batch(batch, workers) {
+                lines.push(result?);
+            }
+        }
+        Ok(lines)
+    }
+    fn read_batch(&self, batch: &[OsString], workers: usize) -> Vec<Result<String, String>> {
+        let read = |part: &[OsString]| {
+            part.iter()
+                .map(|name| self.read_entry(name))
+                .collect::<Vec<_>>()
+        };
+        std::thread::scope(|scope| {
+            let mut chunks = batch.chunks(batch.len().div_ceil(workers));
+            let first = chunks.next().expect("nonempty batch");
+            let mut parts = Vec::new();
+            for chunk in chunks {
+                match std::thread::Builder::new().spawn_scoped(scope, move || read(chunk)) {
+                    Ok(handle) => parts.push(Ok(handle)),
+                    Err(_) => parts.push(Err(read(chunk))),
+                }
+            }
+            // The caller participates; results are joined in input order.
+            let mut result = read(first);
+            for part in parts {
+                let mut lines = match part {
+                    Ok(handle) => handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    Err(lines) => lines,
+                };
+                result.append(&mut lines);
+            }
+            result
+        })
     }
     pub(crate) fn compare(&self, before: &str, after: &str) -> Result<(String, bool), String> {
         bench_report::compare_with_ids(
@@ -203,4 +253,93 @@ impl History {
 pub(crate) fn export(path: &Path, body: &str) -> Result<(), String> {
     bench_report::validate_destination(path)?;
     publish(path, body.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture(History);
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("phos-history-{}", next_id().unwrap()));
+            fs::create_dir(&dir).unwrap();
+            Self(History { dir })
+        }
+        fn write_report(&self, index: usize) {
+            let id = format!("{index:056x}");
+            fs::write(self.0.dir.join(format!("{id}.json")), report(&id)).unwrap();
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0.dir);
+        }
+    }
+
+    fn report(id: &str) -> String {
+        let meta = bench_report::Metadata {
+            phos_version: "test".into(),
+            rustc_version: "test".into(),
+            os: "test".into(),
+            arch: "test".into(),
+            profile: "dev".into(),
+            metric: "median_wall_time".into(),
+            unit: "ns".into(),
+            direction: "lower".into(),
+        };
+        let measurement = r#"{"schema":"phos-bench-v1","verified":true,"profile":"dev","phos_version":"test","samples":1,"samples_ns":[42],"reference_runs":1,"warmup_ms":0,"warmup_runs":0,"warmup_ns":0,"stdout_bytes":0,"stderr_bytes":0,"median_ns":42.0,"min_ns":42,"max_ns":42,"stddev_ns":0.0}"#;
+        bench_report::render(&meta, "case", 42.0, measurement, Some(id)).unwrap()
+    }
+
+    #[test]
+    fn history_list_preserves_rows_with_one_and_four_workers() {
+        let fixture = Fixture::new();
+        fs::write(fixture.0.dir.join(".pending-ignored"), "not a report").unwrap();
+        let mut previous = 0;
+        for size in [0, 1, 100, 127, 128, 1000] {
+            for index in (previous..size).rev() {
+                fixture.write_report(index);
+            }
+            let expected: Vec<_> = (0..size)
+                .map(|index| {
+                    let id = format!("{index:056x}");
+                    format!("{id}\tFall: \"case\"\tProfil: \"dev\"\tMedian: 42 ns")
+                })
+                .collect();
+            assert_eq!(fixture.0.list().unwrap(), expected);
+            assert_eq!(fixture.0.list_with_workers(4).unwrap(), expected);
+            previous = size;
+        }
+    }
+
+    #[test]
+    fn history_list_selects_first_error_independent_of_creation_order() {
+        let fixture = Fixture::new();
+        for index in 1..160 {
+            fixture.write_report(index);
+        }
+        let early = fixture.0.dir.join(format!("{:056x}.json", 0));
+        let late = fixture.0.dir.join("z-invalid.txt");
+        let body = report(&format!("{:056x}", 1));
+        for reverse in [false, true] {
+            if reverse {
+                fs::write(&early, &body).unwrap();
+                fs::write(&late, "not a report").unwrap();
+            } else {
+                fs::write(&late, "not a report").unwrap();
+                fs::write(&early, &body).unwrap();
+            }
+            for workers in [1, 4] {
+                assert_eq!(
+                    fixture.0.list_with_workers(workers).unwrap_err(),
+                    "Run-ID stimmt nicht mit Historieneintrag überein"
+                );
+            }
+            fs::remove_file(&early).unwrap();
+            fs::remove_file(&late).unwrap();
+        }
+    }
 }
