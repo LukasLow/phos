@@ -1,4 +1,4 @@
 name = "os_lookup"
 
 [deps]
-os_env = { path = "../../../phos_libs/os_env" }
+phos_libs = { path = "../../../phos_libs" }

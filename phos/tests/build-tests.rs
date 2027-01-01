@@ -341,7 +341,7 @@ fn package_libraries_are_compiled_and_cached() {
         "server/__init__.phos",
         "def answer() -> Int:\n    return 42\n",
     );
-    p.write("__init__.phos", "from .server import answer\n");
+    p.write("__init__.phos", "from .server include answer\n");
     p.write(
         "consumer.rs",
         "fn main() { assert_eq!(built::answer(), 42); }",
@@ -513,7 +513,7 @@ fn logged_compiler(p: &Project) -> (PathBuf, impl Fn(&str) -> Command + '_) {
     use std::os::unix::fs::PermissionsExt;
     p.write(
         "lib/fixture/io/__init__.phos",
-        "from .errors import IoErr\n",
+        "from .errors include IoErr\n",
     );
     p.write(
         "lib/fixture/io/errors.phos",
