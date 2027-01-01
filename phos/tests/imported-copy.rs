@@ -306,7 +306,7 @@ fn reexported_ring_ignores_consumer_module_collision() {
     let project = Project::new("reexported-ring");
     let handle = "type Handle all:\n    id Int\n";
     let drop = "def Handle.__before_free__(self!mut):\n    print(self.id)\n";
-    project.write("facade.phos", "from .source import Bag\n");
+    project.write("facade.phos", "from .source include Bag\n");
     for (origin, other) in [(drop, ""), ("", drop)] {
         project.write(
             "source.phos",
@@ -441,7 +441,7 @@ def main():
 #[test]
 fn nested_reexport_resolves_fields_methods_variants_and_newtypes() {
     let project = Project::new("nested-outer");
-    project.write("facade.phos", "from .source import Outer, Packet\n");
+    project.write("facade.phos", "from .source include Outer, Packet\n");
     for container in ["std:collections:VecDeque", "List"] {
         let types = |item: &str| {
             format!(

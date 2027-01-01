@@ -1,4 +1,4 @@
-import "math_numerics" as math
+import "phos_libs":math_numerics as math
 import "httpapi_demo":httpapi:types:user
 from "httpapi_demo":httpapi:routes:greet import greet
 
