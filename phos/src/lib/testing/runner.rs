@@ -9,6 +9,7 @@ use crate::{
 use std::{
     io,
     process::{ExitStatus, Output, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -172,9 +173,29 @@ impl Driver {
         &self,
         prepared: PreparedTests,
         filter: Option<&TestNameFilter<'_>>,
-        mut observer: Option<&mut TestObserver<'_>>,
+        observer: Option<&mut TestObserver<'_>>,
         timeout: Option<Duration>,
     ) -> Result<(usize, usize), CompileError> {
+        self.execute_prepared_tests_with_jobs(prepared, filter, observer, timeout, 1)
+    }
+
+    /// Opt in to overlapping independent test processes. The caller must
+    /// ensure tests (including their build inputs) do not interfere with each
+    /// other. They keep the same working directory and user permissions.
+    /// This is not a sandbox. Compilation and publication remain serial.
+    pub fn execute_prepared_tests_with_jobs(
+        &self,
+        prepared: PreparedTests,
+        filter: Option<&TestNameFilter<'_>>,
+        mut observer: Option<&mut TestObserver<'_>>,
+        timeout: Option<Duration>,
+        jobs: usize,
+    ) -> Result<(usize, usize), CompileError> {
+        if !(1..=2).contains(&jobs) {
+            return Err(CompileError::Frontend("--jobs erwartet 1 oder 2".into()));
+        }
+        // Timing capture is thread-local and must remain on the caller.
+        let jobs = if crate::timings::enabled() { 1 } else { jobs };
         let PreparedTests {
             ctx,
             path,
@@ -191,6 +212,7 @@ impl Driver {
         );
         let mut total = 0;
         let mut failed = 0;
+        let mut pending = Vec::new();
         for (test, descriptor) in tests.iter().zip(&descriptors) {
             if filter.is_some_and(|filter| !filter.matches(descriptor)) {
                 continue;
@@ -217,62 +239,142 @@ impl Driver {
             } else {
                 self.build_dev(manifest.clone(), graph, true, Instant::now(), &ctx)
             };
-            let result = built.and_then(|(bin, _)| {
-                let observe = observer.is_some();
-                execute(
-                    bin.path(),
-                    timeout,
-                    |duration| {
-                        if let Some(record) = observer.as_mut() {
-                            record(descriptor, duration);
-                        }
-                    },
-                    observe,
-                )
-                .map_err(|e| CompileError::Io(e.to_string()))
-            });
-            match result {
-                Ok((out, false, errors)) if out.status.success() && errors.is_empty() => {
-                    println!(
-                        "ok {} ({}:{})",
-                        descriptor.id.name,
-                        path.display(),
-                        descriptor.line
+            if jobs == 1 {
+                // Keep the existing serial execution and observation order.
+                let result = built.and_then(|(bin, _)| {
+                    let observe = observer.is_some();
+                    execute(
+                        bin.path(),
+                        timeout,
+                        |duration| {
+                            if let Some(record) = observer.as_mut() {
+                                record(descriptor, duration);
+                            }
+                        },
+                        observe,
+                        None,
                     )
-                }
-                other => {
-                    failed += 1;
-                    eprintln!(
-                        "FAILED {} ({}:{})",
-                        descriptor.id.name,
-                        path.display(),
-                        descriptor.line
-                    );
-                    match other {
-                        Ok((out, timed_out, errors)) => {
-                            if timed_out {
-                                eprintln!(
-                                    "TIMEOUT {} ({} ms)",
-                                    descriptor.id,
-                                    timeout.unwrap().as_millis()
-                                );
-                            }
-                            eprintln!(
-                                "{}\n{}{}",
-                                out.status,
-                                String::from_utf8_lossy(&out.stdout),
-                                String::from_utf8_lossy(&out.stderr)
-                            );
-                            for error in errors {
-                                eprintln!("{error}");
-                            }
-                        }
-                        Err(e) => eprint!("{}", e.render()),
-                    }
+                    .map_err(|e| CompileError::Io(e.to_string()))
+                });
+                failed += report_test_result(result, descriptor, &path, timeout);
+            } else {
+                // Build each executable in the original order. Hold its
+                // artifact lease until the entire bounded execution batch
+                // has finished, before beginning any more builds.
+                pending.push(PendingTest {
+                    descriptor,
+                    built: built.map(|(artifact, _)| artifact),
+                });
+                if pending.len() == jobs {
+                    failed += execute_test_batch(&mut pending, &path, timeout, &mut observer);
                 }
             }
         }
+        if !pending.is_empty() {
+            failed += execute_test_batch(&mut pending, &path, timeout, &mut observer);
+        }
         Ok((total, failed))
+    }
+}
+
+type TestRunResult = Result<(Output, bool, Vec<String>), CompileError>;
+
+struct PendingTest<'a> {
+    descriptor: &'a TestDescriptor,
+    built: Result<Artifact, CompileError>,
+}
+
+fn parallel_run_id() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn execute_test_batch(
+    pending: &mut Vec<PendingTest<'_>>,
+    path: &Path,
+    timeout: Option<Duration>,
+    observer: &mut Option<&mut TestObserver<'_>>,
+) -> usize {
+    let observe = observer.is_some();
+    let results = crate::greenthreads::map_with_limit(pending.len(), 2, |index| {
+        pending[index].built.as_ref().ok().map(|bin| {
+            let mut duration = None;
+            let result = execute(
+                bin.path(),
+                timeout,
+                |elapsed| duration = Some(elapsed),
+                observe,
+                Some(parallel_run_id()),
+            )
+            .map_err(|e| CompileError::Io(e.to_string()));
+            (result, duration)
+        })
+    });
+    let mut failed = 0;
+    for (job, executed) in pending.drain(..).zip(results) {
+        let result = match job.built {
+            Ok(_artifact) => {
+                let (result, duration) = executed.expect("successful build has an execution");
+                if let Some(duration) = duration
+                    && let Some(record) = observer.as_mut()
+                {
+                    record(job.descriptor, duration);
+                }
+                result
+            }
+            Err(error) => Err(error),
+        };
+        failed += report_test_result(result, job.descriptor, path, timeout);
+    }
+    failed
+}
+
+fn report_test_result(
+    result: TestRunResult,
+    descriptor: &TestDescriptor,
+    path: &Path,
+    timeout: Option<Duration>,
+) -> usize {
+    match result {
+        Ok((out, false, errors)) if out.status.success() && errors.is_empty() => {
+            println!(
+                "ok {} ({}:{})",
+                descriptor.id.name,
+                path.display(),
+                descriptor.line
+            );
+            0
+        }
+        other => {
+            eprintln!(
+                "FAILED {} ({}:{})",
+                descriptor.id.name,
+                path.display(),
+                descriptor.line
+            );
+            match other {
+                Ok((out, timed_out, errors)) => {
+                    if timed_out {
+                        eprintln!(
+                            "TIMEOUT {} ({} ms)",
+                            descriptor.id,
+                            timeout.unwrap().as_millis()
+                        );
+                    }
+                    eprintln!(
+                        "{}\n{}{}",
+                        out.status,
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    for error in errors {
+                        eprintln!("{error}");
+                    }
+                }
+                Err(e) => eprint!("{}", e.render()),
+            }
+            1
+        }
     }
 }
 
@@ -312,20 +414,25 @@ fn execute(
     timeout: Option<Duration>,
     record: impl FnOnce(Duration),
     observe: bool,
+    parallel_id: Option<usize>,
 ) -> io::Result<(Output, bool, Vec<String>)> {
     // The test can change its own cwd; executable and communication paths
     // must not depend on that cwd, even with an explicitly relative cache.
     let bin = std::path::absolute(bin)?;
-    let path = bin.with_extension(format!("{}.stdout", std::process::id()));
+    let tag = match parallel_id {
+        Some(id) => format!("{}.{id}", std::process::id()),
+        None => std::process::id().to_string(),
+    };
+    let path = bin.with_extension(format!("{tag}.stdout"));
     let file = fs::create_new(&path)?;
     let result = (|| {
         let mut errors = Vec::new();
         let (mut out, timed_out) = if let Some(limit) = timeout {
             // Files avoid blocked pipe writers during a bounded wait. The
             // original unbounded runner keeps its existing output path.
-            let error_path = bin.with_extension(format!("{}.stderr", std::process::id()));
+            let error_path = bin.with_extension(format!("{tag}.stderr"));
             let error_file = fs::create_new(&error_path)?;
-            let clock_path = bin.with_extension(format!("{}.duration", std::process::id()));
+            let clock_path = bin.with_extension(format!("{tag}.duration"));
             let clock_file = match fs::create_new(&clock_path) {
                 Ok(file) => file,
                 Err(error) => {
@@ -483,6 +590,42 @@ mod deadline_tests {
         assert_eq!(current.module_head_hash, old.module_head_hash);
         assert_ne!(current.module_body_hash, old.module_body_hash);
     }
+    #[cfg(unix)]
+    #[test]
+    fn parallel_sidecars_are_unique_for_the_same_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "phos-test-sidecars-{}-{}",
+            std::process::id(),
+            parallel_run_id(),
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let _cleanup = Cleanup(dir.clone());
+        let bin = dir.join("fixture");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\nprintf '%s\\n' \"$PHOS_TEST_STDOUT\"\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let results = crate::greenthreads::map_with_limit(2, 2, |_| {
+            execute(&bin, None, |_| {}, false, Some(parallel_run_id())).unwrap()
+        });
+        for (output, timed_out, errors) in &results {
+            assert!(!output.status.success());
+            assert!(!timed_out && errors.is_empty());
+            assert!(String::from_utf8_lossy(&output.stdout).contains(".stdout"));
+        }
+        assert_ne!(results[0].0.stdout, results[1].0.stdout);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
     #[test]
     fn completion_boundary_independent_of_polling() {
         let limit = Duration::from_nanos(10);

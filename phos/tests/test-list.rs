@@ -943,3 +943,133 @@ test "same":
     assert!(String::from_utf8_lossy(&removed.stderr).contains("Keine Tests"));
     assert!(!p.0.join("home/cache").exists());
 }
+
+#[test]
+fn explicit_parallel_jobs_overlap_and_preserve_test_output() {
+    let p = Project::new("parallel-process-jobs");
+    p.write(
+        "main.phos",
+        r#"def!rs rendezvous(mine Str, peer Str) -> Bool:
+    return rs(mine, peer) -> Bool {
+        use std::{fs, path::Path, thread, time::{Duration, Instant}};
+        fs::write(mine, b"ready").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !Path::new(peer).exists() {
+            if Instant::now() >= deadline { return false; }
+            thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+test "first":
+    assert rendezvous("first.ready", "second.ready")
+    print("first")
+    assert stdout() == "first\n"
+
+test "second":
+    assert rendezvous("second.ready", "first.ready")
+    print("second")
+    assert stdout() == "second\n"
+"#,
+    );
+    let out = p.invoke(
+        "test",
+        &[
+            "main.phos",
+            "--jobs",
+            "2",
+            "--timeout",
+            "5000",
+            "--slowest",
+            "99",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.find("ok first").unwrap() < stdout.find("ok second").unwrap());
+    assert!(stdout.contains("2 Tests, 0 fehlgeschlagen"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("2 von 2 gemessen; 0 ohne Messwert"));
+    assert!(p.0.join("first.ready").exists() && p.0.join("second.ready").exists());
+
+    for args in [
+        &["--jobs", "0"][..],
+        &["--jobs", "3"],
+        &["--jobs="],
+        &["--jobs", "--timings"],
+        &["--jobs", "2", "--jobs", "1"],
+        &["--list", "--jobs", "2"],
+    ] {
+        let invalid = p.invoke("test", args);
+        assert!(!invalid.status.success(), "{args:?}: {invalid:?}");
+    }
+}
+
+#[test]
+fn explicit_parallel_jobs_timeout_does_not_stop_other_tests() {
+    let p = Project::new("parallel-process-timeout");
+    p.write(
+        "main.phos",
+        r#"def!rs pause():
+    rs() { std::thread::sleep(std::time::Duration::from_secs(2)); }
+
+test "before":
+    assert true
+
+test "timeout":
+    pause()
+    assert false
+
+test "after":
+    assert true
+"#,
+    );
+    let out = p.invoke(
+        "test",
+        &[
+            "main.phos",
+            "--jobs=2",
+            "--timeout",
+            "500",
+            "--slowest",
+            "99",
+        ],
+    );
+    assert!(!out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.find("ok before").unwrap() < stdout.find("ok after").unwrap());
+    assert!(stdout.contains("3 Tests, 1 fehlgeschlagen"));
+    assert!(stderr.contains("FAILED timeout"));
+    assert!(stderr.contains("TIMEOUT "));
+    assert!(stderr.contains("3 von 3 gemessen; 0 ohne Messwert"));
+}
+
+#[test]
+fn serial_exit_remains_available_for_resource_dependent_cases() {
+    let source = r#"def!rs produce():
+    rs() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::fs::write("shared.ready", b"ready").unwrap();
+    }
+def!rs produced() -> Bool:
+    return rs() -> Bool { std::path::Path::new("shared.ready").exists() }
+test "producer":
+    produce()
+test "consumer":
+    assert produced()
+"#;
+    for (tag, args) in [
+        ("default-serial-jobs", &["main.phos"][..]),
+        ("explicit-serial-jobs", &["main.phos", "--jobs=1"][..]),
+        (
+            "timed-serial-jobs",
+            &["main.phos", "--jobs=2", "--timings"][..],
+        ),
+    ] {
+        let p = Project::new(tag);
+        p.write("main.phos", source);
+        let out = p.invoke("test", args);
+        assert!(out.status.success(), "{tag}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("2 Tests, 0 fehlgeschlagen"));
+    }
+}
