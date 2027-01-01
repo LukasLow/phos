@@ -7,16 +7,18 @@ bei einer Transportumleitung Teil der Identität. Der volle Commit aus
 
 ## Umfang
 
-Ein flacher Eintrag enthält den ausgewählten Ordner und eine auf diesen
-Ordner angepasste Zuordnung in `phos.mod.toml`. Für relative Abhängigkeiten,
-geerbte Manifeste und Einzeldateien bleiben die nötigen Repository-Pfade
-erhalten. Einzeldateien verwenden ihren Ordner einschließlich Geschwistern.
-Ist die Repository-Wurzel selbst der Paketordner, umfasst das Paket den
-gesamten Baum. Ein flacher Git-Fetch kann vorübergehend alle Objekte des
-Commits laden. Die temporären Git-Daten werden nach dem Abruf entfernt.
+Git fordert den Commit mit `--depth=1 --filter=blob:none` an. Phos liest
+`phos.workspace.toml` aus diesem Commit, lädt die Inhalte des gewählten
+Ordners gebündelt und legt eine lokale Zuordnung für den Einstieg an.
+Einzeldateien verwenden ihren Ordner. Ist die Repository-Wurzel selbst
+der Paketordner, umfasst das Paket den gesamten Baum. Server ohne
+Filterunterstützung können beim Fetch den gesamten Commit übertragen.
 
-Git-Abhängigkeiten werden separat aufgelöst. Relative Pfadabhängigkeiten
-werden innerhalb desselben Commits rekursiv verfolgt. Der bisherige
+Erst die lokale `phos.toml` bestimmt die weiteren Downloads.
+`current` nutzt dieselbe Quelle und den Commit des Elternpakets.
+Die Ordner heißen `<Paket>@current/<Commit>` für Workspace-Mitglieder
+und `<Paket>@commit/<Commit>` für explizite Hashes.
+Der bisherige
 Store unter `cache/packages` bleibt als schreibgeschützte Ausweichquelle
 für exakte Pins erhalten.
 

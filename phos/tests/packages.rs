@@ -9,10 +9,12 @@ impl Fixture {
     fn new(name: &str) -> Self {
         let f = Self(Project::new(name));
         f.write(
-            "phos.mod.toml",
+            "phos.workspace.toml",
             "database = \"./libs/db\"\nclient = \"./client\"\nmigrate = \"./tools/migrate.phos\"\n",
         );
         f.git(&["init", "-q"]);
+        f.git(&["config", "uploadpack.allowFilter", "true"]);
+        f.git(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
         f
     }
     fn write(&self, path: &str, data: &str) {
@@ -58,6 +60,7 @@ impl Fixture {
         let dir = &self.0.0;
         Command::new(env!("CARGO_BIN_EXE_phos"))
             .current_dir(project)
+            .env("GIT_TRACE_PACKET", dir.join("git-packets"))
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -114,7 +117,7 @@ fn package_snapshots(cache: &std::path::Path) -> Vec<std::path::PathBuf> {
         if !dir.is_dir() {
             continue;
         }
-        if dir.file_name().unwrap().to_string_lossy().contains("@v") {
+        if dir.file_name().unwrap().to_string_lossy().contains('@') {
             snapshots.extend(
                 fs::read_dir(dir)
                     .unwrap()
@@ -186,7 +189,7 @@ fn external_tools_and_prereleases() {
     f.db("0.5.0", 5);
     f.db("0.6.0-beta12", 6);
     f.db("0.6.0-beta.12", 7);
-    f.write("tools/phos.toml",&format!("name='tools'\n[deps]\na='{SOURCE}#database'\nb='{SOURCE}#database@0.6.0-beta12'\nc='{SOURCE}#database@0.6.0-beta.12'\n"));
+    f.write("tools/phos.toml",&format!("name='tools'\n[deps]\na='{SOURCE}#database@0.5.0'\nb='{SOURCE}#database@0.6.0-beta12'\nc='{SOURCE}#database@0.6.0-beta.12'\n"));
     f.write("tools/migrate.phos","import \"a\" as a\nimport \"b\" as b\nimport \"c\" as c\n\ndef!rs argument() -> Str:\n    return rs() -> Str { std::env::args().nth(1).unwrap_or_default() }\n\ndef main():\n    print(a:value(), b:value(), c:value(), argument())\n");
     f.tag("migrate@v1.0.0");
     f.0.write("phos.toml", "invalid");
@@ -268,7 +271,7 @@ fn safe_get_and_conflicts() {
     let manifest = f.read("phos.toml");
     assert!(manifest.contains(&format!("database = \"{SOURCE}#database@0.5.0\"")));
     let lock = f.read("phos.lock");
-    f.write("phos.mod.toml", "bad = '../app'");
+    f.write("phos.workspace.toml", "bad = '../app'");
     f.tag("bad@v1.0.0");
     for spec in [
         "bad@1.0.0",
@@ -290,7 +293,7 @@ fn safe_get_and_conflicts() {
 #[test]
 fn identical_sources_keep_distinct_types() {
     let f = Fixture::new("pkg-types");
-    f.write("phos.mod.toml", "database = '.'\n");
+    f.write("phos.workspace.toml", "database = '.'\n");
     f.write("__init__.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
     f.tag("database@v1.0.0");
     // Even the very same commit tagged with two majors has two type identities.
@@ -343,17 +346,17 @@ fn identical_sources_keep_distinct_types() {
 #[test]
 fn git_local_path_packages_keep_distinct_logical_version_types() {
     let f = Fixture::new("pkg-nested-types");
-    f.write("phos.mod.toml", "database = './outer'\n");
+    f.write("phos.workspace.toml", "database = './outer'\n");
     f.write(
         "outer/phos.toml",
-        "name='database'\n[deps]\ncommon={path='../shared'}\n",
+        "name='database'\n[deps]\ncommon={path='./shared'}\n",
     );
     f.write(
         "outer/__init__.phos",
         "from \"common\" import Record, make, read\n",
     );
-    f.write("shared/phos.toml", "name='shared'\n");
-    f.write("shared/__init__.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
+    f.write("outer/shared/phos.toml", "name='shared'\n");
+    f.write("outer/shared/__init__.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
     f.tag("database@v1.0.0");
     f.git(&["tag", "database@v2.0.0"]);
     f.0.write(
@@ -448,8 +451,8 @@ fn two_packages_store_only_their_own_sources_and_keep_offline_pins() {
 fn package_store_preserves_git_root_relative_entry() {
     let f = Fixture::new("pkg-shared-root-entry");
     f.write(
-        "phos.mod.toml",
-        "tool='./tool/main.phos'\nhelper='./helper'\n",
+        "phos.workspace.toml",
+        "tool='./tool/main.phos'\nhelper='./helper'\nback='./tool'\n",
     );
     f.write(
         "tool/phos.toml",
@@ -462,7 +465,7 @@ fn package_store_preserves_git_root_relative_entry() {
     f.write("tool/__init__.phos", "def value() -> Int:\n    return 7\n");
     f.write(
         "helper/phos.toml",
-        "name='helper'\n[deps]\nback={path='../tool'}\n",
+        "name='helper'\n[deps]\nback='current'\n",
     );
     f.write("helper/__init__.phos", "from \"back\" import value\n");
     f.tag("tool@v1.0.0");
@@ -476,7 +479,10 @@ fn package_store_preserves_git_root_relative_entry() {
 #[test]
 fn package_store_search_keeps_nested_dependency_routes() {
     let f = Fixture::new("pkg-shared-search-nested");
-    f.write("phos.mod.toml", "umbrella='.'\ndatabase='./libs/db'\n");
+    f.write(
+        "phos.workspace.toml",
+        "umbrella='.'\ndatabase='./libs/db'\n",
+    );
     f.write("__init__.phos", "def root() -> Int:\n    return 0\n");
     f.db("1.0.0", 7);
     f.git(&["tag", "umbrella@v1.0.0"]);
@@ -514,9 +520,13 @@ fn legacy_package_snapshot_remains_a_read_only_offline_fallback() {
         .join(&sha);
     fs::create_dir_all(old.parent().unwrap()).unwrap();
     fs::create_dir_all(old.join("libs")).unwrap();
-    fs::copy(f.0.0.join("repo/phos.mod.toml"), old.join("phos.mod.toml")).unwrap();
+    fs::copy(
+        f.0.0.join("repo/phos.workspace.toml"),
+        old.join("phos.mod.toml"),
+    )
+    .unwrap();
     fs::rename(snapshots[0].join("package"), old.join("libs/db")).unwrap();
-    fs::remove_file(old.join("libs/db/phos.mod.toml")).unwrap();
+    fs::remove_file(old.join("libs/db/phos.workspace.toml")).unwrap();
     fs::remove_dir_all(&snapshots[0]).unwrap();
     let lock = f.read("phos.lock");
     let source = fs::read(old.join("libs/db/__init__.phos")).unwrap();
@@ -627,9 +637,9 @@ fn path_dependency_and_transitive_pin_conflict() {
 #[test]
 fn reject_missing_index_and_symlink_without_writes() {
     let f = Fixture::new("pkg-index");
-    fs::remove_file(f.0.0.join("repo/phos.mod.toml")).unwrap();
+    fs::remove_file(f.0.0.join("repo/phos.workspace.toml")).unwrap();
     f.db("1.0.0", 1);
-    f.write("phos.mod.toml", "database = 'link'\n");
+    f.write("phos.workspace.toml", "database = 'link'\n");
     #[cfg(unix)]
     std::os::unix::fs::symlink("libs/db", f.0.0.join("repo/link")).unwrap();
     f.tag("database@v2.0.0");
@@ -859,4 +869,180 @@ fn automatic_gc_removes_only_expired_unprotected_sources() {
     assert!(!entries[0].exists());
     assert!(entries[1].join("package/__init__.phos").exists());
     assert!(entries[2].join("package/__init__.phos").exists());
+}
+
+#[test]
+fn current_uses_only_registered_local_members_and_working_tree() {
+    let f = Fixture::new("pkg-current-local");
+    f.write(
+        "phos.workspace.toml",
+        "client='./client'\ndatabase='./libs/db'\n",
+    );
+    f.write(
+        "client/phos.toml",
+        "name='client'\n[deps]\ndatabase='current'\n",
+    );
+    f.write(
+        "client/main.phos",
+        "import \"database\" as db\n\ndef main():\n    print(db:value())\n",
+    );
+    f.db("1.0.0", 1);
+    let root = f.0.0.join("repo/client");
+    f.write(
+        "libs/db/__init__.phos",
+        "def value() -> Int:\n    return 17\n",
+    );
+    let run = f.call_at(&root, &["run", "main.phos"]);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"17\n");
+    for args in [
+        &["mod", "graph", "main.phos", "--json"][..],
+        &["api", "search", "--source", "deps", "--json"],
+    ] {
+        let out = f.call_at(&root, args);
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !text.contains("unresolved") && text.contains("database"),
+            "{text}"
+        );
+    }
+    assert!(!root.join("phos.lock").exists());
+    f.write("phos.workspace.toml", "database='./libs/db'\n");
+    assert!(!f.call_at(&root, &["check", "main.phos"]).status.success());
+    f.write(
+        "phos.workspace.toml",
+        "client='./client'\ndatabase='./libs/db'\n",
+    );
+    fs::create_dir(f.0.0.join("repo/libs/db/.git")).unwrap();
+    assert!(!f.call_at(&root, &["check", "main.phos"]).status.success());
+}
+
+#[test]
+fn current_fetches_each_package_at_parent_commit_and_vendors_offline() {
+    let f = Fixture::new("pkg-current-remote");
+    f.write(
+        "phos.workspace.toml",
+        "client='./client'\ndatabase='./libs/db'\nunused='./other'\n",
+    );
+    f.write(
+        "client/phos.toml",
+        "name='client'\n[deps]\ndatabase='current'\n",
+    );
+    f.write("client/__init__.phos", "from \"database\" import value\n");
+    f.write(
+        "other/__init__.phos",
+        "def unused() -> Int:\n    return 123456\n",
+    );
+    let sha = f.db("1.0.0", 8);
+    f.git(&["tag", "client@v1.0.0"]);
+    let unused = f.git(&["rev-parse", "HEAD:other/__init__.phos"]);
+    let selected = f.git(&["rev-parse", "HEAD:client/__init__.phos"]);
+    f.db("2.0.0", 42);
+    f.ok(&["mod", "get", &format!("https://{SOURCE}#client@latest")]);
+    let trace = f.read("git-packets");
+    assert!(
+        trace.contains("filter blob:none")
+            && trace.contains(&format!("want {selected}"))
+            && !trace.contains(&format!("want {unused}"))
+    );
+    let lock = f.read("phos.lock");
+    assert!(
+        lock.contains(&format!("\"{SOURCE}#database@current\" = \"{sha}\"")),
+        "{lock}"
+    );
+    assert!(f.read("phos.toml").contains("#client@1.0.0"));
+    let store = f.0.0.join("external-modules-v0.1").join(SOURCE);
+    assert!(
+        store
+            .join("database@current")
+            .join(&sha)
+            .join("package/__init__.phos")
+            .is_file()
+    );
+    assert!(
+        !store
+            .join("client@v1.0.0")
+            .join(&sha)
+            .join("package/libs")
+            .exists()
+    );
+    f.0.write(
+        "main.phos",
+        "import \"client\" as c\n\ndef main():\n    print(c:value())\n",
+    );
+    f.0.write(
+        "phos.lock",
+        &lock.replace(
+            &format!("@current\" = \"{sha}"),
+            &format!("@current\" = \"{}", "a".repeat(40)),
+        ),
+    );
+    assert!(!f.call(&["check", "main.phos"]).status.success());
+    f.0.write("phos.lock", &lock);
+    fs::remove_dir_all(f.0.0.join("repo")).unwrap();
+    f.ok(&["mod", "vendor"]);
+    fs::remove_dir_all(store).unwrap();
+    assert_eq!(f.ok(&["run", "main.phos"]), "8\n");
+}
+
+#[test]
+fn only_cli_resolves_latest_and_explicit_commits_are_exact() {
+    let f = Fixture::new("pkg-explicit-commit");
+    let sha = f.db("1.0.0", 11);
+    f.db("2.0.0", 22);
+    let spec = format!("{SOURCE}#database@{sha}");
+    f.ok(&["mod", "get", &spec]);
+    assert!(
+        f.read("phos.lock")
+            .contains(&format!("\"{spec}\" = \"{sha}\""))
+    );
+    f.0.write(
+        "main.phos",
+        "import \"database\" as db\n\ndef main():\n    print(db:value())\n",
+    );
+    assert_eq!(f.ok(&["run", "main.phos"]), "11\n");
+    assert!(
+        !f.call(&["mod", "get", &format!("{SOURCE}#database@current")])
+            .status
+            .success()
+    );
+    for suffix in ["@current", "@latest", "", "@1234567"] {
+        f.0.write(
+            "phos.toml",
+            &format!("name='app'\n[deps]\ndatabase='{SOURCE}#database{suffix}'\n"),
+        );
+        assert!(
+            !f.call(&["check", "main.phos"]).status.success(),
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn current_keeps_two_parent_commits_separate() {
+    let f = Fixture::new("pkg-current-two-pins");
+    f.write(
+        "client/phos.toml",
+        "name='client'\n[deps]\ndatabase='current'\n",
+    );
+    f.write("client/__init__.phos", "from \"database\" import value\n");
+    let one = f.db("1.0.0", 1);
+    f.git(&["tag", "client@v1.0.0"]);
+    let two = f.db("2.0.0", 2);
+    f.git(&["tag", "client@v2.0.0"]);
+    f.0.write(
+        "phos.toml",
+        &format!("name='app'\n[deps]\nold='{SOURCE}#client@1.0.0'\n"),
+    );
+    f.ok(&["mod", "get", &format!("{SOURCE}#client@2.0.0")]);
+    let lock = f.read("phos.lock");
+    let pins = lock
+        .lines()
+        .find(|line| line.contains("#database@current"))
+        .unwrap();
+    assert!(pins.contains(&one) && pins.contains(&two));
+    f.0.write("main.phos","import \"client\" as new\nimport \"old\" as old\n\ndef main():\n    print(old:value(), new:value())\n");
+    fs::remove_dir_all(f.0.0.join("repo")).unwrap();
+    assert_eq!(f.ok(&["run", "main.phos"]), "1 2\n");
 }

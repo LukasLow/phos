@@ -1,12 +1,13 @@
 use super::{Result, version};
 use crate::manifest::valid_name;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct Request {
     pub(super) id: String,
     pub(super) version: String,
 }
 impl Request {
     pub(super) fn from_cli(spec: &str) -> Result<Self> {
+        let spec = spec.strip_prefix("https://").unwrap_or(spec);
         let Some(id) = spec.strip_suffix("@latest") else {
             return Self::parse(spec);
         };
@@ -47,6 +48,17 @@ impl Request {
             id: id.into(),
             version: v.into(),
         })
+    }
+    pub(super) fn directory(&self) -> String {
+        let version = &self.version;
+        let name = self.name();
+        if version == "current" {
+            format!("{name}@current")
+        } else if super::git::valid_sha(version) {
+            format!("{name}@commit")
+        } else {
+            format!("{name}@v{version}")
+        }
     }
     pub(super) fn key(&self) -> String {
         format!("{}@{}", self.id, version::group(&self.version).unwrap())

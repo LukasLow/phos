@@ -133,7 +133,7 @@ pub(crate) fn collect(cache: &Path, time: u64) {
             let dir = entry.path();
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            let Some((package, version)) = name.split_once("@v") else {
+            let Some((package, version)) = name.split_once('@') else {
                 if !name.contains('@') {
                     pending.push(dir);
                 }
@@ -142,24 +142,36 @@ pub(crate) fn collect(cache: &Path, time: u64) {
             let Ok(source) = parent.strip_prefix(&root) else {
                 continue;
             };
-            let spec = format!(
-                "{}#{package}@{version}",
-                source
-                    .to_string_lossy()
-                    .replace(std::path::MAIN_SEPARATOR, "/")
-            );
-            if Request::parse(&spec).is_err() {
+            let source = source
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            let id = format!("{source}#{package}");
+            if Request::parse(&id).is_err() {
                 continue;
             }
             let Ok(commits) = fs::read_dir(dir) else {
                 continue;
             };
             for commit in commits.flatten() {
-                if git::valid_sha(&commit.file_name().to_string_lossy())
-                    && commit.file_type().is_ok_and(|t| t.is_dir())
-                {
-                    let _ = expire(&commit.path(), &spec, time);
+                let sha = commit.file_name();
+                let Some(sha) = sha.to_str() else { continue };
+                if !git::valid_sha(sha) || !commit.file_type().is_ok_and(|t| t.is_dir()) {
+                    continue;
                 }
+                let selector = match version {
+                    "current" => "current",
+                    "commit" => sha,
+                    other => {
+                        let Some(v) = other
+                            .strip_prefix('v')
+                            .filter(|v| super::version::group(v).is_some())
+                        else {
+                            continue;
+                        };
+                        v
+                    }
+                };
+                let _ = expire(&commit.path(), &format!("{id}@{selector}"), time);
             }
         }
     }

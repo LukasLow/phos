@@ -117,7 +117,7 @@ db = { path = "../database" }
 ```
 
 Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
-beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.mod.toml`
+beginnen am Manifest. Ein Git-Repository veröffentlicht über `phos.workspace.toml`
 im Repository-Stamm die Zuordnung von Paketnamen zu relativen Pfaden.
 Der Paketname und die Version bilden den Tag, beispielsweise
 `database@v0.5.0`.
@@ -128,11 +128,16 @@ ohne Netzwerkzugriff. Für Git-Quellen ergänzt `phos mod get` das Manifest
 und fixiert Commits in `phos.lock`. `phos mod update ALIAS` wählt den
 neuesten stabilen Git-Tag, auch bei einer neuen Hauptversion.
 Manifest und Lockdatei gehören gemeinsam in die Versionsverwaltung.
-Der Paket-Store trennt angeforderte Quelle, Paketname, Version und Commit.
-Ein vorhandener Pin bleibt auch bei verschobenem Tag verbindlich. Der
-Store enthält das Paketverzeichnis und die rekursiv benötigten lokalen
-Pfadabhängigkeiten dieses Commits. Git-Abhängigkeiten erhalten eigene
-Einträge. Bestehende exakt fixierte Paketkopien bleiben lesbar.
+Im Manifest verlangt eine Git-Quelle eine konkrete Version oder einen
+vollständigen Commit. Die CLI löst `@latest` einmalig zum neuesten stabilen
+Tag auf. Ein vorhandener Pin bleibt auch bei verschobenem Tag verbindlich.
+
+`name = "current"` unter `[deps]` bezeichnet ein Mitglied desselben
+Workspaces. Lokal zählt der Arbeitsstand. Bei einem Git-Paket gilt der
+Commit des anfordernden Pakets. Der Lock hält die aufgelösten Commits für
+`quelle#name@current` fest. Eine fremde Git-Quelle mit `@current` ist ungültig.
+Der Store hält jede Git-Abhängigkeit separat. Ein relativer Pfad in einem
+geladenen Paket darf dessen Paketordner nicht verlassen.
 `phos mod list` zeigt direkte Abhängigkeiten. `phos mod graph` zeigt aktive
 Importe des ausgewählten Ziels und Profils. `phos mod vendor` legt fixierte
 Git-Pakete unter `vendor/phos/` ab. Lokale Pfade bleiben bestehen.

@@ -3,6 +3,7 @@ use crate::manifest::{string_value, valid_name};
 use std::collections::BTreeMap;
 
 pub(super) enum Dependency {
+    Current,
     Path(String),
     Git(Request),
 }
@@ -15,7 +16,7 @@ fn pair(line: &str) -> Result<(&str, &str)> {
     }
     Ok((name, value.trim()))
 }
-pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
+pub(super) fn members(text: &str) -> Result<BTreeMap<&str, &str>> {
     let mut entries = BTreeMap::new();
     for line in text
         .lines()
@@ -23,15 +24,20 @@ pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
         .filter(|s| !s.is_empty() && !s.starts_with('#'))
     {
         let (key, value) = pair(line)?;
-        let path = string_value(value).ok_or("Ungültige phos.mod.toml")?;
+        let path = string_value(value).ok_or("Ungültige phos.workspace.toml")?;
         if !super::safe_path(path) || entries.insert(key, path).is_some() {
-            return Err(format!("Unsicherer oder doppelter Eintrag {key} in phos.mod.toml").into());
+            return Err(
+                format!("Unsicherer oder doppelter Eintrag {key} in phos.workspace.toml").into(),
+            );
         }
     }
-    entries
+    Ok(entries)
+}
+pub(super) fn mapping(text: &str, name: &str) -> Result<String> {
+    members(text)?
         .get(name)
         .map(|p| p.to_string())
-        .ok_or_else(|| format!("{name} fehlt in phos.mod.toml").into())
+        .ok_or_else(|| format!("{name} fehlt in phos.workspace.toml").into())
 }
 
 pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
@@ -59,7 +65,17 @@ pub(super) fn dependencies(text: &str) -> Result<BTreeMap<String, Dependency>> {
         let (key, dep) = if section == "deps" {
             let (key, value) = pair(line)?;
             if let Some(spec) = string_value(value) {
-                (key, Dependency::Git(Request::parse(spec)?))
+                if spec == "current" {
+                    (key, Dependency::Current)
+                } else {
+                    let request = Request::parse(spec)?;
+                    if request.version.is_empty() {
+                        return Err(
+                            "Git-Abhängigkeit benötigt Version oder vollständigen Commit".into(),
+                        );
+                    }
+                    (key, Dependency::Git(request))
+                }
             } else {
                 let (body, rest) = value
                     .strip_prefix('{')

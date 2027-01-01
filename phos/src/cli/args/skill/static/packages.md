@@ -67,7 +67,8 @@ Ein externes Paket wie `"web_http"` behält seinen eigenen Importpfad.
 
 ## Ein Paket aus Git beziehen
 
-Die Form der Quelle ist `host/pfad#paket@version` ohne URL-Schema.
+Die Form der Quelle ist `host/pfad#paket@version`. Die CLI akzeptiert auch
+ein vorangestelltes `https://`.
 Ein Beispiel für einen Aufruf mit Platzhaltern ist
 `phos mod get example.org/team/tools#database@0.5.0`.
 Die CLI akzeptiert auch `@latest` oder eine fehlende Version und sucht dann
@@ -77,7 +78,7 @@ Mit `phos mod update database` aktualisierst du einen vorhandenen Git-Eintrag
 Hauptversion sein. Prüfe die Änderungen vor der Übernahme.
 
 Für das Beispiel gibt der Git-Tag `database@v0.5.0` den Stand vor.
-Im Repository-Stamm ordnet `phos.mod.toml` die veröffentlichten Paketnamen
+Im Repository-Stamm ordnet `phos.workspace.toml` die veröffentlichten Paketnamen
 relativen Pfaden zu.
 
 ```toml
@@ -86,12 +87,33 @@ migrate = "./tools/migrate.phos"
 client = "."
 ```
 
+## Workspace-Abhängigkeiten
+
+In `libs/database/phos.toml` kann ein Paket ein anderes Mitglied desselben
+Workspaces über dessen Namen einbinden.
+
+```toml
+[deps]
+client = "current"
+```
+
+Lokal liest Phos den Arbeitsstand einschließlich nicht eingecheckter
+Änderungen. Bei einem Download gilt der Commit des anfordernden Pakets.
+Phos lädt das Ziel in einen eigenen Store-Eintrag und vermerkt
+`quelle#client@current` mit dem vollständigen Commit in `phos.lock`.
+Bei mehreren Elternständen enthält dieser Eintrag eine Liste von Commits.
+Ein lokaler Arbeitsstand hat keinen reproduzierbaren Pin und bleibt lokal.
+
+Für andere Repositories ist eine feste SemVer-Version oder ein vollständiger
+Git-Commit erforderlich. `@latest` und fehlende Versionsangaben sind nur
+bei CLI-Aufrufen zulässig. `current` ist kein Git-Tag und keine CLI-Version.
+
 Git verwendet HTTPS. Symlinks und Submodule werden abgelehnt. Die
 angeforderte Quelle bleibt auch nach einer Weiterleitung die Paketidentität.
 Unter `$PHOS_HOME/external-modules-v0.1/QUELLE/PAKET@vVERSION/COMMIT/`
 liegt der Quellbaum in `package/`. Standardmäßig ist `PHOS_HOME` das
 Verzeichnis `~/.phos`. Jede Git-Abhängigkeit hat einen eigenen Eintrag.
-Relative Pfadabhängigkeiten bleiben innerhalb desselben Commits auflösbar.
+Pfade in einem Git-Paket müssen innerhalb des geladenen Paketordners bleiben.
 Vorhandene, exakt fixierte Kopien in `cache/packages` bleiben lesbar.
 
 Der automatische GC berücksichtigt nach 30 Tagen ohne Nutzung einen

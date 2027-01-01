@@ -7,7 +7,7 @@ phos mod get ../phos_libs/prim_bit trägt das lokale Paket unter seinem Namen ei
 Der Pfad wird relativ zum Projektmanifest gespeichert. Lokale Änderungen
 sind direkt sichtbar und benötigen weder einen Git-Tag noch einen Download.
 Eine Git-Quelle hat beispielsweise die Form github.com/team/repo#database@0.5.0.
-Ohne Version gilt der neueste stabile Tag. Prüfe die Änderungen an phos.toml und phos.lock und versioniere beide Dateien zusammen.";
+Ohne Version oder mit @latest gilt der neueste stabile Tag. Alternativ ist ein vollständiger Commit möglich. current gilt nur in phos.toml. Prüfe die Änderungen an phos.toml und phos.lock und versioniere beide Dateien zusammen.";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let [source] = args else {

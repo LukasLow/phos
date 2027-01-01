@@ -1,5 +1,5 @@
 //! Read Git objects directly. No checkout hooks, smudge filters or submodules.
-use super::{Dependency, Result, manifest, store, version};
+use super::{Request, Result, manifest, store, version, workspace};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -81,13 +81,14 @@ fn owned_stage(base: &Path) -> Result<PathBuf> {
 
 pub(super) fn snapshot(
     cache: &Path,
-    id: &str,
-    v: &str,
+    request: &Request,
     pin: Option<&str>,
     offline: bool,
 ) -> Result<store::Snapshot> {
+    let id = &request.id;
+    let v = &request.version;
     let (source, name) = id.split_once('#').unwrap();
-    let relative = Path::new(source).join(format!("{name}@v{v}"));
+    let relative = Path::new(source).join(request.directory());
     let base = store::root(cache).join(&relative);
     let spec = format!("{id}@{v}");
     if let Some(sha) = pin {
@@ -114,6 +115,15 @@ pub(super) fn snapshot(
     let tmp = owned_stage(&base)?;
     let result = (|| {
         git(&tmp, &["init", "--bare", "--quiet"])?;
+        git(
+            &tmp,
+            &["remote", "add", "origin", &format!("https://{source}")],
+        )?;
+        git(&tmp, &["config", "remote.origin.promisor", "true"])?;
+        git(
+            &tmp,
+            &["config", "remote.origin.partialclonefilter", "blob:none"],
+        )?;
         let tag = format!("refs/tags/{name}@v{v}");
         git(
             &tmp,
@@ -122,7 +132,8 @@ pub(super) fn snapshot(
                 "--quiet",
                 "--no-tags",
                 "--depth=1",
-                &format!("https://{source}"),
+                "--filter=blob:none",
+                "origin",
                 pin.unwrap_or(&tag),
             ],
         )?;
@@ -156,104 +167,91 @@ pub(super) fn snapshot(
     result
 }
 
-// Resolve paths in the Git tree, before writing any package files.
-fn relative(mut base: PathBuf, path: &str) -> Result<PathBuf> {
-    for component in Path::new(path).components() {
-        use std::path::Component::*;
-        match component {
-            Normal(part) => base.push(part),
-            CurDir => (),
-            ParentDir if base.pop() => (),
-            _ => return Err("path-Abhängigkeit verlässt das Repository".into()),
-        }
-    }
-    Ok(base)
-}
-
+// First read only tree metadata and the workspace index. Every dependency
+// re-enters snapshot independently after the local manifest has been parsed.
 fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
-    use std::collections::{BTreeMap, BTreeSet};
     use std::io::Write;
     let listing = git(repo, &["ls-tree", "-rz", sha])?;
-    let mut blobs = BTreeMap::new();
+    let mut entries = std::collections::BTreeMap::new();
     for row in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let (meta, path) = std::str::from_utf8(row)?
             .split_once('\t')
             .ok_or("Git-Baum ungültig")?;
-        let oid = meta
-            .strip_prefix("100644 blob ")
-            .or_else(|| meta.strip_prefix("100755 blob "))
-            .ok_or("Symlinks und Submodule sind nicht erlaubt")?;
         if !super::safe_path(path) {
             return Err(format!("Unsicherer Git-Pfad: {path}").into());
         }
-        blobs.insert(Path::new(path), oid);
+        entries.insert(Path::new(path), meta);
     }
-    let read = |path: &Path| -> Result<Vec<u8>> {
-        let oid = blobs
-            .get(path)
-            .ok_or_else(|| format!("{} fehlt im Git-Baum", path.display()))?;
-        git(repo, &["cat-file", "blob", oid])
+    let index = Path::new(workspace::INDEX);
+    let blob = |meta: &str| -> Result<String> {
+        Ok(meta
+            .strip_prefix("100644 blob ")
+            .or_else(|| meta.strip_prefix("100755 blob "))
+            .ok_or("Symlinks und Submodule sind nicht erlaubt")?
+            .to_owned())
     };
-    let index = Path::new("phos.mod.toml");
-    let target = manifest::mapping(std::str::from_utf8(&read(index)?)?, name)?;
-    let entry = relative(PathBuf::new(), &target)?;
-    let mut pending = vec![entry.clone()];
-    let mut seen = BTreeSet::new();
-    let mut files = BTreeSet::from([index]);
-    while let Some(target) = pending.pop() {
-        if !seen.insert(target.clone()) {
+    let oid = blob(
+        entries
+            .get(index)
+            .ok_or("phos.workspace.toml fehlt im Git-Baum")?,
+    )?;
+    let data = git(repo, &["cat-file", "blob", &oid])?;
+    let target: PathBuf = Path::new(&manifest::mapping(std::str::from_utf8(&data)?, name)?)
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect();
+    let file = entries.contains_key(target.as_path());
+    let root = if file {
+        target.parent().ok_or("Paketpfad fehlt")?
+    } else {
+        target.as_path()
+    };
+    let mut files = Vec::new();
+    for (path, meta) in entries {
+        if path == index {
             continue;
         }
-        let root = if blobs.contains_key(target.as_path()) {
-            target.parent().ok_or("Paketpfad fehlt")?
-        } else {
-            &target
-        };
-        // Keep sibling modules and assets in the package, plus any inherited
-        // manifest for standalone tools. Do not copy unrelated repo directories.
-        files.extend(blobs.keys().copied().filter(|path| path.starts_with(root)));
-        for dir in root.ancestors() {
-            let Some((&path, _)) = blobs.get_key_value(dir.join("phos.toml").as_path()) else {
-                continue;
-            };
-            files.insert(path);
-            if let Some((&lock, _)) = blobs.get_key_value(dir.join("phos.lock").as_path()) {
-                files.insert(lock);
+        if let Ok(relative) = path.strip_prefix(root) {
+            if relative.as_os_str().is_empty() || relative == index {
+                return Err("Ungültiger Paketordner".into());
             }
-            for dep in manifest::dependencies(std::str::from_utf8(&read(path)?)?)?.into_values() {
-                if let Dependency::Path(child) = dep {
-                    pending.push(relative(dir.to_owned(), &child)?);
-                }
-            }
-            break;
+            files.push((relative, blob(meta)?));
         }
     }
-    // A self-contained directory can sit directly at package/. Preserve
-    // repository-relative paths for tools, inherited manifests and path edges.
-    let flat = seen.len() == 1
-        && !entry.as_os_str().is_empty()
-        && !blobs.contains_key(entry.as_path())
-        && !blobs.contains_key(entry.join(index).as_path())
-        && files.iter().all(|p| *p == index || p.starts_with(&entry));
-    let mut bytes = 0;
-    if flat {
-        files.remove(index);
-        let mapping = format!("{name} = \".\"\n");
-        fs::File::create_new(tree.join(index))?.write_all(mapping.as_bytes())?;
-        bytes += mapping.len() as u64;
+    // Batch the missing objects instead of spawning one network request per file.
+    for chunk in files.chunks(256) {
+        let mut args = vec![
+            "fetch",
+            "--quiet",
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "origin",
+        ];
+        args.extend(chunk.iter().map(|(_, oid)| oid.as_str()));
+        git(repo, &args)?;
     }
-    for path in files {
-        let file = tree.join(if flat {
-            path.strip_prefix(&entry)?
-        } else {
-            path
-        });
-        fs::create_dir_all(file.parent().unwrap())?;
-        let data = read(path)?;
-        fs::File::create_new(file)?.write_all(&data)?;
+    let entry = if file {
+        target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("Paketdatei fehlt")?
+    } else {
+        "."
+    };
+    if entry.contains(['"', '\\']) {
+        return Err("Ungültige Paketdatei".into());
+    }
+    let mapping = format!("{name} = \"{entry}\"\n");
+    fs::File::create_new(tree.join(index))?.write_all(mapping.as_bytes())?;
+    let mut bytes = mapping.len() as u64;
+    for (relative, oid) in files {
+        let dest = tree.join(relative);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        let data = git(repo, &["cat-file", "blob", &oid])?;
+        fs::File::create_new(dest)?.write_all(&data)?;
         bytes += data.len() as u64;
     }
-    let target = tree.join(entry);
-    super::package_entry(if flat { tree } else { &target })?;
+    super::package_entry(&tree.join(entry))?;
     Ok(bytes)
 }

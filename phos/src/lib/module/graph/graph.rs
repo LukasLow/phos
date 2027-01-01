@@ -313,11 +313,7 @@ pub fn render(
         default_profile: None,
         prod: BTreeMap::new(),
     };
-    let cached = if root.join("phos.lock").exists() {
-        crate::packages::local(manifest.clone(), &cache, true).ok()
-    } else {
-        None
-    };
+    let cached = crate::packages::local(manifest.clone(), &cache, true).ok();
     let mut reader = Reader {
         resolved: BTreeMap::new(),
         root_dir: root.clone(),

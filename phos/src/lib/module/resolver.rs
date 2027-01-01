@@ -6,6 +6,7 @@ mod request;
 pub(crate) mod store;
 mod vendor;
 mod version;
+mod workspace;
 use crate::{
     cache::hash_hex,
     manifest::{PackageManifest, parse_manifest},
@@ -194,13 +195,14 @@ impl Graph {
     }
 }
 
+type Downloads = BTreeMap<(Request, Option<String>), (String, Package)>;
 struct Resolver<'a> {
     cache: &'a Path,
     lock: Lock,
     offline: bool,
     locked: bool,
     vendored: Option<PathBuf>,
-    downloads: BTreeMap<String, (String, Package)>,
+    downloads: Downloads,
 }
 impl<'a> Resolver<'a> {
     fn new(cache: &'a Path, lock: Lock) -> Self {
@@ -229,12 +231,19 @@ impl<'a> Resolver<'a> {
         }
         Ok(req)
     }
-    fn fetch(&mut self, r: &Request) -> Result<Package> {
+    fn fetch(&mut self, r: &Request, current: Option<&str>) -> Result<Package> {
         let spec = r.to_string();
-        if let Some((_, pkg)) = self.downloads.get(&spec) {
+        let key = (r.clone(), current.map(str::to_owned));
+        if let Some((_, pkg)) = self.downloads.get(&key) {
             return Ok(pkg.clone());
         }
-        let pin = self.lock.pins.get(&r.key()).map(|p| p.1.as_str());
+        let pin = current.or_else(|| {
+            if git::valid_sha(&r.version) {
+                Some(r.version.as_str())
+            } else {
+                self.lock.pins.get(&r.key()).map(|p| p.1.as_str())
+            }
+        });
         let store::Snapshot {
             sha,
             tree: repo,
@@ -250,26 +259,27 @@ impl<'a> Resolver<'a> {
                 lease: None,
             }
         } else {
-            git::snapshot(self.cache, &r.id, &r.version, pin, self.offline)?
+            git::snapshot(self.cache, r, pin, self.offline)?
         };
-        let path = manifest::mapping(
-            &fs::read_to_string(repo.join("phos.mod.toml"))
-                .map_err(|e| format!("{spec}: phos.mod.toml: {e}"))?,
-            r.name(),
-        )?;
+        let mut index = repo.join(workspace::INDEX);
+        if !index.try_exists()? {
+            index = repo.join("phos.mod.toml");
+        }
+        let path = manifest::mapping(&fs::read_to_string(index)?, r.name())?;
         let origin = GitOrigin {
             spec: spec.clone(),
             commit: sha.clone(),
         };
         let mut pkg = Package::load(repo.join(path), Some(repo), &spec, Some(origin))?;
         pkg.lease = lease;
-        self.downloads.insert(spec, (sha, pkg.clone()));
+        self.downloads.insert(key, (sha, pkg.clone()));
         Ok(pkg)
     }
     // Rebuild edges after promotions so dependencies of superseded versions disappear.
     fn resolve(&mut self, root: Package, source: &str) -> Result<Graph> {
         let mut selected = BTreeMap::<String, String>::new();
         for _ in 0..128 {
+            let mut current = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
             let mut requested = BTreeMap::<String, String>::new();
             let mut edges = BTreeMap::new();
             let mut queue = vec![root.clone()];
@@ -287,6 +297,41 @@ impl<'a> Resolver<'a> {
                 };
                 for (alias, dep) in manifest::dependencies(&text)? {
                     let package = match dep {
+                        Dependency::Current => {
+                            if let Some(origin) = &owner.git_origin {
+                                let (source, _) =
+                                    origin.spec.split_once('#').ok_or("Git-Quelle fehlt")?;
+                                let id = format!("{source}#{alias}");
+                                let sha = &origin.commit;
+                                if self.locked
+                                    && !self
+                                        .lock
+                                        .current
+                                        .get(&id)
+                                        .is_some_and(|pins| pins.contains(sha))
+                                {
+                                    return Err(format!(
+                                        "{id}@current für {sha} fehlt in phos.lock"
+                                    )
+                                    .into());
+                                }
+                                current.entry(id.clone()).or_default().insert(sha.clone());
+                                self.fetch(
+                                    &Request {
+                                        id,
+                                        version: "current".into(),
+                                    },
+                                    Some(sha),
+                                )?
+                            } else {
+                                let child = workspace::local(&owner.manifest.root_dir, &alias)?;
+                                if child.manifest.root_dir == root.manifest.root_dir {
+                                    root.clone()
+                                } else {
+                                    child
+                                }
+                            }
+                        }
                         Dependency::Path(path) => {
                             if owner.boundary.is_some() && Path::new(&path).is_absolute() {
                                 return Err("Absolute path-Abhängigkeit im Git-Paket".into());
@@ -340,7 +385,7 @@ impl<'a> Resolver<'a> {
                             } else {
                                 continue;
                             }
-                            self.fetch(&r)?
+                            self.fetch(&r, None)?
                         }
                     };
                     queue.push(package.clone());
@@ -348,12 +393,17 @@ impl<'a> Resolver<'a> {
                 }
             }
             if selected == requested {
-                for (spec, (sha, _)) in &self.downloads {
-                    let r = Request::parse(spec)?;
+                if !self.locked {
+                    self.lock.replace_current(current);
+                }
+                for ((r, parent), (sha, _)) in &self.downloads {
+                    if parent.is_some() {
+                        continue;
+                    }
                     if selected.get(&r.key()) == Some(&r.version)
                         && !self.lock.pins.contains_key(&r.key())
                     {
-                        self.lock.append(spec, sha)
+                        self.lock.append(&r.to_string(), sha)
                     }
                 }
                 return Ok(Graph { root, edges });
@@ -451,6 +501,9 @@ fn select_dependency(
             let Some(Dependency::Git(old)) = deps.get(alias) else {
                 return Err(format!("Keine direkte Git-Abhängigkeit mit Alias {alias}").into());
             };
+            if git::valid_sha(&old.version) {
+                return Err("Commit-Pin mit phos mod get explizit ändern".into());
+            }
             let latest = git::latest(cache, &old.id)?;
             if !old.version.is_empty() && version::compare(&latest, &old.version).is_lt() {
                 return Err(format!("Kein neuerer stabiler Tag für {alias}").into());
@@ -480,7 +533,7 @@ fn select_dependency(
 pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
     let mut resolver = Resolver::new(cache, Lock::default());
     let req = resolver.exact(Request::from_cli(spec)?)?;
-    let root = resolver.fetch(&req)?;
+    let root = resolver.fetch(&req, None)?;
     resolver.lock = Lock::read(&root.manifest.root_dir)?;
     let source = if root.manifest.manifest_path.exists() {
         fs::read_to_string(&root.manifest.manifest_path)?
