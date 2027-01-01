@@ -81,11 +81,46 @@ pub fn select(
 pub fn module_file(
     base: &Path,
     segments: &[String],
-    ambiguity: impl FnOnce() -> String,
+    ambiguity: impl Fn() -> String,
 ) -> Result<Option<PathBuf>, String> {
     if segments.is_empty() {
         return Ok(init_file(base));
     }
-    let stem = base.join(segments.iter().collect::<PathBuf>());
-    select(&stem, true, ambiguity)
+    let mut dir = base.to_owned();
+    let mut current = init_file(base);
+    let mut pending = std::collections::VecDeque::from(segments.to_vec());
+    let mut redirects = 0;
+    while let Some(name) = pending.pop_front() {
+        let mut stem = dir.join(&name);
+        if let Some(entry) = &current
+            && let Some(route) = reexports::file_exports(entry)?.remove(&name)
+        {
+            // The first segment of an include is relative to its declaring
+            // file. The remaining segments may themselves be re-exports.
+            stem = dir.join(&route[0]);
+            for segment in route.into_iter().skip(1).rev() {
+                pending.push_front(segment);
+            }
+            redirects += 1;
+            if redirects > 128 {
+                return Err("Zu tief verschachtelter Modul-Reexport".into());
+            }
+        } else if current.as_deref().is_some_and(|file| !is_init(file)) {
+            return Ok(None);
+        }
+        current = select(&stem, true, &ambiguity)?;
+        if pending.is_empty() {
+            return Ok(current);
+        }
+        if current.as_deref().is_some_and(|file| !is_init(file)) {
+            dir = stem.parent().unwrap().to_owned();
+        } else {
+            dir = stem;
+        }
+    }
+    Ok(None)
 }
+
+mod reexports;
+pub(crate) use reexports::expand_reexports;
+pub use reexports::module_exports;
