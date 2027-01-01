@@ -1,0 +1,30 @@
+import core:compute
+
+api def bit_len:
+    version "0.1.0"
+    docs:
+        summary "Bestimmt die Zahl signifikanter Bits, bei null 0."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def bit_len(value U64) -> Int:
+    return 64 - compute:leading_zeros(value)
+
+test "bit_len für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert bit_len(0) == 0
+    assert bit_len(1) == 1
+    assert bit_len(13) == 4
+    assert bit_len(high) == 64
+    assert bit_len(full) == 64
+
+test "Alle Bitlängen und ihre Übergänge":
+    one U64 := 1
+    for index in 0..64:
+        power := one << index
+        assert bit_len(power - 1) == index
+        assert bit_len(power) == index + 1

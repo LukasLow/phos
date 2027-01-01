@@ -1,0 +1,25 @@
+api def toggle:
+    version "0.1.0"
+    docs:
+        summary "Invertiert das Bit an position. Erlaubt sind 0 bis 63."
+    input:
+        value U64
+        position Int
+    output U64
+    errors Str
+    permission None
+
+def toggle(value U64, position Int) -> Result[U64, Str]:
+    if position < 0 or position >= 64:
+        return Err("Bitposition außerhalb des Worts")
+    one U64 := 1
+    single := one << position
+    return value ^ single
+
+test "toggle für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert toggle(1, 0) == Ok(0)
+    assert toggle(2, 0) == Ok(3)
+    assert toggle(0, 63) == Ok(high)
+    assert toggle(0, -1) == Err("Bitposition außerhalb des Worts")
+    assert toggle(0, 64) == Err("Bitposition außerhalb des Worts")

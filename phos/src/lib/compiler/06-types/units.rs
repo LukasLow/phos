@@ -94,7 +94,7 @@ fn imported_units<'a>(
             .or_else(|| apis.get(&path.segments.join("__")))
             .or_else(|| apis.get(path.last_segment()))
             .or_else(|| apis.get(&path.display_str()))?;
-        let full_package = symbols.is_none() && path.segments.len() > 1 && path.is_bare();
+        let full_package = symbols.is_none() && path.is_bare();
         Some((
             module,
             &api.units,
