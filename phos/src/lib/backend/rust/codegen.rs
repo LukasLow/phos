@@ -3833,6 +3833,26 @@ impl Codegen {
                     let r = self.lower_expr(right);
                     return format!("(!{prelude}::PhosContains::phos_in(&({r}), &({l})))");
                 }
+                // Both edges are static string literals. There is only one
+                // dynamic operand to evaluate, so no later expression can
+                // mutate it before the complete concatenation is copied.
+                if *op == BinaryOp::Add
+                    && let Expr::Binary {
+                        op: BinaryOp::Add,
+                        left: prefix,
+                        right: middle,
+                        ..
+                    } = left.as_ref()
+                    && let Expr::Str(prefix, _) = prefix.as_ref()
+                    && let Expr::Str(suffix, _) = right.as_ref()
+                {
+                    let middle = if let Expr::Str(text, _) = middle.as_ref() {
+                        format!("{text:?}")
+                    } else {
+                        self.lower_expr_as_ref(middle)
+                    };
+                    return format!("{prelude}::str_concat3({prefix:?}, {middle}, {suffix:?})");
+                }
                 if *op == BinaryOp::Add && (self.is_str_expr(left) || self.is_str_expr(right)) {
                     let l = self.lower_expr_as_ref(left);
                     let r = self.lower_expr_as_ref(right);

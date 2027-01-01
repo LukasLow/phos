@@ -1,0 +1,3 @@
+kind: Changed
+body: Concatenate fixed literal edges and one middle string without an intermediate owned string.
+time: 2027-01-01T12:43:44.403604481+01:00

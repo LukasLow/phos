@@ -562,3 +562,51 @@ def main():
         p.rejects(&source, "Indexgrenze");
     }
 }
+
+#[test]
+fn literal_edge_concat_avoids_intermediate_and_keeps_dynamic_order() {
+    let p = Project::new();
+    let source = r#"def wrap(word Str) -> Str:
+    return "BEGIN[" + word + "]END"
+
+def middle() -> Str:
+    print("once")
+    return "Mira"
+
+def later() -> Str:
+    print("later")
+    return "!"
+
+def replace(text Str!mut) -> Str:
+    text = "after"
+    return "!"
+
+def main():
+    print(wrap("Ada"))
+    print("{" + middle() + "}")
+    print("🌌" + "" + "é")
+    suffix := "]"
+    print("[" + "dynamic-tail" + suffix)
+    print("[" + middle() + later())
+    value := "before"
+    print("[" + value + replace(value!mut))
+    print(value)
+"#;
+    p.both(
+        source,
+        "BEGIN[Ada]END\nonce\n{Mira}\n🌌é\n[dynamic-tail]\nonce\nlater\n[Mira!\n[before!\nafter\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert_eq!(rust.matches("::str_concat3(").count(), 3);
+        assert!(rust.contains("str_concat3(\"BEGIN[\", "));
+        assert!(!rust.contains("String::from(\"BEGIN[\")"));
+        assert!(!rust.contains("String::from(\"]END\")"));
+        assert!(rust.lines().any(|line| {
+            line.contains("dynamic-tail")
+                && line.contains("suffix")
+                && line.matches("::str_concat(").count() == 2
+                && !line.contains("::str_concat3(")
+        }));
+    }
+}
