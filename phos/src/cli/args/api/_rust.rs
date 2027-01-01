@@ -5,4 +5,4 @@ mod search;
 mod sources;
 
 pub use commands::{run, skill};
-pub(crate) use sources::files;
+pub(crate) use sources::test_files;
