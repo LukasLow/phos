@@ -21,6 +21,7 @@ pub enum TokenKind {
 
     // Keywords
     Import,
+    Include,
     From,
     As,
     Extern,

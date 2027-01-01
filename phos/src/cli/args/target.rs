@@ -23,6 +23,7 @@ pub(super) fn file_arg(value: Option<&str>) -> Result<&Path, CompileError> {
 
 pub struct Target<'a> {
     pub file: bool,
+    pub bin: Option<&'a str>,
     pub path: &'a Path,
     pub profile: Option<&'a str>,
     pub lto: Option<NativeLto>,
@@ -47,6 +48,7 @@ impl<'a> Target<'a> {
         let mut args = args.iter().map(String::as_str);
         let mut target = None;
         let mut file = false;
+        let mut bin = None;
         let mut profile = None;
         let mut lto = None;
         let mut output = None;
@@ -68,6 +70,13 @@ impl<'a> Target<'a> {
                 {
                     target = Some(file_arg(args.next())?);
                     file = true;
+                }
+                "--bin" if matches!(cmd, "run" | "install") && bin.is_none() => {
+                    bin = Some(
+                        args.next()
+                            .filter(|s| s.split(':').all(valid_name))
+                            .ok_or_else(usage)?,
+                    );
                 }
                 "--reverse" if cmd == "graph" && !reverse => reverse = true,
                 "--json" if cmd == "graph" && !json => json = true,
@@ -119,6 +128,7 @@ impl<'a> Target<'a> {
         }
         Ok(Self {
             path: target,
+            bin,
             file,
             profile,
             lto,

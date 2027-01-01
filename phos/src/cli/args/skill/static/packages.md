@@ -6,7 +6,7 @@ und ihre Verträge verwende `phos api search` und `phos api docs`.
 
 ## Ein lokales Paket einbinden
 
-Mit `phos mod get ../phos_libs/prim_bit` bindest du ein lokales Paket direkt
+Mit `phos mod get ../phos_libs` bindest du ein lokales Paket direkt
 aus einem Nachbarordner ein. Den Namen liest Phos aus dessen `phos.toml`.
 Bei Bedarf kannst du anschließend im Manifest einen eigenen Alias wählen.
 Die folgenden Schritte zeigen dieselbe Zuordnung von Hand.
@@ -63,33 +63,79 @@ Alias aus dem Manifest auch dann, wenn das Projekt im Code `as calc` nutzt.
 
 Ein geplanter Stdlib-Namensraum wie `web:` hat keine eigene API.
 Erst ein eingebundenes Modul wie `web:http` kannst du abfragen.
-Ein externes Paket wie `"web_http"` behält seinen eigenen Importpfad.
+Ein externes Modul wie `"phos_libs":web_http` behält seinen eigenen Importpfad.
 
 ## Ein Paket aus Git beziehen
 
-Die Form der Quelle ist `host/pfad#paket@version` ohne URL-Schema.
-Ein Beispiel für einen Aufruf mit Platzhaltern ist
-`phos mod get example.org/team/tools#database@0.5.0`.
-Die CLI akzeptiert auch `@latest` oder eine fehlende Version und sucht dann
-den neuesten stabilen SemVer-Tag. Die Version im Manifest ist konkret.
-Mit `phos mod update database` aktualisierst du einen vorhandenen Git-Eintrag
-über seinen lokalen Alias auf den neuesten stabilen Tag. Das kann eine neue
-Hauptversion sein. Prüfe die Änderungen vor der Übernahme.
+Mit `phos mod get example.org/team/database@0.5.0` wählst du den Tag
+`v0.5.0`. Die CLI akzeptiert auch ein vorangestelltes `https://`.
+Der letzte Pfadteil ist der voreingestellte Alias. Mit
+`phos mod update database` aktualisierst du ihn auf den neuesten stabilen
+Tag, auch über eine Hauptversion hinweg.
 
-Für das Beispiel gibt der Git-Tag `database@v0.5.0` den Stand vor.
-Im Repository-Stamm ordnet `phos.mod.toml` die veröffentlichten Paketnamen
-relativen Pfaden zu.
+## Eine Bibliothek pro Repository
 
-```toml
-database = "./libs/database"
-migrate = "./tools/migrate.phos"
-client = "."
+Die `phos.toml` im Stamm benennt das Projekt. Die Datei `__init__.phos`
+kann Module aus Unterordnern unter einem kurzen Namen anbieten.
+
+```phos
+include .lib:net_ip
+include .lib:web_http as http
 ```
+
+Für das Projekt `phos_libs` funktionieren damit `import "phos_libs":net_ip as ip`
+und `from "phos_libs" import http`. Der ursprüngliche Pfad wie
+`"phos_libs":lib:web_http` bleibt gültig. Die Module teilen sich eine
+Version und brauchen untereinander keine Einträge in `[deps]`.
+
+Beim Laden aus Git bleiben Dateien und Ordner mit führendem Punkt auf
+allen Ebenen außerhalb des Stores. Lokale Phos-Tests unter `.tests/` führt
+`phos test .` mit aus. Programme unter `cmd/` bleiben installierbar.
+
+## Mehrere Programme installieren
+
+Lege etwa `cmd/server.phos` und `cmd/client/__init__.phos` an. Beide
+enthalten eine eigene Funktion `def main():`. Jeder Aufruf wählt ein Programm.
+
+```sh
+phos run . --bin cmd:server
+phos mod install . --bin cmd:client
+phos mod install example.org/team/tools@1.2.3 --bin cmd:server
+phos mod install example.org/team/tools@1.2.3 --bin cmd:client
+```
+
+Die Programme heißen `server` und `client` und liegen in `PHOS_BIN`.
+Bei einer Git-Quelle ohne `--bin` dient `main.phos` als Einstieg, ersatzweise
+`__init__.phos`. Ein Import führt die Funktion `main` nicht aus.
+
+## Git-Version auswählen
+
+Mit einer Git-Quelle wie `example.org/team/tools@current` lösen
+`phos mod get`, `phos run` und `phos mod install` den Standardbranch einmal auf.
+`phos mod get` schreibt den vollständigen Hash in Manifest und Lockdatei.
+Ein erneuter Aufruf kann diesen Pin aktualisieren. `run` und `mod install`
+verwenden den Commit für diesen Aufruf und lassen dein Projekt unverändert.
+`@latest` wählt dagegen den neuesten stabilen Tag.
+
+Im Manifest braucht jede Git-Quelle eine konkrete Version oder einen
+vollständigen Commit. `@current`, `@latest` und fehlende Versionsangaben
+an Git-Quellen sind nur auf der Kommandozeile zulässig.
 
 Git verwendet HTTPS. Symlinks und Submodule werden abgelehnt. Die
 angeforderte Quelle bleibt auch nach einer Weiterleitung die Paketidentität.
-Phos speichert die Quellen unter `$PHOS_HOME/cache/packages`. Standardmäßig
-ist `PHOS_HOME` das Verzeichnis `~/.phos`.
+Unter `$PHOS_HOME/external-modules-v0.1/QUELLE/@vVERSION/COMMIT/`
+liegt der Quellbaum in `package/`. Standardmäßig ist `PHOS_HOME` das
+Verzeichnis `~/.phos`. Jede Git-Abhängigkeit hat einen eigenen Eintrag.
+Pfade in einem Git-Paket müssen innerhalb des geladenen Paketordners bleiben.
+Vorhandene, exakt fixierte Kopien in `cache/packages` bleiben lesbar.
+
+Der automatische GC berücksichtigt nach 30 Tagen ohne Nutzung einen
+Eintrag zur Löschung. Eine leere Datei `keep` neben `meta.toml` schützt
+diesen Commit dauerhaft. Entferne sie, um die Bereinigung wieder zuzulassen.
+Bei mehreren Abhängigkeiten gilt das je Eintrag. Für ein vollständig
+offline nutzbares Projekt verwende `phos mod vendor`. Ein verschobener Tag
+ersetzt nie den Commit in `phos.lock`. Fehlt dieser Commit lokal und auf
+dem Server, bricht Phos ab.
 
 Ab Version 1 teilen sich Anforderungen derselben Hauptversion die höchste
 angeforderte Version. Bei `0.y.z` mit positivem `y` gilt das je `y`, bei

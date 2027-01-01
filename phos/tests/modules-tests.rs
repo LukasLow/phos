@@ -30,7 +30,7 @@ fn init_and_main_coexist_in_same_folder_and_support_head_body_caching() {
     .unwrap();
     std::fs::write(
         proj.join("sub/__init__.phos"),
-        "from .inner:calc import double\n",
+        "from .inner:calc include double\n",
     )
     .unwrap();
     // `sub/main.phos` coexists with `sub/__init__.phos`!
@@ -160,7 +160,7 @@ fn rejects_ambiguous_file_and_init_and_supports_legacy_namespace_fallback() {
 #[test]
 fn folder_module_runs_through_project_and_file_entries() {
     let p = crate::cli_project::Project::new("folder-module-run");
-    p.write("folder/__init__.phos", "from .value import answer\n");
+    p.write("folder/__init__.phos", "from .value include answer\n");
     p.write("folder/value.phos", "def answer() -> Int:\n    return 42\n");
     p.write(
         "main.phos",
@@ -240,7 +240,7 @@ fn folder_needs_init_and_never_implicitly_exports_siblings() {
         String::from_utf8_lossy(&hidden.stderr).contains("status"),
         "{hidden:?}"
     );
-    p.write("http/__init__.phos", "from .response import status\n");
+    p.write("http/__init__.phos", "from .response include status\n");
     let exported = p.invoke("run", &["main.phos"]);
     assert_eq!(exported.stdout, b"200\n", "{exported:?}");
 }
@@ -281,8 +281,8 @@ fn migrated_folder_api_reexports_types_methods_and_nested_functions() {
     p.write("lib/math/numbers.phos","def clamp(value Int, low Int, high Int) -> Int:\n    if value < low:\n        return low\n    if value > high:\n        return high\n    return value\n");
     p.write(
         "httpapi/__init__.phos",
-        r#"from .types:user import User, Role
-from .routes:greet import greet, boost_score, make_admin
+        r#"from .types:user include User, Role
+from .routes:greet include greet, boost_score, make_admin
 "#,
     );
     p.write(
@@ -358,6 +358,111 @@ def main():
             let out = p.invoke_with_lib("run", &[entry, "-p", profile]);
             assert!(out.status.success(), "{out:?}");
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+}
+
+#[test]
+fn explicit_nested_module_exports_preserve_names_and_reject_collisions() {
+    let p = crate::cli_project::Project::new("nested-exports");
+    p.write("__init__.phos", "include .api as endpoints\n");
+    p.write(
+        "api/__init__.phos",
+        "include:\n    .handlers:auth as signin\nimport .handlers:internal as helper\n",
+    );
+    p.write(
+        "api/handlers/auth.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    p.write(
+        "api/handlers/internal.phos",
+        "def value() -> Int:\n    return 0\n",
+    );
+    let imports = [
+        "import \"meinproj\":endpoints:signin as route",
+        "from \"meinproj\":endpoints import signin as route",
+        "from .api import signin as route",
+    ];
+    for import in imports {
+        p.write(
+            "main.phos",
+            &format!("{import}\n\ndef main():\n    print(route:value())\n"),
+        );
+        let out = p.invoke("run", &["main.phos"]);
+        assert_eq!(out.stdout, b"42\n", "{out:?}");
+        let graph = p.invoke("mod graph", &["main.phos", "--json"]);
+        let text = String::from_utf8_lossy(&graph.stdout);
+        assert!(
+            graph.status.success() && text.contains("auth.phos") && !text.contains("internal.phos"),
+            "{graph:?}"
+        );
+    }
+    p.write(
+        "main.phos",
+        "import \"meinproj\":endpoints:helper\n\ndef main():\n    print(helper:value())\n",
+    );
+    assert!(!p.invoke("check", &["main.phos"]).status.success());
+    p.write("api/signin.phos", "def value() -> Int:\n    return 99\n");
+    for import in imports {
+        p.write(
+            "main.phos",
+            &format!("{import}\n\ndef main():\n    print(route:value())\n"),
+        );
+        let out = p.invoke("check", &["main.phos"]);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Mehrdeutig"),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn symbol_imports_are_local_and_export_changes_invalidate_consumers() {
+    let p = crate::cli_project::Project::new("private-symbol-imports");
+    p.write("api/handlers.phos", "def login() -> Int:\n    return 42\n");
+    p.write(
+        "main.phos",
+        "from .api import login\n\ndef main():\n    print(login())\n",
+    );
+    for profile in ["dev", "prod"] {
+        p.write("api/__init__.phos", "from .handlers include login\n");
+        let out = p.invoke("run", &["main.phos", "-p", profile]);
+        assert_eq!(out.stdout, b"42\n", "{out:?}");
+        p.write(
+            "api/__init__.phos",
+            "from .handlers import login\n\ndef local() -> Int:\n    return login()\n",
+        );
+        let out = p.invoke("run", &["main.phos", "-p", profile]);
+        assert!(!out.status.success(), "{out:?}");
+    }
+}
+
+#[test]
+fn include_aliases_are_unambiguous_and_can_be_chained() {
+    let p = crate::cli_project::Project::new("include-routes");
+    p.write(
+        "api/handlers/auth.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    p.write(
+        "main.phos",
+        "from .api import again\n\ndef main():\n    print(again:value())\n",
+    );
+    let start = "include .handlers:auth as signin\ninclude .signin as again\n";
+    p.write("api/__init__.phos", start);
+    assert_eq!(p.invoke("run", &["main.phos"]).stdout, b"42\n");
+    for extra in [
+        "def signin() -> Int:\n    return 1\n",
+        "from .handlers:auth include value as signin\n",
+    ] {
+        p.write("api/__init__.phos", &format!("{start}{extra}"));
+        for target in ["api/__init__.phos", "main.phos"] {
+            let out = p.invoke("check", &[target]);
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("Mehrdeutig"),
+                "{out:?}"
+            );
         }
     }
 }
