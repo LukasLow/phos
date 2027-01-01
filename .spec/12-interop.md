@@ -95,9 +95,10 @@ und mitgelieferte Runtime anschließend offline bauen.
 Der Export benötigt ein reguläres Projektmanifest ohne Symlink und eine
 Bibliothek ohne eigenen `def main()`. Standardmäßig umfasst er nur projektinterne
 Module. Mit `--local-library-root ../phos_libs` können ausdrücklich in
-`[deps]` deklarierte lokale `path`-Pakete unter einer getrennten
-Bibliothekswurzel exportiert werden. Jedes benötigt ein eigenes reguläres
-`phos.toml` und `__init__.phos`. Die öffentlichen Modulbindungen folgen
+`[deps]` deklarierte lokale `path`-Pakete unterhalb einer getrennten
+Bibliothekswurzel oder direkt an dieser Wurzel exportiert werden. Jedes
+benötigt ein eigenes reguläres `phos.toml` und `__init__.phos`. Die
+öffentlichen Modulbindungen folgen
 [den Modulregeln](09-modules-stdlib.md): `import` bleibt lokal, ein
 `from .helper include name` veröffentlicht den relativen Namen.
 Eigene `path`-Abhängigkeiten müssen
@@ -131,9 +132,11 @@ für transitive Paketgraphen führt außerdem die deklarierten Besitzer/Alias/
 Ziel-Kanten separat von den tatsächlichen Modulimporten auf. Der Export enthält
 die tatsächlich übersetzten externen Phos-Quellen unter `source-packages/`
 mit ihrer lokalen LICENSE (Paketdatei, sonst ausdrücklich gewählte
-Bibliothekswurzel) und vorhandenen NOTICE, NOTICE.txt und COPYRIGHT. Das
-ist keine Änderung oder rechtliche Prüfung der Lizenz; die Rechte an
-Projekt- und Bibliotheksquellen sowie Bedingungen einer Weitergabe bleiben
+Bibliothekswurzel) und vorhandenen NOTICE, NOTICE.txt und COPYRIGHT. Wenn
+Paketwurzel und Bibliothekswurzel denselben Ordner bezeichnen, werden die
+Hinweise nur einmal unter `library-root/` abgelegt. Das ist keine Änderung
+oder rechtliche Prüfung der Lizenz; die Rechte an Projekt- und
+Bibliotheksquellen sowie Bedingungen einer Weitergabe bleiben
 Verantwortung des Anwenders. Compiler- und Rust-Version sind nur
 Anzeigeinformationen, kein exportiertes Compiler-Toolchain.
 Die Quellpfade sind paketbezogen; Positionen stammen aus dem Compiler

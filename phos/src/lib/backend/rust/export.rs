@@ -193,18 +193,19 @@ fn external_artifacts(
                 return Err(error("Leere Export-Paketlizenz."));
             }
             artifacts.push((base.join("LICENSE"), license));
-            for notice_root in [root, owner.manifest.root_dir.as_path()] {
+            let package_root = owner.manifest.root_dir.as_path();
+            for (notice_root, scope) in [(root, "library-root"), (package_root, "package")] {
+                // The selected library root can now be the package root;
+                // the same notices belong to the export only once.
+                if scope == "package" && notice_root == root {
+                    continue;
+                }
                 for file in ["NOTICE", "NOTICE.txt", "COPYRIGHT"] {
                     let path = notice_root.join(file);
                     match fs::symlink_metadata(&path) {
                         Ok(_) => {
                             let text = crate::templ::read_export_text(&path, notice_root)
                                 .map_err(error)?;
-                            let scope = if notice_root == root {
-                                "library-root"
-                            } else {
-                                "package"
-                            };
                             artifacts.push((base.join(scope).join(file), text));
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),

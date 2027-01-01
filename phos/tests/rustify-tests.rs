@@ -1251,3 +1251,121 @@ fn rustify_resolves_public_module_from_an_admitted_local_package() {
     assert!(out.status.success(), "{out:?}");
     assert!(project.0.join("exported/Cargo.toml").is_file());
 }
+
+#[test]
+fn rustify_shared_library_package_can_be_the_selected_root() {
+    let project = Project::new("rustify-shared-library-root");
+    project.write(
+        "app/phos.toml",
+        "[package]\nname = \"app\"\n[deps]\nphos_libs = { path = \"../phos_libs\" }\n",
+    );
+    project.write(
+        "app/__init__.phos",
+        "import \"phos_libs\":helper\ndef answer() -> Int:\n    return helper:value()\n",
+    );
+    project.write("phos_libs/phos.toml", "[package]\nname = \"phos_libs\"\n");
+    project.write("phos_libs/__init__.phos", "include .lib:helper\n");
+    let helper = "def value() -> Int:\n    return 42\n";
+    project.write("phos_libs/lib/helper.phos", helper);
+    project.write("phos_libs/LICENSE", "Synthetic shared package license\n");
+    for name in ["NOTICE", "NOTICE.txt", "COPYRIGHT"] {
+        project.write(
+            &format!("phos_libs/{name}"),
+            &format!("Synthetic shared {name}\n"),
+        );
+    }
+    let invoke = |root: &str, dest: &str| {
+        Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(project.0.join("app"))
+            .env("PHOS_HOME", project.0.join("isolated-home"))
+            .env_remove("PHOS_STDLIB")
+            .args([
+                "rustify",
+                "__init__.phos",
+                "-o",
+                dest,
+                "--local-library-root",
+                root,
+            ])
+            .output()
+            .unwrap()
+    };
+    let rejected = invoke(".", "../rejected");
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("Bibliothekswurzel und Exportprojekt")
+    );
+    assert!(!project.0.join("rejected").exists());
+    let out = invoke("../phos_libs", "../exported");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let exported = project.0.join("exported");
+    let text = fs::read_to_string(exported.join("phos-export.json")).unwrap();
+    assert!(!text.contains(project.0.to_str().unwrap()));
+    let inventory = phos::json_mini::parse_json(&text).unwrap();
+    assert_eq!(inventory.get("schema").unwrap().as_u64(), Some(2));
+    let packages = inventory
+        .get("source_packages")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(packages.len(), 2);
+    let package = &packages[1];
+    assert_eq!(package.get("id").unwrap().as_str(), Some("export_dep_00_"));
+    assert_eq!(package.get("name").unwrap().as_str(), Some("phos_libs"));
+    assert_eq!(package.get("compiled").unwrap().as_bool(), Some(true));
+    assert_eq!(
+        package.get("license").unwrap().as_str(),
+        Some("source-packages/export_dep_00_/LICENSE")
+    );
+    let aliases = package.get("aliases").unwrap().as_array().unwrap();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].as_str(), Some("phos_libs"));
+    let modules = inventory.get("inline_modules").unwrap().as_array().unwrap();
+    assert!(modules.iter().any(|module| {
+        module.get("package").and_then(|v| v.as_str()) == Some("export_dep_00_")
+            && module.get("source").and_then(|v| v.as_str()) == Some("lib/helper.phos")
+    }));
+    let base = exported.join("source-packages/export_dep_00_");
+    assert_eq!(
+        fs::read_to_string(base.join("source/lib/helper.phos")).unwrap(),
+        helper
+    );
+    assert_eq!(
+        fs::read_to_string(base.join("LICENSE")).unwrap(),
+        "Synthetic shared package license\n"
+    );
+    for name in ["NOTICE", "NOTICE.txt", "COPYRIGHT"] {
+        assert_eq!(
+            fs::read_to_string(base.join("library-root").join(name)).unwrap(),
+            format!("Synthetic shared {name}\n")
+        );
+        assert!(!base.join("package").join(name).exists());
+    }
+    fs::remove_dir_all(project.0.join("app")).unwrap();
+    fs::remove_dir_all(project.0.join("phos_libs")).unwrap();
+    project.write(
+        "consumer/Cargo.toml",
+        "[package]\nname = \"consumer\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[workspace]\n[dependencies]\nlib = { package = \"phos_export_app\", path = \"../exported\" }\n",
+    );
+    project.write(
+        "consumer/src/main.rs",
+        "fn main() { assert_eq!(lib::answer(), 42); }\n",
+    );
+    let out = Command::new(env!("CARGO"))
+        .current_dir(project.0.join("consumer"))
+        .env("PHOS_HOME", project.0.join("not-available"))
+        .env_remove("PHOS_STDLIB")
+        .args(["run", "--offline", "--quiet", "--target-dir"])
+        .arg(project.0.join("consumer-target"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

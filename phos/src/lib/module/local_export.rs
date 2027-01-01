@@ -34,8 +34,9 @@ fn package_path(owner: &Path, path: &str, allowed: &Path, root: &Path) -> Result
             _ => return Err("Absoluter oder ungültiger Export-Paketpfad.".into()),
         }
     }
+    // The explicitly selected library root may itself be a package.
+    // It must still be disjoint from the export project.
     if !normalized.starts_with(allowed)
-        || normalized == allowed
         || normalized.starts_with(root)
         || root.starts_with(&normalized)
     {
