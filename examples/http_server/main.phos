@@ -1,4 +1,4 @@
-import "web_http" as http
+import "phos_libs":web_http as http
 
 def handle(req http:Request) -> http:Response:
     if req.path == "/health":

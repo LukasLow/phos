@@ -8,6 +8,7 @@ on:
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
+  workflow_call:
 
 defaults:
   run:
@@ -18,20 +19,20 @@ permissions:
 
 env:
   RUST_TOOLCHAIN: "1.100.1"
+  PR_ACTION: ${{ github.event.action }}
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
-  verify:
+  plan:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -45,13 +46,19 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: python -B .github/ci.py plan
+      - name: Check release version before merge
+        if: github.event_name == 'pull_request' && github.event.action != 'closed' && startsWith(github.event.pull_request.head.ref, 'release/v')
+        env:
+          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python -B .github/release.py validate
       - name: Require a valid test plan
         env:
           MODE: ${{ steps.plan.outputs.mode }}
           CHECK_DOCS: ${{ steps.plan.outputs.docs }}
         run: |
           case "$MODE:$CHECK_DOCS" in
-            full:true|docs:true|stdlib:true|stdlib:false) ;;
+            full:true|docs:true|stdlib:true|stdlib:false|tests:true|tests:false) ;;
             *) echo "CI did not produce a valid test plan."; exit 1 ;;
           esac
 
@@ -61,26 +68,69 @@ jobs:
       - name: Test CI selection
         if: steps.plan.outputs.mode == 'full'
         run: python -B .github/test_ci.py
+
+  verify:
+    needs: plan
+    if: needs.plan.outputs.mode != 'docs'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ matrix.task == 'stdlib' && '0' || '1' }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
       - name: Rust toolchain
-        if: steps.plan.outputs.mode != 'docs'
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
           rustup default "$RUST_TOOLCHAIN"
-      - name: Compiler tests and Clippy
-        if: steps.plan.outputs.mode == 'full'
+      - name: Compiler checks
+        if: matrix.task == 'compiler' || matrix.task == 'all' || matrix.task == 'tests'
         working-directory: phos
+        env:
+          FILTERS: ${{ matrix.filters }}
         run: |
           rustup component add clippy rustfmt
           cargo fmt --all -- --check
           cargo clippy --workspace --locked --all-targets -- -D warnings
-          cargo test --workspace --locked -- --include-ignored
-      - name: Check imports and run selected stdlib tests in dev and prod
-        if: steps.plan.outputs.mode != 'docs'
+          if [[ "${{ matrix.task }}" == tests ]]; then
+            read -ra filters <<< "$FILTERS"
+            cargo test --locked --test suite -- --include-ignored "${filters[@]}"
+          elif [[ "${{ matrix.task }}" == all ]]; then
+            cargo test --workspace --locked -- --include-ignored
+          else
+            cargo test --workspace --locked --lib --bins -- --include-ignored
+            cargo test --workspace --locked --doc
+          fi
+      - name: Integration tests
+        if: matrix.task == 'suite'
+        run: python -B .github/compiler_tests.py ${{ matrix.index }} ${{ matrix.count }}
+      - name: Check imports and stdlib tests in Dev and Prod
+        if: matrix.task != 'suite' && matrix.task != 'tests'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          TASK: ${{ matrix.task }}
         run: python -B .github/ci.py stdlib
+      - name: Package tested revision
+        if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged
+        run: |
+          cargo build --manifest-path phos/Cargo.toml --release --locked --bin phos
+          python -B .github/release.py package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged
+        with:
+          name: phos-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
 
   gate:
     name: Gate
-    needs: verify
+    needs: [plan, verify]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -88,10 +138,17 @@ jobs:
       - name: Require verification of the current ready revision
         env:
           DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
           VERIFY_RESULT: ${{ needs.verify.result }}
         run: |
           if [[ "$DRAFT" == true ]]; then
             echo "Draft pull request. Mark it Ready for review to run verification."
             exit 1
           fi
-          test "$VERIFY_RESULT" = success
+          test "$PLAN_RESULT" = success
+          if [[ "$MODE" == docs ]]; then
+            test "$VERIFY_RESULT" = skipped
+          else
+            test "$VERIFY_RESULT" = success
+          fi

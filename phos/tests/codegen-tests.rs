@@ -205,7 +205,7 @@ fn migrated_native_interop_links_only_the_imported_stdlib_package() {
     p.write("main.phos", &format!("import math:numbers as math\n{main}"));
     p.write(
         "lib/math/numbers/__init__.phos",
-        "from .operations import clamp, fast_sum\n",
+        "from .operations include clamp, fast_sum\n",
     );
     p.write(
         "lib/math/numbers/operations.phos",
