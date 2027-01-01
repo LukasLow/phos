@@ -1,8 +1,11 @@
+import contextlib
+import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-import measure
+from benchmarks.compiler import graph_matrix, import_cost, measure
 
 
 class MeasurementTests(unittest.TestCase):
@@ -69,6 +72,22 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(summary["invalid_samples"], 1)
         self.assertEqual(summary["median_ns"], 200)
         self.assertIsNone(measure.summarize([row])[0]["median_ns"])
+
+    def test_relocated_report_guard_still_uses_repository_root(self):
+        root = measure.CHECKOUT_ROOT
+        self.assertTrue((root / "phos" / "Cargo.toml").is_file())
+        self.assertTrue((root / "AGENTS.md").is_file())
+        with tempfile.TemporaryDirectory(dir=root) as local, tempfile.TemporaryDirectory() as external:
+            for harness in (graph_matrix, import_cost):
+                inside = Path(local) / "report.json"
+                outside = Path(external) / "report.json"
+                args = ["--phos", str(Path(sys.executable).resolve()), "--report"]
+                error = io.StringIO()
+                with contextlib.redirect_stderr(error), self.assertRaises(SystemExit):
+                    harness.arguments(args + [str(inside)])
+                self.assertIn("report must be outside the checkout", error.getvalue())
+                self.assertEqual(harness.arguments(args + [str(outside)]).report, outside)
+                self.assertFalse(inside.exists() or outside.exists())
 
     def test_report_does_not_overwrite(self):
         with tempfile.TemporaryDirectory() as directory:

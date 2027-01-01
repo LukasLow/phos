@@ -219,7 +219,7 @@ def arguments(argv=None):
     parser.add_argument("--repeat", type=int, choices=range(1, 4), default=1)
     parser.add_argument("--timeout", type=int, choices=range(1, 121), default=60)
     options = parser.parse_args(argv)
-    if options.report.parent.resolve().is_relative_to(Path(__file__).resolve().parents[2]):
+    if options.report.parent.resolve().is_relative_to(measure.CHECKOUT_ROOT):
         parser.error("report must be outside the checkout")
     return options
 

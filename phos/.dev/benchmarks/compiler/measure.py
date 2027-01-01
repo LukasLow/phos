@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+# This package lives within phos/.dev/benchmarks/compiler in the checkout.
+CHECKOUT_ROOT = Path(__file__).resolve().parents[4]
 MAX_OUTPUT = 256 * 1024
 COMPILER_TIMING_SCOPE = ("direct process wall time with --timings; current Phos runs "
                          "fingerprinting and Rust codegen serially in this mode")

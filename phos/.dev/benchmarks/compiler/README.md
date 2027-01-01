@@ -8,7 +8,7 @@ toolchain. It installs nothing and does not change CI or package libraries.
 From the repository root, choose an unused report path outside the checkout:
 
 ```sh
-python3 -B benchmarks/compiler/measure.py \
+PYTHONPATH="$PWD/phos/.dev" python3 -B -m benchmarks.compiler.measure \
     --phos "$PWD/phos/target/debug/phos" \
     --report /tmp/phos-compiler-measurement.json \
     --repeat 1 --profile both --command all
@@ -50,7 +50,7 @@ commit. Timing results vary with hardware, load, and toolchain.
 Run unit checks without compiling:
 
 ```sh
-python3 -B -m unittest discover -s benchmarks/compiler -p 'test_*.py'
+PYTHONPATH="$PWD/phos/.dev" python3 -B -m unittest discover -s phos/.dev/benchmarks/compiler -p 'test_*.py'
 ```
 
 Further experiments can extend the fixture with large generated source sets,
@@ -68,7 +68,7 @@ program execution reported independently), see [local runtime measurements](../r
 Run this separate opt-in matrix (the phase/edit harness above is unchanged):
 
 ```sh
-python3 -B -m benchmarks.compiler.import_cost \
+PYTHONPATH="$PWD/phos/.dev" python3 -B -m benchmarks.compiler.import_cost \
     --phos "$PWD/phos/target/debug/phos" \
     --report /tmp/phos-import-cost.json \
     --repeat 2 --profile both --timeout 60
@@ -83,7 +83,7 @@ Every measured `check` must report successful checking of the expected module co
 A third opt-in harness covers generated source scales, different local import graph shapes and controlled source edits. It uses only deterministic ordinary Phos source:
 
 ```sh
-python3 -B -m benchmarks.compiler.graph_matrix \
+PYTHONPATH="$PWD/phos/.dev" python3 -B -m benchmarks.compiler.graph_matrix \
     --phos "$PWD/phos/target/debug/phos" \
     --report /tmp/phos-graph-matrix.json \
     --case all --lines 1000 --graph-size 4 --profile both --command all

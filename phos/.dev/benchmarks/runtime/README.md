@@ -7,7 +7,7 @@ nothing. From the repository root, choose an unused report path outside the
 checkout:
 
 ```sh
-python3 -B -m benchmarks.runtime.measure \
+PYTHONPATH="$PWD/phos/.dev" python3 -B -m benchmarks.runtime.measure \
     --phos "$PWD/phos/target/debug/phos" \
     --report /tmp/phos-runtime-measurement.json \
     --repeat 1 --profile both --timeout 60
@@ -78,5 +78,5 @@ local toolchain. No CI or automatic execution is added.
 Run deterministic fixture and report validity unit checks without compiling:
 
 ```sh
-python3 -B -m unittest discover -s benchmarks/runtime -p 'test_*.py'
+PYTHONPATH="$PWD/phos/.dev" python3 -B -m unittest discover -s phos/.dev/benchmarks/runtime -p 'test_*.py'
 ```
