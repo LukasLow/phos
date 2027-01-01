@@ -109,6 +109,21 @@ fn import_target(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -> 
     }
 }
 
+fn resolve_symbols(
+    prog: &crate::ast::Program,
+    std_names: &HashSet<String>,
+) -> Vec<ResolvedFromImport> {
+    prog.from_imports
+        .iter()
+        .map(|fimp| ResolvedFromImport {
+            target: import_target(&fimp.path, std_names),
+            exported: fimp.exported,
+            symbols: fimp.symbols.clone(),
+            span: fimp.span,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct Graph {
     active: Vec<String>,
@@ -188,6 +203,7 @@ fn build(
 
     let flags = library_flags(ctx);
     let mut hash_buf: Vec<Vec<u8>> = vec![
+        b"explicit-exports-v1".to_vec(),
         flags.join(" ").into_bytes(),
         rustc_version.as_bytes().to_vec(),
         runtime.hash.as_bytes().to_vec(),
@@ -241,22 +257,13 @@ fn build(
     let mut sibling_apis = HashMap::new();
     let mut sibling_types = HashMap::new();
     let mut all_apis: HashMap<ResolvedTarget, ModuleApi> = HashMap::new();
-    for sub_name in &sub_order {
-        let sub_path = crate::source::named(&pkg_dir, sub_name)
-            .map_err(CompileError::Frontend)?
-            .ok_or_else(|| CompileError::Frontend(format!("Stdlib-Modul {sub_name} fehlt")))?;
-        let sub_src = fs::read_to_string(&sub_path).map_err(|e| {
-            CompileError::Io(format!("Konnte `{}` nicht lesen: {e}", sub_path.display()))
-        })?;
-        hash_buf.push(sub_name.as_bytes().to_vec());
-        hash_buf.push(sub_src.as_bytes().to_vec());
-
-        let sub_display = sub_path.display().to_string();
-        let mut prog =
-            crate::templ::compile(&sub_path, &sub_src).map_err(CompileError::Frontend)?;
-        crate::comptime::evaluate_program(&mut prog, ctx, &sub_display)
-            .map_err(|e| CompileError::Frontend(e.render(&sub_src)))?;
-        let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&sub_src));
+    // Entry and submodules share the dependency graph, cycle check and cache key.
+    let mut load_imports = |prog: &crate::ast::Program,
+                            display: &str,
+                            source: &str,
+                            hash_buf: &mut Vec<Vec<u8>>,
+                            all_apis: &mut HashMap<ResolvedTarget, ModuleApi>|
+     -> Result<(), CompileError> {
         for path in prog
             .imports
             .iter()
@@ -311,8 +318,27 @@ fn build(
             .from_imports
             .iter()
             .map(|imp| all_apis.get(&import_target(&imp.path, &std_names)));
-        crate::checker::check_with_imports(&prog, &sub_display, modules, from_apis)
-            .map_err(error)?;
+        crate::checker::check_with_imports(prog, display, modules, from_apis)
+            .map_err(|e| CompileError::Frontend(e.render(source)))?;
+        Ok(())
+    };
+    for sub_name in &sub_order {
+        let sub_path = crate::source::named(&pkg_dir, sub_name)
+            .map_err(CompileError::Frontend)?
+            .ok_or_else(|| CompileError::Frontend(format!("Stdlib-Modul {sub_name} fehlt")))?;
+        let sub_src = fs::read_to_string(&sub_path).map_err(|e| {
+            CompileError::Io(format!("Konnte `{}` nicht lesen: {e}", sub_path.display()))
+        })?;
+        hash_buf.push(sub_name.as_bytes().to_vec());
+        hash_buf.push(sub_src.as_bytes().to_vec());
+
+        let sub_display = sub_path.display().to_string();
+        let mut prog =
+            crate::templ::compile(&sub_path, &sub_src).map_err(CompileError::Frontend)?;
+        crate::comptime::evaluate_program(&mut prog, ctx, &sub_display)
+            .map_err(|e| CompileError::Frontend(e.render(&sub_src)))?;
+        let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&sub_src));
+        load_imports(&prog, &sub_display, &sub_src, &mut hash_buf, &mut all_apis)?;
         crate::concurrency_check::check(&prog, &sub_display).map_err(error)?;
         let checked = check_module(sub_name, &prog, &sub_display, &sibling_types, &std_names)
             .map_err(error)?;
@@ -328,21 +354,44 @@ fn build(
         validate_program(&prog, &sub_display, &sibling_apis).map_err(error)?;
         crate::requirements::analyze(&mut prog, &sibling_apis, &sub_display).map_err(error)?;
         check_program(&prog, &sub_display, &sibling_apis).map_err(error)?;
-        let mut api = ModuleApi::from_program_with_deps(
-            &prog,
-            &sibling_apis,
-            &checked.type_info,
-            &sibling_types,
-        );
+        let mut api =
+            ModuleApi::exported_with_deps(&prog, &sibling_apis, &checked.type_info, &sibling_types);
         api.units = crate::units::lower(&mut prog, &sibling_apis, &sub_display)
             .map_err(error)?
             .units;
         sibling_apis.insert(sub_name.clone(), api.clone());
-        sibling_types.insert(sub_name.clone(), checked.type_info);
+        sibling_types.insert(sub_name.clone(), api.type_info.clone());
         all_apis.insert(ResolvedTarget::Local(sub_name.clone()), api);
         sub_progs.push((sub_name.clone(), sub_display, sub_src, prog));
     }
 
+    load_imports(
+        &init_prog,
+        &init_display,
+        &init_src,
+        &mut hash_buf,
+        &mut all_apis,
+    )?;
+    let mut entry_imports = ResolvedImports {
+        from_imports: resolve_symbols(&init_prog, &std_names),
+        ..Default::default()
+    };
+    for imp in &init_prog.imports {
+        let target = import_target(&imp.path, &std_names);
+        if let ResolvedTarget::Std(dep) = &target {
+            let built = &graph.packages[dep];
+            let alias = imp.local_name().to_owned();
+            sibling_apis.insert(alias.clone(), built.api.clone());
+            sibling_types.insert(alias, built.type_info.clone());
+        }
+        if !matches!(target, ResolvedTarget::Local(_)) {
+            entry_imports.modules.push(ResolvedModuleImport {
+                local_name: imp.local_name().to_owned(),
+                target,
+                span: imp.span,
+            });
+        }
+    }
     let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&init_src));
     let checked = check_module(
         pkg_name,
@@ -361,18 +410,18 @@ fn build(
             .map(|(name, _, _, program)| (name.as_str(), program)),
     )
     .map_err(error)?;
-    let mut pkg_type_info = checked.type_info;
     crate::requirements::analyze(&mut init_prog, &sibling_apis, &init_display).map_err(error)?;
-    let mut pkg_api = ModuleApi::from_program_with_deps(
+    let mut pkg_api = ModuleApi::exported_with_deps(
         &init_prog,
         &sibling_apis,
-        &pkg_type_info,
+        &checked.type_info,
         &sibling_types,
     );
+    let mut pkg_type_info = pkg_api.type_info.clone();
     pkg_api.units = crate::units::lower(&mut init_prog, &sibling_apis, &init_display)
         .map_err(error)?
         .units;
-    for fimp in &init_prog.from_imports {
+    for fimp in init_prog.from_imports.iter().filter(|i| i.exported) {
         let sub_name = fimp.path.last_segment();
         if let Some(sub_api) = all_apis.get(&ResolvedTarget::Local(sub_name.to_string())) {
             for sym in &fimp.symbols {
@@ -436,13 +485,13 @@ fn build(
     crate_rs.push_str("extern crate phos_runtime;\n\n");
 
     let mut combined_c = CUnit::default();
-    if !init_prog.items.is_empty() {
+    if !init_prog.items.is_empty() || !entry_imports.from_imports.is_empty() {
         let cg = generate_with_context(
             pkg_name,
             &init_prog,
             (&init_display, &init_src),
             "<std_pkg>",
-            &ResolvedImports::default(),
+            &entry_imports,
             &all_apis,
             EmitKind::StdRoot,
         )
@@ -451,21 +500,16 @@ fn build(
         crate_rs.push_str(&cg.rust_source);
     }
     for (sub_name, sub_display, sub_src, prog) in &sub_progs {
-        let mut resolved = ResolvedImports::default();
+        let mut resolved = ResolvedImports {
+            from_imports: resolve_symbols(prog, &std_names),
+            ..Default::default()
+        };
         for imp in &prog.imports {
             let target = import_target(&imp.path, &std_names);
             resolved.modules.push(ResolvedModuleImport {
                 local_name: imp.local_name().to_string(),
                 target,
                 span: imp.span,
-            });
-        }
-        for fimp in &prog.from_imports {
-            let target = import_target(&fimp.path, &std_names);
-            resolved.from_imports.push(ResolvedFromImport {
-                target,
-                symbols: fimp.symbols.clone(),
-                span: fimp.span,
             });
         }
 
@@ -489,17 +533,6 @@ fn build(
         }
         crate_rs.push_str("}\n");
     }
-    for fimp in &init_prog.from_imports {
-        let sub_name = fimp.path.last_segment();
-        for sym in &fimp.symbols {
-            if let Some(alias) = &sym.alias {
-                crate_rs.push_str(&format!("pub use {sub_name}::{} as {alias};\n", sym.name));
-            } else {
-                crate_rs.push_str(&format!("pub use {sub_name}::{};\n", sym.name));
-            }
-        }
-    }
-
     let c_lib = if !combined_c.is_empty() {
         compile_c_unit(
             &combined_c,

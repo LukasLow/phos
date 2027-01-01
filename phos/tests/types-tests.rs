@@ -459,7 +459,7 @@ def Button.aaa(self) -> Str:
 "#;
 
     let lib1 = r#"
-from .lib2 import Button
+from .lib2 include Button
 
 def Button.bbb(self) -> Str:
     return "bbb:" + self.label
