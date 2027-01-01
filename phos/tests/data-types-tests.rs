@@ -562,3 +562,25 @@ def main():
         p.rejects(&source, "Indexgrenze");
     }
 }
+
+#[test]
+fn literal_string_length_folds_unicode_scalars_as_int() {
+    let p = Project::new();
+    let source = r#"def exact(count I64) -> I64:
+    return count
+
+def main():
+    print(len(""), len("é"), len("é"), len("👩‍💻"))
+    print(len("A\nB"), len("\t"), exact(len("length-only-🌌")))
+    word := "Mira"
+    print(len(word), len(f"{word}"), len([1, 2]))
+"#;
+    p.both(source, "0 1 2 3\n3 1 13\n4 4 2\n");
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("13i64"));
+        assert!(!rust.contains("String::from(\"length-only-🌌\")"));
+        assert!(rust.contains("String::from(\"Mira\")"));
+        assert!(rust.contains("len(&word)"));
+    }
+}
