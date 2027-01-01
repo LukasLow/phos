@@ -45,7 +45,7 @@ pub(crate) fn with_workers(program: &Program, workers: usize) -> ModuleFingerpri
         }
     }
     for imp in &program.imports {
-        head_acc.push_str("import:");
+        head_acc.push_str(if imp.exported { "include:" } else { "import:" });
         head_acc.push_str(&imp.path.display_str());
         if let Some(alias) = &imp.alias {
             head_acc.push_str(" as ");
@@ -54,7 +54,11 @@ pub(crate) fn with_workers(program: &Program, workers: usize) -> ModuleFingerpri
         head_acc.push('\n');
     }
     for fimp in &program.from_imports {
-        head_acc.push_str("from:");
+        head_acc.push_str(if fimp.exported {
+            "from-include:"
+        } else {
+            "from-import:"
+        });
         head_acc.push_str(&fimp.path.display_str());
         head_acc.push(':');
         for sym in &fimp.symbols {
@@ -732,11 +736,15 @@ fn canonical_top_comptime(cif: &TopComptimeIf) -> String {
 }
 
 fn canonical_top_block(b: &TopBlock) -> String {
-    let imps: Vec<String> = b.imports.iter().map(|i| i.path.display_str()).collect();
+    let imps: Vec<String> = b
+        .imports
+        .iter()
+        .map(|i| format!("{}:{}", i.exported, i.path.display_str()))
+        .collect();
     let reex: Vec<String> = b
         .from_imports
         .iter()
-        .map(|r| r.path.display_str())
+        .map(|r| format!("{}:{}", r.exported, r.path.display_str()))
         .collect();
     let cifs: Vec<String> = b.comptime_ifs.iter().map(canonical_top_comptime).collect();
     format!(

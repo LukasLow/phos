@@ -279,7 +279,7 @@ fn stdlib_aliases_and_unimported_files() {
     fs::create_dir(tree.0.join(".git")).unwrap();
     tree.write(
         "stdlib/web/net/__init__.phos",
-        "from .types import Raw as Socket, State as Status # public",
+        "from .types include Raw as Socket, State as Status # public",
     );
     tree.write(
         "stdlib/web/net/types.phos",

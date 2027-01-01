@@ -3,8 +3,10 @@ mod git;
 mod lock;
 mod manifest;
 mod request;
+pub(crate) mod store;
 mod vendor;
 mod version;
+
 use crate::{
     cache::hash_hex,
     manifest::{PackageManifest, parse_manifest},
@@ -50,15 +52,27 @@ pub(crate) fn package_entry(target: &Path) -> Result<(PathBuf, PathBuf)> {
     Ok((root, entry))
 }
 
+#[derive(Clone, Eq, PartialEq)]
+struct GitOrigin {
+    spec: String,
+    commit: String,
+}
+
 #[derive(Clone)]
 pub(crate) struct Package {
     pub manifest: PackageManifest,
     pub entry: PathBuf,
     pub prefix: String,
+    lease: Option<std::sync::Arc<fs::File>>,
     boundary: Option<PathBuf>,
+    git_origin: Option<GitOrigin>,
     pub(crate) manifestless_file: bool,
 }
 impl Package {
+    pub(crate) fn logical_git_context(&self) -> Option<&str> {
+        self.git_origin.as_ref().map(|_| self.prefix.as_str())
+    }
+
     fn local(manifest: PackageManifest) -> Self {
         let entry = manifest.root_dir.join(crate::source::INIT_FILE);
 
@@ -66,11 +80,18 @@ impl Package {
             manifest,
             entry,
             prefix: String::new(),
+            lease: None,
             boundary: None,
+            git_origin: None,
             manifestless_file: false,
         }
     }
-    fn load(target: PathBuf, boundary: Option<PathBuf>, identity: &str) -> Result<Self> {
+    fn load(
+        target: PathBuf,
+        boundary: Option<PathBuf>,
+        identity: &str,
+        git_origin: Option<GitOrigin>,
+    ) -> Result<Self> {
         let target = target.canonicalize()?;
         if boundary.as_ref().is_some_and(|b| !target.starts_with(b)) {
             return Err("Paketpfad verlässt das Repository".into());
@@ -104,31 +125,31 @@ impl Package {
         } else {
             return Err("Lokale path-Abhängigkeit ohne phos.toml".into());
         };
-        // The requested source survives HTTPS redirects. Neither the physical
-        // mirror nor identical source text can merge separate package IDs.
-        let location = if identity == "path" {
-            entry.as_os_str()
-        } else {
-            boundary
-                .as_ref()
-                .and_then(|b| {
-                    if b.ends_with("source") {
-                        b.parent()?.file_name()
-                    } else {
-                        b.file_name()
-                    }
-                })
-                .ok_or("Commit fehlt")?
+        // Logical Git identity is independent of the physical checkout. A
+        // relative path child remains scoped to its exact parent package origin.
+        let identity_hash = match (identity, &git_origin) {
+            ("path", None) => hash_hex(&[b"path", entry.as_os_str().as_encoded_bytes()]),
+            ("path", Some(origin)) => {
+                let root = boundary.as_ref().ok_or("Repository fehlt")?;
+                let relative = entry.strip_prefix(root)?;
+                hash_hex(&[
+                    b"git-path-v1",
+                    origin.spec.as_bytes(),
+                    origin.commit.as_bytes(),
+                    relative.as_os_str().as_encoded_bytes(),
+                ])
+            }
+            (_, Some(origin)) => hash_hex(&[origin.spec.as_bytes(), origin.commit.as_bytes()]),
+            (_, None) => return Err("Commit fehlt".into()),
         };
-        let prefix = format!(
-            "dep_{}_",
-            hash_hex(&[identity.as_bytes(), location.as_encoded_bytes()])
-        );
+        let prefix = format!("dep_{identity_hash}_");
         Ok(Self {
             manifest,
             entry,
             prefix,
+            lease: None,
             boundary,
+            git_origin,
             manifestless_file: false,
         })
     }
@@ -174,13 +195,14 @@ impl Graph {
     }
 }
 
+type Downloads = BTreeMap<Request, (String, Package)>;
 struct Resolver<'a> {
     cache: &'a Path,
     lock: Lock,
     offline: bool,
     locked: bool,
     vendored: Option<PathBuf>,
-    downloads: BTreeMap<String, (String, Package)>,
+    downloads: Downloads,
 }
 impl<'a> Resolver<'a> {
     fn new(cache: &'a Path, lock: Lock) -> Self {
@@ -210,28 +232,59 @@ impl<'a> Resolver<'a> {
         Ok(req)
     }
     fn fetch(&mut self, r: &Request) -> Result<Package> {
-        let spec = r.to_string();
-        if let Some((_, pkg)) = self.downloads.get(&spec) {
+        let key = r.clone();
+        if let Some((_, pkg)) = self.downloads.get(&key) {
             return Ok(pkg.clone());
         }
-        let pin = self.lock.pins.get(&r.key()).map(|p| p.1.as_str());
-        let (sha, repo) = if let Some(root) = &self.vendored {
+        let (sha, pkg) = self.load_snapshot(r, None)?;
+        self.downloads.insert(key, (sha, pkg.clone()));
+        Ok(pkg)
+    }
+
+    fn load_snapshot(&self, r: &Request, program: Option<&[String]>) -> Result<(String, Package)> {
+        let spec = r.to_string();
+        let pin = {
+            if git::valid_sha(&r.version) {
+                Some(r.version.as_str())
+            } else {
+                self.lock.pins.get(&r.key()).map(|p| p.1.as_str())
+            }
+        };
+        let store::Snapshot {
+            sha,
+            tree: repo,
+            lease,
+        } = if let Some(root) = &self.vendored {
             let sha = pin.ok_or("Commit fehlt in phos.lock")?;
             let path = vendor::snapshot(root, r, sha).map_err(|e| {
                 format!("vendor für {r}: {e}. Prüfe phos.lock und führe phos mod vendor aus.")
             })?;
-            (sha.to_owned(), path)
+            store::Snapshot {
+                sha: sha.to_owned(),
+                tree: path,
+                lease: None,
+            }
         } else {
-            git::snapshot(self.cache, &r.id, &r.version, pin, self.offline)?
+            git::snapshot(self.cache, r, pin, self.offline)?
         };
-        let path = manifest::mapping(
-            &fs::read_to_string(repo.join("phos.mod.toml"))
-                .map_err(|e| format!("{spec}: phos.mod.toml: {e}"))?,
-            r.name(),
-        )?;
-        let pkg = Package::load(repo.join(path), Some(repo), &spec)?;
-        self.downloads.insert(spec, (sha, pkg.clone()));
-        Ok(pkg)
+        let mut target = if let Some((_, name)) = r.id.split_once('#') {
+            repo.join(manifest::mapping(
+                &fs::read_to_string(repo.join("phos.mod.toml"))?,
+                name,
+            )?)
+        } else {
+            repo.clone()
+        };
+        if let Some(path) = program {
+            target = program_entry(&target, path)?;
+        }
+        let origin = GitOrigin {
+            spec: spec.clone(),
+            commit: sha.clone(),
+        };
+        let mut pkg = Package::load(target, Some(repo), &spec, Some(origin))?;
+        pkg.lease = lease;
+        Ok((sha, pkg))
     }
     // Rebuild edges after promotions so dependencies of superseded versions disappear.
     fn resolve(&mut self, root: Package, source: &str) -> Result<Graph> {
@@ -266,10 +319,18 @@ impl<'a> Resolver<'a> {
                             {
                                 return Err("path-Abhängigkeit verlässt das Repository".into());
                             }
-                            if path == root.manifest.root_dir {
+                            if path == root.manifest.root_dir && owner.git_origin == root.git_origin
+                            {
                                 root.clone()
                             } else {
-                                Package::load(path, owner.boundary.clone(), "path")?
+                                let mut child = Package::load(
+                                    path,
+                                    owner.boundary.clone(),
+                                    "path",
+                                    owner.git_origin.clone(),
+                                )?;
+                                child.lease = owner.lease.clone();
+                                child
                             }
                         }
                         Dependency::Git(req) => {
@@ -307,12 +368,14 @@ impl<'a> Resolver<'a> {
                 }
             }
             if selected == requested {
-                for (spec, (sha, _)) in &self.downloads {
-                    let r = Request::parse(spec)?;
+                if !self.locked {
+                    self.lock.prune_unused_commits(&selected);
+                }
+                for (r, (sha, _)) in &self.downloads {
                     if selected.get(&r.key()) == Some(&r.version)
                         && !self.lock.pins.contains_key(&r.key())
                     {
-                        self.lock.append(spec, sha)
+                        self.lock.append(&r.to_string(), sha)
                     }
                 }
                 return Ok(Graph { root, edges });
@@ -339,13 +402,16 @@ pub fn get(manifest: PackageManifest, cache: &Path, spec: &str) -> Result<String
     {
         return add_path(manifest, cache, path);
     }
-    let req = Request::from_cli(spec)?;
+    let req = Request::from_cli(cache, spec)?;
     let alias = req.name().to_owned();
+    if alias == manifest.name {
+        return Err(format!("Paketname {alias} kollidiert mit dem eigenen Projekt").into());
+    }
     select_dependency(manifest, cache, &alias, Some(req))
 }
 
 fn add_path(manifest: PackageManifest, cache: &Path, path: &Path) -> Result<String> {
-    let package = Package::load(path.to_owned(), None, "path")?;
+    let package = Package::load(path.to_owned(), None, "path", None)?;
     let alias = &package.manifest.name;
     let root = manifest.root_dir.canonicalize()?;
     if alias == &manifest.name || package.manifest.root_dir == root {
@@ -399,10 +465,7 @@ fn select_dependency(
     alias: &str,
     requested: Option<Request>,
 ) -> Result<String> {
-    let root = manifest.root_dir.clone();
-    let mut resolver = Resolver::new(cache, Lock::read(&root)?);
     let original = fs::read_to_string(&manifest.manifest_path)?;
-    let previous = resolver.lock.text.clone();
     let deps = manifest::dependencies(&original)?;
     let mut r = match requested {
         Some(req) => req,
@@ -410,6 +473,9 @@ fn select_dependency(
             let Some(Dependency::Git(old)) = deps.get(alias) else {
                 return Err(format!("Keine direkte Git-Abhängigkeit mit Alias {alias}").into());
             };
+            if git::valid_sha(&old.version) {
+                return Err("Commit-Pin mit phos mod get explizit ändern".into());
+            }
             let latest = git::latest(cache, &old.id)?;
             if !old.version.is_empty() && version::compare(&latest, &old.version).is_lt() {
                 return Err(format!("Kein neuerer stabiler Tag für {alias}").into());
@@ -424,30 +490,86 @@ fn select_dependency(
         r.version = git::latest(cache, &r.id)?
     }
     let text = manifest::insert(&original, alias, &r.to_string())?;
-    if let Some(Dependency::Git(old)) = deps.get(alias)
-        && old.id == r.id
-        && old.version != r.version
-    {
-        resolver.lock.unlock_for_update(&r);
-    }
-    resolver.resolve(Package::local(manifest), &text)?;
-    if original != text || previous != resolver.lock.text {
-        lock::publish(&root, &original, &previous, &text, &resolver.lock.text)?;
-    }
+    let unlock = matches!(deps.get(alias), Some(Dependency::Git(old)) if old.id == r.id && old.version != r.version);
+    publish_selection(manifest, cache, &original, &text, unlock.then_some(&r))?;
     Ok(r.to_string())
 }
+
+fn publish_selection(
+    manifest: PackageManifest,
+    cache: &Path,
+    original: &str,
+    text: &str,
+    unlock: Option<&Request>,
+) -> Result<()> {
+    let root = manifest.root_dir.clone();
+    let mut resolver = Resolver::new(cache, Lock::read(&root)?);
+    let previous = resolver.lock.text.clone();
+    if let Some(r) = unlock {
+        resolver.lock.unlock_for_update(r);
+    }
+    resolver.resolve(Package::local(manifest), text)?;
+    if original != text || previous != resolver.lock.text {
+        lock::publish(&root, original, &previous, text, &resolver.lock.text)?;
+    }
+    Ok(())
+}
+fn program_entry(root: &Path, path: &[String]) -> Result<PathBuf> {
+    if path.is_empty() {
+        if root.is_file() {
+            return Ok(root.to_owned());
+        }
+        if root.join("main.phos").is_file() {
+            return Ok(root.join("main.phos"));
+        }
+    }
+    crate::source::module_file(root, path, || {
+        format!("Mehrdeutiges Programm {}", path.join(":"))
+    })?
+    .ok_or_else(|| format!("Programm {} fehlt", path.join(":")).into())
+}
+
 pub fn external(cache: &Path, spec: &str) -> Result<(String, Graph)> {
+    program(cache, spec, None)
+}
+
+pub fn program(cache: &Path, spec: &str, bin: Option<&str>) -> Result<(String, Graph)> {
+    let modules: Vec<String> = bin
+        .into_iter()
+        .flat_map(|s| s.split(':'))
+        .map(str::to_owned)
+        .collect();
+    if (!modules.is_empty() && spec.contains('#'))
+        || modules.iter().any(|s| !crate::manifest::valid_name(s))
+    {
+        return Err("Ungültiger Programmpfad".into());
+    }
+    if spec == "." {
+        let manifest = crate::manifest::parse_manifest(Path::new("phos.toml"))?;
+        let name = modules
+            .last()
+            .cloned()
+            .unwrap_or_else(|| manifest.name.clone());
+        if !crate::manifest::valid_name(&name) {
+            return Err("Ungültiger Programmname".into());
+        }
+        let entry = program_entry(&manifest.root_dir, &modules)?;
+        let mut graph = local(manifest, cache, false)?;
+        graph.root.entry = entry;
+        return Ok((name, graph));
+    }
     let mut resolver = Resolver::new(cache, Lock::default());
-    let req = resolver.exact(Request::from_cli(spec)?)?;
-    let root = resolver.fetch(&req)?;
+    let req = resolver.exact(Request::from_cli(cache, spec)?)?;
+    let (_, root) = resolver.load_snapshot(&req, Some(&modules))?;
     resolver.lock = Lock::read(&root.manifest.root_dir)?;
     let source = if root.manifest.manifest_path.exists() {
         fs::read_to_string(&root.manifest.manifest_path)?
     } else {
         String::new()
     };
-    Ok((req.name().into(), resolver.resolve(root, &source)?))
+    let name = modules.last().cloned().unwrap_or_else(|| req.name().into());
+    Ok((name, resolver.resolve(root, &source)?))
 }
 
 mod inventory;
-pub use inventory::{list, offline_entries};
+pub use inventory::{OfflineEntry, list, offline_entries, offline_entries_with_identity};

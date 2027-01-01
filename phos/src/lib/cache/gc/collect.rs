@@ -273,6 +273,9 @@ impl<'a> Session<'a> {
                 return Ok(0);
             }
         }
+        if matches!(mode, Collection::Automatic(_)) {
+            crate::packages::store::collect(self.root, time);
+        }
         let mut removed = self.collect_stdlib(mode, time)?;
         for slot in fs::read_dir(&self.index)? {
             let slot = slot?;
