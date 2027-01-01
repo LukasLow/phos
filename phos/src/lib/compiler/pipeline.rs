@@ -278,7 +278,10 @@ impl Driver {
         require_main: bool,
     ) -> Result<(Artifact, BuildStats), CompileError> {
         let local_native_prod = ctx.profile == "prod"
-            && self.external.is_none()
+            && self
+                .external
+                .as_ref()
+                .is_none_or(|graph| graph.root.logical_git_context().is_none())
             && ctx.os == BuildContext::host_os()
             && ctx.arch == BuildContext::host_arch();
         if ctx.lto.is_some() && !local_native_prod {

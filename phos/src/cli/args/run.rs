@@ -23,14 +23,15 @@ Abhängigkeiten im Quelltext erfordern ein Manifest. Phos erzeugt dafür
 kein Hilfsmanifest. Gleichnamige Skripte in verschiedenen Ordnern haben
 eigene Cacheeinträge.
 
-Für lokale Prod-Programme gilt ThinLTO wie bei phos build. Externe Quellen
-akzeptieren keine --lto-Option. Sie können nativen Code ausführen. Verwende
+Für lokale Prod-Programme, auch . mit --bin, gilt ThinLTO wie bei phos build.
+Git-Quellen akzeptieren keine --lto-Option. Sie können nativen Code ausführen. Verwende
 nur vertrauenswürdige Pakete. Zur Quellangabe siehe phos skill packages."##;
 
 pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError> {
     let target = Target::parse("run", args)?;
+    let local_bin = target.bin.is_some() && target.path == std::path::Path::new(".");
     let artifact = if !target.file
-        && ((target.bin.is_some() && target.path == std::path::Path::new("."))
+        && (local_bin
             || target.path.to_string_lossy().contains('#')
             || (!target.path.exists()
                 && target
@@ -45,7 +46,7 @@ pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError
                     })))
         && !(phos::source::is_source(target.path) && target.path.is_file())
     {
-        if target.lto.is_some() {
+        if !local_bin && target.lto.is_some() {
             return Err(CompileError::Frontend(
                 "--lto unterstützt nur lokale Prod-Programmziele.\n".into(),
             ));
@@ -54,9 +55,16 @@ pub fn run(args: &[String], forward: &[String]) -> Result<ExitCode, CompileError
         let (_, graph) =
             phos::packages::program(&cache, &target.path.to_string_lossy(), target.bin)
                 .map_err(|e| CompileError::Frontend(format!("Fehler: {e}\n")))?;
-        let ctx = BuildContext::for_host(target.profile.or(graph.profile()).unwrap_or("dev"));
+        let mut ctx = BuildContext::for_host(target.profile.or(graph.profile()).unwrap_or("dev"));
+        ctx.lto = target.lto;
         let entry = graph.entry().to_owned();
-        Driver::with_cache_dir(cache)?.leased_executable(&entry, Some(graph), &ctx, None)?
+        let driver = Driver::with_cache_dir(cache)?;
+        let driver = if local_bin {
+            driver.with_default_prod_lto(NativeLto::Thin)
+        } else {
+            driver
+        };
+        driver.leased_executable(&entry, Some(graph), &ctx, None)?
     } else {
         if target.bin.is_some() {
             return Err(CompileError::Frontend(

@@ -437,3 +437,72 @@ fn runtime_and_stdlib_follow_profile_and_reuse_matching_artifacts() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn local_selected_program_uses_normal_prod_lto_and_cache_identity() {
+    let p = Project::new("prod-bin-lto");
+    p.write(
+        "phos.toml",
+        "name = \"meinproj\"\ndefault_profile = \"prod\"\n",
+    );
+    p.write("__init__.phos", "");
+    p.write(
+        "cmd/client.phos",
+        "from fixture:io import IoErr\nimport build\n\ndef main():\n    print(IoErr.NotFound,build:PROFILE)\n",
+    );
+    let (log, logged_command) = logged_compiler(&p);
+    for (args, mode, cold) in [
+        (&["run", ".", "--bin", "cmd:client"][..], "thin", true),
+        (
+            &["run", ".", "--bin", "cmd:client", "--lto", "thin"],
+            "thin",
+            false,
+        ),
+        (&["run", "cmd/client.phos", "--lto", "thin"], "thin", false),
+        (
+            &["run", ".", "--bin", "cmd:client", "--lto", "off"],
+            "off",
+            true,
+        ),
+        (&["run", "cmd/client.phos", "--lto", "off"], "off", false),
+    ] {
+        let out = logged_command("cache").args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert_eq!(out.stdout, b"NotFound prod\n");
+        let commands = std::fs::read_to_string(&log).unwrap();
+        let link = commands
+            .lines()
+            .find(|line| line.contains("--crate-name meinproj"));
+        if cold {
+            let link = link.expect("cold local program must link with manifest name");
+            assert!(link.contains(&format!("-Clto={mode}")), "{link}");
+            assert_eq!(
+                link.contains("-Cembed-bitcode=yes"),
+                mode == "thin",
+                "{link}"
+            );
+        } else {
+            assert!(
+                link.is_none(),
+                "equivalent local target should reuse artifact: {commands}"
+            );
+        }
+    }
+
+    let dev = logged_command("cache")
+        .args([
+            "run",
+            ".",
+            "--bin",
+            "cmd:client",
+            "-p",
+            "dev",
+            "--lto",
+            "thin",
+        ])
+        .output()
+        .unwrap();
+    assert!(!dev.status.success(), "{dev:?}");
+    assert!(String::from_utf8_lossy(&dev.stderr).contains("--lto"));
+}

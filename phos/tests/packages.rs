@@ -1015,3 +1015,75 @@ fn repository_module_reexports_and_two_independent_programs() {
     assert_eq!(f.ok(&["run", "main.phos", "-p", "prod"]), "42\n");
     assert!(f.ok(&["mod", "graph", "main.phos"]).contains("net_http"));
 }
+
+#[test]
+fn repository_selected_programs_run_and_install_in_prod() {
+    // Fixture owns a fresh cache, Git source and PHOS_BIN.
+    let f = Fixture::new("pkg-bin-prod");
+    fs::remove_file(f.0.0.join("repo/phos.mod.toml")).unwrap();
+    f.write("phos.toml", "name='repo'\n");
+    f.write("__init__.phos", "include .libs:answers as shared\n");
+    f.write(
+        "libs/answers/__init__.phos",
+        "def value() -> Int:\n    return 42\n",
+    );
+    f.write(
+        "cmd/client.phos",
+        "import \"repo\":shared\n\ndef main():\n    print(shared:value())\n",
+    );
+    f.write(
+        "cmd/server/__init__.phos",
+        "import \"repo\":shared\n\ndef main():\n    print(shared:value()+1)\n",
+    );
+    let sha = f.tag("v1.0.0");
+    let source = format!("{SOURCE}@{sha}");
+    let local = f.0.0.join("repo");
+
+    for (name, expected) in [("client", "42\n"), ("server", "43\n")] {
+        let bin = format!("cmd:{name}");
+        let args = ["run", ".", "--bin", &bin, "-p", "prod"];
+        let out = f.call_at(&local, &args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert_eq!(out.stdout, expected.as_bytes());
+        let install = f.call_at(
+            &local,
+            &["mod", "install", ".", "--bin", &bin, "-p", "prod"],
+        );
+        assert!(install.status.success(), "{install:?}");
+    }
+    for (name, expected) in [("client", "42\n"), ("server", "43\n")] {
+        let output = Command::new(f.0.0.join("bin").join(name)).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+
+    // Verify that the Git graph keeps its distinct package identity and that
+    // both remote entries work under the same pinned snapshot.
+    for (name, expected) in [("client", "42\n"), ("server", "43\n")] {
+        let bin = format!("cmd:{name}");
+        assert_eq!(
+            f.ok(&["run", &source, "--bin", &bin, "-p", "prod"]),
+            expected
+        );
+        f.ok(&["mod", "install", &source, "--bin", &bin, "-p", "prod"]);
+    }
+    for (name, expected) in [("client", "42\n"), ("server", "43\n")] {
+        let output = Command::new(f.0.0.join("bin").join(name)).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+    for mode in ["off", "thin"] {
+        let rejected = f.call(&[
+            "run",
+            &source,
+            "--bin",
+            "cmd:client",
+            "-p",
+            "prod",
+            "--lto",
+            mode,
+        ]);
+        assert!(!rejected.status.success(), "{rejected:?}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("--lto"));
+    }
+}
