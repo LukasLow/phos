@@ -275,7 +275,7 @@ impl<'a> Parser<'a> {
         comptime_ifs: &mut Vec<TopComptimeIf>,
     ) -> Result<(), PhosError> {
         match &self.peek().kind {
-            TokenKind::Import => imports.extend(self.parse_import()?),
+            TokenKind::Import | TokenKind::Include => imports.extend(self.parse_import()?),
             TokenKind::From => from_imports.push(self.parse_from_import()?),
             TokenKind::Type if matches!(&self.peek_n(2).kind,TokenKind::Ident(s) if s=="unit") => {
                 items.push(Item::Unit(self.parse_unit()?))
