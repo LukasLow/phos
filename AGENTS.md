@@ -7,7 +7,9 @@ an Go und beim Sicherheitsmodell an Rust.
 
 - Eine Datei ist ein Modul. Der Einstieg eines Ordnermoduls heißt `__init__.phos`.
   Der Wechsel von `http.phos` zu `http/__init__.phos` erhält den Importpfad
-  und die öffentliche API. Beide Formen gleichzeitig sind mehrdeutig.
+  und die öffentliche API. Das gilt auch direkt unter `stdlib/` und bei
+  mehrteiligen Pfaden. Relative Importe in der verschobenen Datei beziehen
+  sich auf ihren neuen Ordner. Beide Formen gleichzeitig sind mehrdeutig.
 - Dateien im selben Ordner werden nie automatisch zusammengeführt.
   Nur eigene Definitionen und explizite Reexporte gehören zum Ordnermodul.
   Ein Ordner ohne `__init__.phos` stellt selbst keine API bereit.

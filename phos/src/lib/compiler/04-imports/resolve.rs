@@ -203,7 +203,7 @@ pub(super) fn resolve_module_path(
     }
 
     let name = path.segments.join("__");
-    if path.segments.len() > 1
+    if !path.segments.is_empty()
         && path.segments.iter().all(|s| !s.contains("__"))
         && std_names.contains(&name)
     {

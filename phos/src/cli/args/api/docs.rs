@@ -89,9 +89,8 @@ fn resolve(
         .then(|| phos::stdlib_loader::available_std_packages(&base));
     let locate = |parts: &[String]| {
         if let Some(packages) = &packages {
-            // A namespace alone has no API, even when it contains source files.
             let name = parts.join("__");
-            if parts.len() < 2
+            if parts.is_empty()
                 || parts.iter().any(|s| s.contains("__"))
                 || !packages.contains(&name)
             {

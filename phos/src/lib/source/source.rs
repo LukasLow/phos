@@ -12,18 +12,27 @@ pub fn is_init(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == INIT_FILE)
 }
 
-/// A single file directly inside a stdlib namespace defines its own module.
-/// Files inside an existing module stay private unless explicitly re-exported.
+/// Candidate ID before filtering out a folder module's implementation files.
 pub fn stdlib_file_id(relative: &Path) -> Option<String> {
-    if !is_source(relative) || relative.components().count() != 2 {
+    if !is_source(relative) {
         return None;
     }
-    let lib = relative.parent()?.file_name()?.to_str()?;
-    let name = relative.file_stem()?.to_str()?;
-    [lib, name]
+    let stem = if is_init(relative) {
+        relative.parent()?.to_owned()
+    } else {
+        relative.with_extension("")
+    };
+    let parts = stem
+        .iter()
+        .map(|part| part.to_str())
+        .collect::<Option<Vec<_>>>()?;
+    if parts.is_empty() {
+        return None;
+    }
+    parts
         .iter()
         .all(|s| crate::manifest::valid_name(s) && !s.contains("__"))
-        .then(|| format!("{lib}__{name}"))
+        .then(|| parts.join("__"))
 }
 
 pub(crate) fn init_file(dir: &Path) -> Option<PathBuf> {

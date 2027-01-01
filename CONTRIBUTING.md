@@ -125,8 +125,10 @@ The script lists the three newest open PRs across all namespaces whose
 Slots follow PR creation time and are recalculated on each run.
 This list does not block merges.
 
-A namespace such as `web:` has no API of its own. The final module path,
-for example `web:http`, is agreed during review.
+Agree on the public import path during review. A category in the plan does
+not add a prefix to the import. For example, use `import bit` for the
+module in `stdlib/bit/__init__.phos` and `import core:compute` for
+`stdlib/core/compute/__init__.phos`.
 
 Keep reference programs, benchmarks and verification data in the owning
 package's `.dev/` directory. Put local measurements in `.dev/results/`.

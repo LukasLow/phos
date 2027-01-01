@@ -30,13 +30,34 @@ pub struct BuiltStdPackage {
     pub type_info: ModuleTypeInfo,
 }
 
-/// The first component is a namespace. Only packages below it can export APIs.
-/// An intermediate directory with no __init__.phos can contain nested packages.
+/// Discovery is identical for a filesystem override and the embedded lint catalogue.
+pub(crate) fn package_ids<'a>(paths: impl Iterator<Item = &'a Path>) -> HashSet<String> {
+    let paths = paths.collect::<Vec<_>>();
+    let folders = paths
+        .iter()
+        .filter(|p| crate::source::is_init(p))
+        .filter_map(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .collect::<HashSet<_>>();
+    let mut packages = paths
+        .into_iter()
+        .filter(|path| {
+            crate::source::is_init(path)
+                || !path.parent().is_some_and(|parent| folders.contains(parent))
+        })
+        .filter_map(crate::source::stdlib_file_id)
+        .collect::<HashSet<_>>();
+    // Both names already identify built-ins, even with a custom PHOS_STDLIB.
+    packages.remove("core");
+    packages.remove("build");
+    packages
+}
+
 pub fn available_std_packages(dir: &Path) -> HashSet<String> {
     let _timing = crate::timings::span("filesystem-discovery");
-    let mut packages = HashSet::new();
-    let mut pending = vec![(dir.to_owned(), String::new())];
-    while let Some((folder, prefix)) = pending.pop() {
+    let mut files = Vec::new();
+    let mut pending = vec![dir.to_owned()];
+    while let Some(folder) = pending.pop() {
         let Ok(entries) = fs::read_dir(folder) else {
             continue;
         };
@@ -44,48 +65,28 @@ pub fn available_std_packages(dir: &Path) -> HashSet<String> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_file() {
-                if let Ok(rel) = entry.path().strip_prefix(dir)
-                    && let Some(id) = crate::source::stdlib_file_id(rel)
-                {
-                    packages.insert(id);
-                }
-                continue;
-            }
-            if !kind.is_dir() {
-                continue;
-            }
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if !crate::manifest::valid_name(&name) || name.contains("__") {
-                continue;
-            }
             let path = entry.path();
-            let id = if prefix.is_empty() {
-                name
-            } else {
-                format!("{prefix}__{name}")
-            };
-            if !prefix.is_empty() && crate::source::init_file(&path).is_some() {
-                packages.insert(id.clone());
+            if kind.is_file() && crate::source::is_source(&path) {
+                files.push(path);
+            } else if kind.is_dir()
+                && entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| crate::manifest::valid_name(name) && !name.contains("__"))
+            {
+                pending.push(path);
             }
-            pending.push((path, id));
         }
     }
-    packages
+    package_ids(files.iter().filter_map(|path| path.strip_prefix(dir).ok()))
 }
 
 pub fn package_source(root: &Path, id: &str) -> Result<PathBuf, String> {
     let stem = root.join(id.replace("__", "/"));
-    let file = if id.split("__").count() == 2 {
-        crate::source::select(&stem, true, || {
-            format!("Mehrdeutiges Stdlib-Modul {}", id.replace("__", ":"))
-        })?
-    } else {
-        crate::source::init_file(&stem)
-    };
-    file.ok_or_else(|| format!("Stdlib-Modul {} fehlt", id.replace("__", ":")))
+    crate::source::select(&stem, true, || {
+        format!("Mehrdeutiges Stdlib-Modul {}", id.replace("__", ":"))
+    })?
+    .ok_or_else(|| format!("Stdlib-Modul {} fehlt", id.replace("__", ":")))
 }
 
 fn is_builtin_core(path: &crate::ast::ModulePath, std_names: &HashSet<String>) -> bool {
@@ -186,9 +187,9 @@ fn build(
     ctx: &crate::comptime::BuildContext,
     graph: &mut Graph,
 ) -> Result<BuiltStdPackage, CompileError> {
-    if !pkg_name.contains("__") || !pkg_name.split("__").all(crate::manifest::valid_name) {
+    if !pkg_name.split("__").all(crate::manifest::valid_name) {
         return Err(CompileError::Frontend(format!(
-            "Stdlib-Modul unterhalb eines Namensraums erwartet: {pkg_name}"
+            "Ungültiger Stdlib-Modulname: {pkg_name}"
         )));
     }
     graph.active.push(pkg_name.to_owned());
@@ -239,6 +240,9 @@ fn build(
         .map_err(|e| CompileError::Frontend(e.render(&init_src)))?;
     let mut sub_order: Vec<String> = Vec::new();
     for fimp in &init_prog.from_imports {
+        if fimp.path.is_bare() {
+            continue;
+        }
         if fimp.path.relative_dots != 1 || fimp.path.segments.len() != 1 {
             return Err(CompileError::Frontend(format!(
                 "Stdlib-Reexport muss ein direktes relatives Modul benennen: {}",
@@ -629,11 +633,10 @@ fn build(
 }
 
 #[test]
-fn namespace_is_not_an_importable_std_package() {
+fn namespace_without_entry_is_not_an_importable_std_package() {
     let root = std::env::temp_dir().join(format!("phos-namespace-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     fs::create_dir_all(root.join("web/http")).unwrap();
-    fs::write(root.join("web/__init__.phos"), "").unwrap();
     fs::write(root.join("web/http/__init__.phos"), "").unwrap();
     let names = available_std_packages(&root);
     fs::remove_dir_all(&root).unwrap();

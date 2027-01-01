@@ -142,8 +142,7 @@ pub(crate) fn check_with_imports<'a>(
     let _timing = crate::timings::span("type-analysis");
     let mut checker = Checker::new(file);
     for (imp, api) in program.imports.iter().zip(modules) {
-        if imp.path.segments.len() > 1
-            && imp.path.is_bare()
+        if imp.path.is_bare()
             && let Some(api) = api
         {
             checker
@@ -172,11 +171,7 @@ pub(crate) fn module_dots(
     // Source-only lint cannot enumerate implicit unit types provided by
     // subpackages. Preserve potential scale accesses, even when a regular
     // module alias must first be renamed to resolve a conflict.
-    if program
-        .imports
-        .iter()
-        .any(|i| i.path.segments.len() > 1 && i.path.is_bare())
-    {
+    if program.imports.iter().any(|i| i.path.is_bare()) {
         checker.type_names.extend(
             program
                 .imports

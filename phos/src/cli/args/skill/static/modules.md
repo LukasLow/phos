@@ -99,10 +99,11 @@ Ein Name ohne führenden Punkt oder Anführungszeichen bezeichnet ein eingebaute
 Modul wie `build` oder einen Pfad der Standardbibliothek.
 Die verfügbaren Module zeigt `phos api search --source stdlib --kind module`.
 
-Die erste Ebene der Standardbibliothek dient nur der Gruppierung. Beim
-geplanten Pfad `web:http` ist `web` der Namensraum und `http` das Modul.
-Nur das Modul kann APIs exportieren. Für eine lokale Datei `math.phos`
-schreibst du `import .math`. Zwei Punkte wie in `..common` gehen einen Ordner höher.
+Ein Stdlib-Modul kann direkt unter `stdlib/` oder in einer Gruppe liegen.
+`import bit` lädt `bit.phos` oder `bit/__init__.phos`. Ein mehrteiliger
+Pfad wie `import core:compute` bindet `compute`. Für eine lokale Datei
+`bit.phos` schreibst du `import .bit`. Zwei Punkte wie in `..common`
+gehen einen Ordner höher.
 
 Nur der Projektname oder ein Alias aus `[deps]` in `phos.toml` steht in
 doppelten Anführungszeichen. Nach dem Doppelpunkt folgen die Untermodule.

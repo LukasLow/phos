@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from ci import affected_files, check_stdlib, matrix, packages, route, run_library, stdlib_matrix
+from ci import affected_files, check_stdlib, library_shards, matrix, packages, route, run_library, stdlib_matrix
 from compiler_tests import partition
 from release import validate
 from local_tests import baseline, changed
@@ -156,13 +156,31 @@ class Selection(unittest.TestCase):
             root = Path(tmp)
             (root / "web").mkdir()
             (root / "web/__init__.phos").touch()
-            with self.assertRaises(ValueError):
+            (root / "web/helper.phos").touch()
+            self.assertEqual(list(packages(root)), [root / "web"])
+            (root / "web.phos").touch()
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
                 packages(root)
-            (root / "web/__init__.phos").unlink()
-            (root / "web/http").mkdir()
-            (root / "web/http/handler.phos").touch()
-            with self.assertRaises(ValueError):
-                packages(root)
+
+    def test_flat_file_and_folder_share_a_shard_and_consumers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bit = root / "bit.phos"
+            bit.touch()
+            (root / "client.phos").write_text("import bit as flags")
+            (root / "other.phos").write_text("import:\n    client")
+            (root / "unused.phos").touch()
+            expected = [{"lib": name} for name in ("bit", "client", "other")]
+            self.assertEqual(library_shards(root, [bit]), expected)
+            with patch("ci.subprocess.run") as run:
+                run_library(root, {"lib": "bit"}, Path("phos"))
+                self.assertEqual(run.call_count, 2)
+            (root / "bit").mkdir()
+            bit.rename(root / "bit/__init__.phos")
+            (root / "bit/__init__.phos").write_text("from .value include read")
+            leaf = root / "bit/value.phos"
+            leaf.touch()
+            self.assertEqual(library_shards(root, [leaf]), expected)
 
 
 class CompilerTests(unittest.TestCase):
@@ -237,8 +255,8 @@ class StandardLibraryChecks(unittest.TestCase):
                 "core/compute/popcount": "",
                 "core/compute/rotate": "",
                 "core/compute/__init__": "from .popcount include popcount",
-                "prim/bit": "import core:compute",
-                "web/http": "from prim:bit import length",
+                "bit": "import core:compute",
+                "web/http": "from bit import length",
                 "web/path": "",
                 "fs/file": "",
             }.items():
@@ -249,14 +267,15 @@ class StandardLibraryChecks(unittest.TestCase):
             cli = Path("phos/src/cli/args/api/search.rs")
             partial = stdlib_matrix(root, [edit, cli], False)
             self.assertEqual(partial, {"os": ["ubuntu-latest"], "shard": [
+                {"lib": "bit"},
                 {"lib": "core", "files": ["compute/__init__.phos", "compute/popcount.phos"]},
-                {"lib": "prim"}, {"lib": "web", "files": ["http.phos"]}]})
+                {"lib": "web", "files": ["http.phos"]}]})
             self.assertIsNone(matrix("stdlib", False))
             self.assertIsNone(stdlib_matrix(root, [cli], False))
             self.assertIsNone(stdlib_matrix(root, [Path("README.md")], False))
             full = stdlib_matrix(root, [edit], True)
             self.assertEqual(len(full["os"]), 3)
-            self.assertEqual(full["shard"], [{"lib": n} for n in ("core", "fs", "prim", "web")])
+            self.assertEqual(full["shard"], [{"lib": n} for n in ("bit", "core", "fs", "web")])
             for paths in ([], [root / "old/deleted.phos"], [Path("phos/src/lib/_rust.rs")],
                           [Path(".github/ci.py"), edit]):
                 self.assertEqual(stdlib_matrix(root, paths, False)["shard"], full["shard"])

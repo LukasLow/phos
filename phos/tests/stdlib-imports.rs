@@ -93,10 +93,6 @@ fn namespace_is_not_an_importable_module() {
         "lib/outer/child/value.phos",
         "def answer() -> Int:\n    return 42\n",
     );
-    p.write(
-        "lib/outer/__init__.phos",
-        "def forbidden() -> Int:\n    return 17\n",
-    );
     let packages = phos::stdlib_loader::available_std_packages(&p.0.join("lib"));
     assert!(packages.contains("outer__child"));
     assert!(!packages.contains("outer"));
@@ -108,12 +104,8 @@ fn namespace_is_not_an_importable_module() {
 }
 
 #[test]
-fn namespace_cannot_be_imported_even_if_it_has_an_entry_file() {
+fn namespace_without_an_entry_cannot_be_imported() {
     let p = Project::new("namespace-only");
-    p.write(
-        "lib/web/__init__.phos",
-        "def answer() -> Int:\n    return 17\n",
-    );
     p.write(
         "lib/web/http/__init__.phos",
         "def answer() -> Int:\n    return 42\n",
@@ -132,37 +124,83 @@ fn namespace_cannot_be_imported_even_if_it_has_an_entry_file() {
 }
 
 #[test]
-fn stdlib_file_and_folder_have_the_same_import_below_a_namespace() {
-    let p = Project::new("stdlib-http-move");
+fn stdlib_file_and_folder_have_the_same_import_at_any_depth() {
+    for name in ["bit", "web:http", "bindings:linux:window"] {
+        let p = Project::new("stdlib-move");
+        let stem = name.replace(':', "/");
+        let file = format!("lib/{stem}.phos");
+        p.write(
+            "main.phos",
+            &format!("import {name} as api_mod\n\ndef main():\n    print(api_mod:status())\n"),
+        );
+        p.write("lib/shared.phos", "def success() -> Int:\n    return 200\n");
+        let source = "from shared import success\n\napi module:\n    docs:\n        summary \"Statusprobe\"\n\ndef status() -> Int:\n    return success()\n";
+        p.write(&file, source);
+        let verify = || {
+            let out = p.invoke_with_lib("run", &["main.phos"]);
+            assert!(out.status.success(), "{out:?}");
+            assert_eq!(out.stdout, b"200\n");
+            let graph = p.invoke_with_lib("mod graph", &["main.phos"]);
+            assert!(graph.status.success(), "{graph:?}");
+            assert!(String::from_utf8_lossy(&graph.stdout).contains(name));
+            let docs = p.invoke_with_lib("api docs", &[name]);
+            assert!(
+                docs.status.success()
+                    && String::from_utf8_lossy(&docs.stdout).contains("Statusprobe"),
+                "{docs:?}"
+            );
+            let hits = p.invoke_with_lib("api search", &["Statusprobe", "--source", "stdlib"]);
+            assert!(
+                hits.status.success() && String::from_utf8_lossy(&hits.stdout).contains(name),
+                "{hits:?}"
+            );
+        };
+        verify();
+        std::fs::create_dir(p.0.join(format!("lib/{stem}"))).unwrap();
+        std::fs::rename(
+            p.0.join(&file),
+            p.0.join(format!("lib/{stem}/__init__.phos")),
+        )
+        .unwrap();
+        verify();
+        p.write(&file, source);
+        for (command, arg) in [("check", "main.phos"), ("api docs", name)] {
+            let ambiguous = p.invoke_with_lib(command, &[arg]);
+            assert!(
+                !ambiguous.status.success()
+                    && String::from_utf8_lossy(&ambiguous.stderr).contains("Mehrdeutig"),
+                "{ambiguous:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() {
+    let p = Project::new("stdlib-flat");
+    p.write("lib/bit/__init__.phos", "from .helper include answer\n");
+    p.write(
+        "lib/bit/helper.phos",
+        "def answer() -> Int:\n    return 41\n",
+    );
+    p.write(
+        "lib/bit/private.phos",
+        "def hidden() -> Int:\n    return 9\n",
+    );
+    p.write("bit.phos", "def local() -> Int:\n    return 1\n");
+    p.write("main.phos", "from bit import answer\nimport .bit as other\n\ndef main():\n    print(answer() + other:local())\n");
+    for profile in ["dev", "prod"] {
+        let out = p.invoke_with_lib("run", &["main.phos", "-p", profile]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+    }
+    let packages = phos::stdlib_loader::available_std_packages(&p.0.join("lib"));
+    assert_eq!(packages, ["bit".to_owned()].into());
     p.write(
         "main.phos",
-        "import web:http\n\ndef main():\n    print(http:status())\n",
+        "import bit:private\ndef main():\n    print(private:hidden())\n",
     );
-    let source = "def status() -> Int:\n    return 200\n";
-    p.write("lib/web/http.phos", source);
-    let verify = || {
-        let out = p.invoke_with_lib("run", &["main.phos"]);
-        assert!(out.status.success(), "{out:?}");
-        assert_eq!(out.stdout, b"200\n");
-        let graph = p.invoke_with_lib("mod graph", &["main.phos"]);
-        assert!(graph.status.success(), "{graph:?}");
-        assert!(String::from_utf8_lossy(&graph.stdout).contains("web:http"));
-    };
-    verify();
-    std::fs::create_dir(p.0.join("lib/web/http")).unwrap();
-    std::fs::rename(
-        p.0.join("lib/web/http.phos"),
-        p.0.join("lib/web/http/__init__.phos"),
-    )
-    .unwrap();
-    verify();
-    p.write("lib/web/http.phos", source);
-    let ambiguous = p.invoke_with_lib("check", &["main.phos"]);
-    assert!(!ambiguous.status.success(), "{ambiguous:?}");
-    assert!(
-        String::from_utf8_lossy(&ambiguous.stderr).contains("Mehrdeutig"),
-        "{ambiguous:?}"
-    );
+    assert!(!p.invoke_with_lib("check", &["main.phos"]).status.success());
 }
 
 #[test]

@@ -171,7 +171,7 @@ fn walk(
                 .unwrap()
                 .to_string_lossy()
                 .replace(std::path::MAIN_SEPARATOR, "__");
-            dir.strip_prefix(root).unwrap().components().count() < 2 || !packages.contains(&name)
+            !packages.contains(&name)
         });
         let error = |e: io::Error| format!("{}: {e}", dir.display());
         let mut entries = fs::read_dir(&dir)
@@ -195,10 +195,21 @@ fn walk(
                 }
                 continue;
             }
-            let single = source == Source::Stdlib
-                && phos::source::stdlib_file_id(path.strip_prefix(root).unwrap()).is_some();
+            let single = !phos::source::is_init(&path)
+                && packages.as_ref().is_some_and(|packages| {
+                    phos::source::stdlib_file_id(path.strip_prefix(root).unwrap())
+                        .is_some_and(|name| packages.contains(&name))
+                });
             if (namespace && !single) || !ty.is_file() || !phos::source::is_source(&path) {
                 continue;
+            }
+            if single
+                && path
+                    .with_extension("")
+                    .join(phos::source::INIT_FILE)
+                    .is_file()
+            {
+                return Err(format!("Mehrdeutiges Stdlib-Modul {}", path.display()));
             }
             let info = path.symlink_metadata().map_err(error)?;
             if !info.is_file() {
@@ -423,8 +434,7 @@ path = "../lib"
         let stdlib = root.join("std");
         let http = stdlib.join("web/http");
         fs::create_dir_all(&http).unwrap();
-        fs::write(stdlib.join("web/__init__.phos"), "def unimportable():").unwrap();
-        fs::write(stdlib.join("web.phos"), "def hidden():").unwrap();
+        fs::write(stdlib.join("bit.phos"), "def insert():").unwrap();
         fs::write(stdlib.join("web/other.phos"), "def internal():").unwrap();
         fs::write(
             http.join("__init__.phos"),
@@ -442,6 +452,13 @@ path = "../lib"
         })
         .unwrap();
         hits.sort();
-        assert_eq!(hits, ["web:http:get", "web:other:internal"]);
+        assert_eq!(hits, ["bit:insert", "web:http:get", "web:other:internal"]);
+        fs::create_dir(stdlib.join("bit")).unwrap();
+        fs::write(stdlib.join("bit/__init__.phos"), "def insert():").unwrap();
+        assert!(
+            walk(&stdlib, Source::Stdlib, "", &BTreeSet::new(), &mut |_| {})
+                .unwrap_err()
+                .contains("Mehrdeutig")
+        );
     }
 }

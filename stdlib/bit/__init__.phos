@@ -2,7 +2,7 @@ api module:
     docs:
         summary "Bits und Bitfelder in einem U64 lesen und verändern."
         description """
-            Verwendung mit `import prim:bit`. Position 0 ist das niederwertigste
+            Verwendung mit `import bit`. Position 0 ist das niederwertigste
             Bit. Positionen und Abstände zählen in Bits.
             Alle Funktionen arbeiten mit Werten und lassen die Eingaben
             unverändert. Sie benötigen konstanten Zusatzspeicher. Fehler werden
