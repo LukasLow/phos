@@ -311,7 +311,7 @@ def main(command):
     elif command == "docs":
         check_docs()
     elif command == "stdlib":
-        binary = Path(os.environ["RUNNER_TEMP"], "stdlib-cli", EXECUTABLE)
+        binary = Path(os.environ["RUNNER_TEMP"], "binary-for-stdlibs", EXECUTABLE)
         run_library(Path("stdlib"), json.loads(os.environ["SHARD"]), binary)
     else:
         raise SystemExit(f"unknown CI command {command}")
