@@ -172,3 +172,38 @@ fn package_default_can_be_overridden_and_prod_forces_its_profile() {
     assert!(p.invoke("prod", &["app"]).status.success());
     assert_eq!(run_output(&p, ".dist/app"), b"prod\n");
 }
+
+#[test]
+fn parallel_prod_codegen_preserves_serial_module_order_and_output() {
+    let p = Project::new("prod-module-order");
+    let padding = "# independent module\n".repeat(1200);
+    for (name, value) in [("alpha", 2), ("beta", 3), ("gamma", 5)] {
+        p.write(
+            &format!("{name}.phos"),
+            &format!("{padding}def value() -> Int:\n    return {value}\n"),
+        );
+    }
+    p.write("main.phos", "import .gamma .beta .alpha\ndef main():\n    print(gamma:value() + beta:value() + alpha:value())\n");
+    let driver = phos::driver::Driver::with_cache_dir(p.0.join("cache")).unwrap();
+    let entry = p.0.join("main.phos");
+    let emit = || driver.emit_rust(&entry, true).unwrap();
+    let parallel = emit();
+    let capture = phos::timings::Capture::start(std::time::Instant::now());
+    assert_eq!(parallel, emit());
+    assert_eq!(capture.report().phases["codegen"].calls, 4);
+    drop(capture);
+    let output = driver.run(&entry, true).unwrap().0;
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"10\n");
+
+    p.write(
+        "beta.phos",
+        &format!(
+            "{padding}def!rs value() -> Int:\n    return rs() -> Int {{ missing_symbol() }}\n"
+        ),
+    );
+    let error = driver.build(&entry, true, None).unwrap_err();
+    assert!(matches!(error, phos::driver::CompileError::Backend { .. }));
+    let report = error.render();
+    assert!(report.contains("beta.phos:1202"), "{report}");
+}
