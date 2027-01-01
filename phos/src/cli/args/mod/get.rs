@@ -2,12 +2,14 @@ use phos::cache::resolve_cache_dir;
 use phos::manifest::discover_manifest;
 use std::path::Path;
 
-pub const SKILL: &str = "phos mod get <pfad|quelle#paket[@version]>
-phos mod get ../phos_libs/prim_bit trägt das lokale Paket unter seinem Namen ein.
+pub const SKILL: &str = "phos mod get <pfad|quelle[@version]>
+quelle@current wählt
+einmalig den Commit des Standardbranches.
+phos mod get ../phos_libs trägt das lokale Paket unter seinem Namen ein.
 Der Pfad wird relativ zum Projektmanifest gespeichert. Lokale Änderungen
 sind direkt sichtbar und benötigen weder einen Git-Tag noch einen Download.
-Eine Git-Quelle hat beispielsweise die Form github.com/team/repo#database@0.5.0.
-Ohne Version gilt der neueste stabile Tag. Prüfe die Änderungen an phos.toml und phos.lock und versioniere beide Dateien zusammen.";
+Eine Git-Quelle hat beispielsweise die Form github.com/team/repo@0.5.0.
+Ohne Version oder mit @latest gilt der neueste stabile Tag. Alternativ ist ein vollständiger Commit möglich. Prüfe die Änderungen an phos.toml und phos.lock und versioniere beide Dateien zusammen.";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let [source] = args else {
