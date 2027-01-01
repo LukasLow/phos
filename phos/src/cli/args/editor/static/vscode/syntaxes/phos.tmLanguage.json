@@ -332,7 +332,7 @@
       "patterns": [
         {
           "name": "support.type.phos",
-          "match": "\\b([IU](?:8|16|32|64|128)|F32|F64|Int|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
+          "match": "\\b([IU](?:8|16|32|64|128|256|512|1024|2048|4096)|F32|F64|Int|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
         },
         {
           "name": "support.function.builtin.phos",
