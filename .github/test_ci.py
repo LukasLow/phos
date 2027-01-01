@@ -177,10 +177,17 @@ class Selection(unittest.TestCase):
                 self.assertEqual(run.call_count, 2)
             (root / "bit").mkdir()
             bit.rename(root / "bit/__init__.phos")
-            (root / "bit/__init__.phos").write_text("from .value include read")
-            leaf = root / "bit/value.phos"
+            (root / "bit/__init__.phos").write_text("from ._api:value include read")
+            (root / "bit/_api").mkdir()
+            leaf = root / "bit/_api/value.phos"
             leaf.touch()
+            self.assertIn(leaf, packages(root)[root / "bit"])
             self.assertEqual(library_shards(root, [leaf]), expected)
+            folder = leaf.with_suffix("")
+            folder.mkdir()
+            moved = leaf.rename(folder / "__init__.phos")
+            self.assertIn(moved, packages(root)[root / "bit"])
+            self.assertEqual(library_shards(root, [moved]), expected)
 
 
 class CompilerTests(unittest.TestCase):

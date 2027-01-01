@@ -165,14 +165,6 @@ fn walk(
     let mut includes = BTreeMap::<PathBuf, Vec<String>>::new();
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
-        let namespace = packages.as_ref().is_some_and(|packages| {
-            let name = dir
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .replace(std::path::MAIN_SEPARATOR, "__");
-            !packages.contains(&name)
-        });
         let error = |e: io::Error| format!("{}: {e}", dir.display());
         let mut entries = fs::read_dir(&dir)
             .map_err(error)?
@@ -195,15 +187,16 @@ fn walk(
                 }
                 continue;
             }
-            let single = !phos::source::is_init(&path)
-                && packages.as_ref().is_some_and(|packages| {
-                    phos::source::stdlib_file_id(path.strip_prefix(root).unwrap())
-                        .is_some_and(|name| packages.contains(&name))
-                });
-            if (namespace && !single) || !ty.is_file() || !phos::source::is_source(&path) {
+            let public = packages.as_ref().is_none_or(|packages| {
+                phos::source::stdlib_file_id(path.strip_prefix(root).unwrap())
+                    .is_some_and(|name| packages.contains(&name))
+            });
+            if !ty.is_file() || !phos::source::is_source(&path) {
                 continue;
             }
-            if single
+            if public
+                && source == Source::Stdlib
+                && !phos::source::is_init(&path)
                 && path
                     .with_extension("")
                     .join(phos::source::INIT_FILE)
@@ -242,7 +235,7 @@ fn walk(
                 Source::Stdlib => format!("stdlib/{relative}"),
                 _ => relative,
             };
-            if phos::source::is_init(&path) && data.contains("include") {
+            if public && phos::source::is_init(&path) && data.contains("include") {
                 let aliases = if source == Source::Stdlib {
                     BTreeMap::new()
                 } else {
@@ -278,9 +271,7 @@ fn walk(
                 .contains("docs")
                 .then(|| super::super::sources::declarations(&data, &file).ok())
                 .flatten();
-            let internal = source == Source::Stdlib && !single && !phos::source::is_init(&path);
-            if !internal && let Some(module) = program.as_ref().and_then(|p| p.module_docs.as_ref())
-            {
+            if public && let Some(module) = program.as_ref().and_then(|p| p.module_docs.as_ref()) {
                 add(Hit {
                     source,
                     kind: "module",
@@ -312,7 +303,7 @@ fn walk(
                         });
                     }
                 }
-                if !internal {
+                if public {
                     add(Hit {
                         source,
                         kind: sym.kind,

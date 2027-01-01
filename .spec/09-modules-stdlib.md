@@ -198,8 +198,14 @@ Doppelte Unterstriche sind in den Segmenten eines Stdlib-Paketnamens
 unzulässig.
 
 Die Dateien direkt neben `__init__.phos` werden nicht automatisch öffentliche
-Stdlib-Module. Der Einstieg reicht ausgewählte Definitionen mit `include`
-weiter. Ein absoluter Import wie `import core:compute` bleibt beim Verschieben
+Stdlib-Module. Unter `_api/` liegen interne Implementierungen. Der Einstieg
+bestimmt, welche Namen öffentlich sind. So stellt
+`from ._api:insert include insert` in `bit/__init__.phos` die Funktion
+`bit:insert` bereit. Ein direkter Import von `bit:_api:insert` ist ungültig.
+Das bleibt auch beim Wechsel von `_api/insert.phos` zu
+`_api/insert/__init__.phos` so.
+
+Ein absoluter Import wie `import core:compute` bleibt beim Verschieben
 gleich. Relative Pfade beginnen immer im Ordner der importierenden Datei.
 Beim Umzug einer Projektdatei von `bit.phos` nach `bit/__init__.phos` wird
 daher aus `import .helper` ein `import ..helper`, wenn `helper.phos`

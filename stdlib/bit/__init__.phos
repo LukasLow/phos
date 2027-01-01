@@ -23,24 +23,24 @@ api module:
             print(bit:extract(word, 5, 3))
             print(bit:shift_right(word, 5))
 
-from .bit_len include bit_len
-from .ceil_power_of_two include ceil_power_of_two
-from .clear include clear
-from .count_ones include count_ones
-from .count_zeros include count_zeros
-from .extract include extract
-from .floor_power_of_two include floor_power_of_two
-from .insert include insert
-from .is_power_of_two include is_power_of_two
-from .is_set include is_set
-from .leading_zeros include leading_zeros
-from .mask include mask
-from .swap_bytes include swap_bytes
-from .reverse include reverse
-from .rotate_left include rotate_left
-from .rotate_right include rotate_right
-from .set include set
-from .shift_left include shift_left
-from .shift_right include shift_right
-from .toggle include toggle
-from .trailing_zeros include trailing_zeros
+from ._api:bit_len include bit_len
+from ._api:ceil_power_of_two include ceil_power_of_two
+from ._api:clear include clear
+from ._api:count_ones include count_ones
+from ._api:count_zeros include count_zeros
+from ._api:extract include extract
+from ._api:floor_power_of_two include floor_power_of_two
+from ._api:insert include insert
+from ._api:is_power_of_two include is_power_of_two
+from ._api:is_set include is_set
+from ._api:leading_zeros include leading_zeros
+from ._api:mask include mask
+from ._api:swap_bytes include swap_bytes
+from ._api:reverse include reverse
+from ._api:rotate_left include rotate_left
+from ._api:rotate_right include rotate_right
+from ._api:set include set
+from ._api:shift_left include shift_left
+from ._api:shift_right include shift_right
+from ._api:toggle include toggle
+from ._api:trailing_zeros include trailing_zeros

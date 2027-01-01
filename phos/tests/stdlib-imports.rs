@@ -178,13 +178,16 @@ fn stdlib_file_and_folder_have_the_same_import_at_any_depth() {
 #[test]
 fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() {
     let p = Project::new("stdlib-flat");
-    p.write("lib/bit/__init__.phos", "from .helper include answer\n");
     p.write(
-        "lib/bit/helper.phos",
+        "lib/bit/__init__.phos",
+        "from ._api:helper include answer\n",
+    );
+    p.write(
+        "lib/bit/_api/helper.phos",
         "def answer() -> Int:\n    return 41\n",
     );
     p.write(
-        "lib/bit/private.phos",
+        "lib/bit/_api/private.phos",
         "def hidden() -> Int:\n    return 9\n",
     );
     p.write("bit.phos", "def local() -> Int:\n    return 1\n");
@@ -194,13 +197,63 @@ fn flat_module_exports_only_explicit_helpers_and_keeps_local_imports_distinct() 
         assert!(out.status.success(), "{out:?}");
         assert_eq!(out.stdout, b"42\n");
     }
+    std::fs::create_dir(p.0.join("lib/bit/_api/helper")).unwrap();
+    std::fs::rename(
+        p.0.join("lib/bit/_api/helper.phos"),
+        p.0.join("lib/bit/_api/helper/__init__.phos"),
+    )
+    .unwrap();
     let packages = phos::stdlib_loader::available_std_packages(&p.0.join("lib"));
     assert_eq!(packages, ["bit".to_owned()].into());
+    let out = p.invoke_with_lib("run", &["main.phos"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"42\n");
+    for target in [
+        "bit:helper",
+        "bit:_api",
+        "bit:_api:helper",
+        "bit:_api:private",
+    ] {
+        p.write(
+            "main.phos",
+            &format!("import {target}\n\ndef main():\n    print(1)\n"),
+        );
+        assert!(
+            !p.invoke_with_lib("check", &["main.phos"]).status.success(),
+            "{target}"
+        );
+        assert!(
+            !p.invoke_with_lib("api docs", &[target]).status.success(),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn nested_stdlib_reexports_distinguish_same_named_leaves() {
+    let p = Project::new("stdlib-private-leaves");
+    p.write("lib/bit/__init__.phos", "from ._api:count include ones\nfrom ._api:other:count include zeros\nfrom ._api:total include total\n");
+    p.write(
+        "lib/bit/_api/other/count.phos",
+        "def zeros() -> Int:\n    return 1\n",
+    );
+    p.write("lib/bit/_api/total.phos", "from .count import ones\nfrom .other:count import zeros\n\ndef total() -> Int:\n    return ones() + zeros()\n");
     p.write(
         "main.phos",
-        "import bit:private\ndef main():\n    print(private:hidden())\n",
+        "import bit\n\ndef main():\n    print(bit:total() + bit:zeros())\n",
     );
-    assert!(!p.invoke_with_lib("check", &["main.phos"]).status.success());
+    for expected in [42, 43] {
+        p.write(
+            "lib/bit/_api/count.phos",
+            &format!("def ones() -> Int:\n    return {}\n", expected - 2),
+        );
+        let out = p.invoke_with_lib("run", &["main.phos"]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{expected}\n")
+        );
+    }
 }
 
 #[test]

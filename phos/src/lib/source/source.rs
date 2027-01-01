@@ -26,7 +26,8 @@ pub fn stdlib_file_id(relative: &Path) -> Option<String> {
         .iter()
         .map(|part| part.to_str())
         .collect::<Option<Vec<_>>>()?;
-    if parts.is_empty() {
+    // Implementation paths stay private even after file -> folder moves.
+    if parts.is_empty() || parts.contains(&"_api") {
         return None;
     }
     parts

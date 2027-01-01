@@ -157,6 +157,27 @@ pub(crate) fn build_packages(
     Ok(graph.packages)
 }
 
+/// Lower a path relative to the declaring file to the crate's internal module ID.
+fn qualify_local(path: &mut crate::ast::ModulePath, parent: &[String]) -> Result<(), CompileError> {
+    if path.relative_dots == 0 {
+        return Ok(());
+    }
+    let Some(depth) = parent.len().checked_sub(path.relative_dots - 1) else {
+        return Err(CompileError::Frontend(format!(
+            "Import verlässt das Stdlib-Modul: {}",
+            path.display_str()
+        )));
+    };
+    let id = parent[..depth]
+        .iter()
+        .chain(&path.segments)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("__");
+    path.segments = vec![id];
+    Ok(())
+}
+
 /// Builds one namespaced package, e.g. `web:http`,
 /// on demand into `<cache_dir>/std/pkgs/<pkg>/`. Unimported packages are never compiled!
 pub fn ensure_std_package_built(
@@ -204,7 +225,7 @@ fn build(
 
     let flags = library_flags(ctx);
     let mut hash_buf: Vec<Vec<u8>> = vec![
-        b"explicit-exports-v1".to_vec(),
+        b"explicit-exports-v2".to_vec(),
         flags.join(" ").into_bytes(),
         rustc_version.as_bytes().to_vec(),
         runtime.hash.as_bytes().to_vec(),
@@ -238,20 +259,30 @@ fn build(
         crate::templ::compile(&init_path, &init_src).map_err(CompileError::Frontend)?;
     crate::comptime::evaluate_program(&mut init_prog, ctx, &init_display)
         .map_err(|e| CompileError::Frontend(e.render(&init_src)))?;
-    let mut sub_order: Vec<String> = Vec::new();
-    for fimp in &init_prog.from_imports {
+    // A package compiles its implementation modules into a single Rust crate.
+    // Keep the full source path so identically named leaves stay distinct.
+    let mut sub_order = Vec::new();
+    for fimp in &mut init_prog.from_imports {
         if fimp.path.is_bare() {
             continue;
         }
-        if fimp.path.relative_dots != 1 || fimp.path.segments.len() != 1 {
+        if fimp.path.relative_dots != 1 || fimp.path.segments.is_empty() {
             return Err(CompileError::Frontend(format!(
-                "Stdlib-Reexport muss ein direktes relatives Modul benennen: {}",
+                "Stdlib-Reexport muss relativ zum Moduleinstieg sein: {}",
                 fimp.path.display_str()
             )));
         }
-        let sub_name = fimp.path.last_segment().to_string();
-        if !sub_order.contains(&sub_name) {
-            sub_order.push(sub_name);
+        let segments = fimp.path.segments.clone();
+        qualify_local(&mut fimp.path, &[])?;
+        let id = fimp.path.last_segment();
+        if let Some((_, existing)) = sub_order.iter().find(|(name, _)| name == id) {
+            if *existing != segments {
+                return Err(CompileError::Frontend(format!(
+                    "Mehrdeutiges Stdlib-Modul {id}"
+                )));
+            }
+        } else {
+            sub_order.push((id.to_owned(), segments));
         }
     }
 
@@ -326,10 +357,14 @@ fn build(
             .map_err(|e| CompileError::Frontend(e.render(source)))?;
         Ok(())
     };
-    for sub_name in &sub_order {
-        let sub_path = crate::source::named(&pkg_dir, sub_name)
-            .map_err(CompileError::Frontend)?
-            .ok_or_else(|| CompileError::Frontend(format!("Stdlib-Modul {sub_name} fehlt")))?;
+    for (sub_name, segments) in &sub_order {
+        let sub_path = crate::source::module_file(&pkg_dir, segments, || {
+            format!("Mehrdeutiges Stdlib-Modul .{}", segments.join(":"))
+        })
+        .map_err(CompileError::Frontend)?
+        .ok_or_else(|| {
+            CompileError::Frontend(format!("Stdlib-Modul .{} fehlt", segments.join(":")))
+        })?;
         let sub_src = fs::read_to_string(&sub_path).map_err(|e| {
             CompileError::Io(format!("Konnte `{}` nicht lesen: {e}", sub_path.display()))
         })?;
@@ -342,6 +377,20 @@ fn build(
         crate::comptime::evaluate_program(&mut prog, ctx, &sub_display)
             .map_err(|e| CompileError::Frontend(e.render(&sub_src)))?;
         let error = |e: crate::span::PhosError| CompileError::Frontend(e.render(&sub_src));
+        let parent = if crate::source::is_init(&sub_path) {
+            segments.as_slice()
+        } else {
+            &segments[..segments.len() - 1]
+        };
+        for imp in &mut prog.from_imports {
+            qualify_local(&mut imp.path, parent)?;
+        }
+        for imp in &mut prog.imports {
+            if imp.path.relative_dots > 0 {
+                imp.alias = Some(imp.local_name().to_owned());
+                qualify_local(&mut imp.path, parent)?;
+            }
+        }
         load_imports(&prog, &sub_display, &sub_src, &mut hash_buf, &mut all_apis)?;
         crate::concurrency_check::check(&prog, &sub_display).map_err(error)?;
         let checked = check_module(sub_name, &prog, &sub_display, &sibling_types, &std_names)
@@ -529,7 +578,7 @@ fn build(
         )
         .map_err(CompileError::Frontend)?;
         combined_c.merge(cg.c_unit);
-        crate_rs.push_str(&format!("pub mod {sub_name} {{\n"));
+        crate_rs.push_str(&format!("mod {sub_name} {{\n"));
         for line in cg.rust_source.lines() {
             crate_rs.push_str("    ");
             crate_rs.push_str(line);
