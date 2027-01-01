@@ -1,3 +1,5 @@
+from .floor_power_of_two import _fill_down
+
 api def ceil_power_of_two:
     version "0.1.0"
     docs:
@@ -9,12 +11,12 @@ api def ceil_power_of_two:
     permission None
 
 def ceil_power_of_two(value U64) -> Result[U64, Str]:
-    result U64 := 1
-    while result < value:
-        result = result << 1
-        if result == 0:
-            return Err("Zweierpotenz außerhalb des Worts")
-    return result
+    if value <= 1:
+        return 1
+    high U64 := 1 << 63
+    if value > high:
+        return Err("Zweierpotenz außerhalb des Worts")
+    return _fill_down(value - 1) + 1
 
 test "ceil_power_of_two für U64 und Grenzwerte":
     high U64 := 1 << 63
@@ -24,3 +26,11 @@ test "ceil_power_of_two für U64 und Grenzwerte":
     assert ceil_power_of_two(13) == Ok(16)
     assert ceil_power_of_two(high) == Ok(high)
     assert ceil_power_of_two(full) == Err("Zweierpotenz außerhalb des Worts")
+
+test "Übergänge beim Aufrunden":
+    one U64 := 1
+    for index in 0..63:
+        power := one << index
+        assert ceil_power_of_two(power) == Ok(power)
+        assert ceil_power_of_two(power + 1) == Ok(power << 1)
+    assert ceil_power_of_two((one << 63) + 1) == Err("Zweierpotenz außerhalb des Worts")

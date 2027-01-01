@@ -8,13 +8,20 @@ api def bit_len:
     errors None
     permission None
 
-def bit_len(value U64) -> Int:
+def _width(value U64) -> Int:
     remaining := value
     count := 0
     while remaining != 0:
         remaining = remaining >> 1
         count += 1
     return count
+
+def bit_len(value U64) -> Int:
+    if value == 0:
+        return 0
+    # Bei positiven Werten zählt das erste Bit immer. Der getrennte Schritt
+    # erlaubt dem Prod-Backend, die Restschleife durch CLZ zu ersetzen.
+    return 1 + _width(value >> 1)
 
 test "bit_len für U64 und Grenzwerte":
     high U64 := 1 << 63
@@ -24,3 +31,10 @@ test "bit_len für U64 und Grenzwerte":
     assert bit_len(13) == 4
     assert bit_len(high) == 64
     assert bit_len(full) == 64
+
+test "Alle Bitlängen und ihre Übergänge":
+    one U64 := 1
+    for index in 0..64:
+        power := one << index
+        assert bit_len(power - 1) == index
+        assert bit_len(power) == index + 1

@@ -8,15 +8,20 @@ api def floor_power_of_two:
     errors Str
     permission None
 
+# Fülle alle Bits unterhalb des höchsten gesetzten Bits.
+def _fill_down(value U64) -> U64:
+    bits := value | (value >> 1)
+    bits = bits | (bits >> 2)
+    bits = bits | (bits >> 4)
+    bits = bits | (bits >> 8)
+    bits = bits | (bits >> 16)
+    return bits | (bits >> 32)
+
 def floor_power_of_two(value U64) -> Result[U64, Str]:
     if value == 0:
         return Err("Keine positive Zweierpotenz")
-    remaining := value
-    result U64 := 1
-    while remaining > 1:
-        remaining = remaining >> 1
-        result = result << 1
-    return result
+    bits := _fill_down(value)
+    return bits ^ (bits >> 1)
 
 test "floor_power_of_two für U64 und Grenzwerte":
     high U64 := 1 << 63
@@ -25,3 +30,10 @@ test "floor_power_of_two für U64 und Grenzwerte":
     assert floor_power_of_two(1) == Ok(1)
     assert floor_power_of_two(13) == Ok(8)
     assert floor_power_of_two(full) == Ok(high)
+
+test "Übergänge beim Abrunden":
+    one U64 := 1
+    for index in 1..64:
+        power := one << index
+        assert floor_power_of_two(power) == Ok(power)
+        assert floor_power_of_two(power - 1) == Ok(power >> 1)
