@@ -19,3 +19,4 @@ pub mod rustify;
 pub mod skill;
 pub mod target;
 pub mod test;
+pub mod toolchain;

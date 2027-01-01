@@ -46,6 +46,17 @@ pub(crate) fn standalone_manifest(entry: &Path) -> PackageManifest {
 }
 
 fn discover(target: &Path, allow_missing: bool) -> Result<Option<PackageManifest>, String> {
+    find_manifest_path(target, allow_missing)?
+        .map(|path| parse_manifest(&path))
+        .transpose()
+}
+
+/// Locate the nearest manifest without reading or interpreting its contents.
+pub fn discover_manifest_path(target: &Path) -> Result<PathBuf, String> {
+    find_manifest_path(target, false).map(|path| path.expect("strict discovery returns a path"))
+}
+
+fn find_manifest_path(target: &Path, allow_missing: bool) -> Result<Option<PathBuf>, String> {
     let raw_start_dir = if target.is_dir() {
         target.to_path_buf()
     } else {
@@ -70,7 +81,7 @@ fn discover(target: &Path, allow_missing: bool) -> Result<Option<PackageManifest
     loop {
         let candidate = cur.join("phos.toml");
         match fs::symlink_metadata(&candidate) {
-            Ok(_) => return parse_manifest(&candidate).map(Some),
+            Ok(_) => return Ok(Some(candidate)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
             Err(e) => {
                 return Err(format!(

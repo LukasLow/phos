@@ -97,7 +97,10 @@ Bibliothek ohne eigenen `def main()`. Standardmäßig umfasst er nur projektinte
 Module. Mit `--local-library-root ../phos_libs` können ausdrücklich in
 `[deps]` deklarierte lokale `path`-Pakete unter einer getrennten
 Bibliothekswurzel exportiert werden. Jedes benötigt ein eigenes reguläres
-`phos.toml` und `__init__.phos`. Eigene `path`-Abhängigkeiten müssen
+`phos.toml` und `__init__.phos`. Die öffentlichen Modulbindungen folgen
+[den Modulregeln](09-modules-stdlib.md): `import` bleibt lokal, ein
+`from .helper include name` veröffentlicht den relativen Namen.
+Eigene `path`-Abhängigkeiten müssen
 ebenfalls unter der gewählten Bibliothekswurzel liegen. Paketpfade sind
 relativ zum jeweiligen Besitzer und der deklarierte Graph muss azyklisch
 sein; Paketwurzeln dürfen sich nicht überlappen. Ein und dasselbe lokale

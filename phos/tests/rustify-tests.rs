@@ -507,7 +507,7 @@ fn rustify_direct_local_library_packages_keep_identity_and_attribution() {
             );
             project.write(
                 &format!("libraries/{dir}/__init__.phos"),
-                "from .helper import Value, make, read\n",
+                "from .helper include Value, make, read\n",
             );
             project.write(&format!("libraries/{dir}/helper.phos"), &format!("type Value all:\n    amount Int\ndef make(amount Int) -> Value:\n    return Value(amount=amount)\ndef read(value Value) -> Int:\n    return value.amount + {increment}\n"));
         }
@@ -766,10 +766,10 @@ fn rustify_transitive_local_diamond_has_one_shared_source_type_and_runtime() {
         );
         project.write(
             "libraries/c/__init__.phos",
-            "from \"datum\" import Shared, make\n",
+            "from \"datum\" import passed\ntype Shared all:\n    amount Int\ndef make(amount Int) -> Shared:\n    return Shared(amount=passed(amount))\n",
         );
         project.write("libraries/d/phos.toml", "name = \"datum\"\n");
-        project.write("libraries/d/__init__.phos", "type Shared all:\n    amount Int\ndef make(amount Int) -> Shared:\n    return Shared(amount=amount)\n");
+        project.write("libraries/d/__init__.phos", "def passed(amount Int) -> Int:\n    return amount\n");
         project.write("libraries/z/phos.toml", "name = \"unused\"\n");
         // Valid declared leaf but not imported: this deliberately cannot be
         // exported as source. No source or license artifact may be emitted.
