@@ -4,8 +4,8 @@
 
 | Familie | Typen |
 |---|---|
-| Ganze Zahlen mit Vorzeichen | `I8`, `I16`, `I32`, `I64`, `I128` |
-| Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128` |
+| Ganze Zahlen mit Vorzeichen | `I8`, `I16`, `I32`, `I64`, `I128`, `I256`, `I512`, `I1024`, `I2048`, `I4096` |
+| Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128`, `U256`, `U512`, `U1024`, `U2048`, `U4096` |
 | Plattformabhängige Größe | `Usize` |
 | Gleitkommazahlen | `F32`, `F64` |
 
@@ -28,6 +28,44 @@ def main():
 Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auch `-0.0` zählt als null. Erkennbare ganzzahlige Überläufe in konstanten Ausdrücken mit feststehendem Typ meldet der Compiler frühzeitig. Dazu gehören die Division und der Rest des kleinsten vorzeichenbehafteten Wertes mit `-1`. Laufzeitprüfungen für dynamische Operationen gelten in Dev und Prod.
 
 Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
+
+### Breite Ganzzahlen mit fester Bitbreite
+
+Ab 256 Bit sind Ganzzahlen eigenständige Werte. Eine einfache Bindung leiht
+einen vorhandenen Wert aus. Mit `word!copy` entsteht eine unabhängige Kopie.
+Die Typen erfüllen die generische Anforderung `Clone`. Gibt eine Funktion
+einen geliehenen Wert als eigene breite Ganzzahl zurück, erhält der Aufrufer
+eine Kopie. Das gilt auch für den gewählten Zweig von `if` und `match`.
+
+Für N Bit reicht der Wertebereich von −2^(N−1) bis 2^(N−1)−1 mit Vorzeichen
+und von 0 bis 2^N−1 ohne Vorzeichen. `Int` bleibt ein Alias für `I64`.
+
+```phos
+def double(value U4096) -> U4096:
+    return value << 1
+
+def main():
+    word U4096 := 340282366920938463463374607431768211456
+    print(double(word) + 1, word)
+```
+
+Der Compiler prüft Dezimalliterale im Zieltyp der Bindung, des Parameters,
+des Rückgabewerts oder des anderen Operanden. Bei Zahlen oberhalb von
+`U128` muss dieser Typ aus dem Kontext hervorgehen. Bereits typisierte
+Operanden müssen für breite Rechnungen in Breite und Vorzeichen übereinstimmen.
+Auf Modulebene ist eine breite Konstante ein explizit typisiertes Dezimalliteral
+wie `LIMIT U512 := 42`.
+
+`+`, `-`, `*`, `//`, `%`, die bitweisen Operationen und Vergleiche lesen ihre
+Operanden. Die unäre Negation ist den vorzeichenbehafteten Typen vorbehalten.
+Verwende `//` für die Division. Eine automatische Umwandlung zu `Float` mit
+`/` ist für breite Werte nicht vorgesehen. Überlauf und Division durch null
+brechen die Ausführung in beiden Profilen ab.
+
+Ein Shift verwendet einen ganzzahligen Abstand bis einschließlich `U128` oder
+`I128` sowie `Usize`. Ungültige literale Abstände meldet der Compiler, dynamische
+prüft die Laufzeit. Links herausgeschobene Bits entfallen. Rechts rückt bei
+negativen Zahlen das Vorzeichen nach.
 
 ## Texte und Sammlungen
 

@@ -780,7 +780,9 @@ pub fn check_type_copyable(
 }
 
 fn is_always_copyable_builtin(name: &str) -> bool {
-    is_builtin_copy_type_name(name) || matches!(name, "Str" | "str" | "AnyErr")
+    is_builtin_copy_type_name(name)
+        || WideIntKind::from_name(name).is_some()
+        || matches!(name, "Str" | "str" | "AnyErr")
 }
 
 /// Qualify unqualified type names defined in `module` so types returned from
@@ -894,6 +896,30 @@ pub fn unify_type_args(
     visit_type_args(pattern, actual, generic_names, &mut |name, ty| {
         out.entry(name.to_owned()).or_insert_with(|| ty.clone());
     });
+}
+
+/// Keep the concrete result of e.g. `duplicate[Item Clone](word)` available
+/// to both expression checking and operator lowering.
+pub(crate) fn call_result<'a>(
+    ret: &TypeExpr,
+    generics: &[String],
+    params: impl Iterator<Item = Option<&'a TypeExpr>>,
+    args: &[CallArg],
+    infer: impl Fn(&Expr) -> Option<TypeExpr>,
+) -> TypeExpr {
+    if generics.is_empty() {
+        return ret.clone();
+    }
+    let names = generics.iter().map(|g| split_generic_param(g).0).collect();
+    let mut bindings = HashMap::new();
+    for (param, arg) in params.zip(args) {
+        if let Some(param) = param
+            && let Some(actual) = infer(&arg.value)
+        {
+            unify_type_args(param, &actual, &names, &mut bindings);
+        }
+    }
+    substitute_type(ret, &bindings)
 }
 
 /// Visit every occurrence, including repeated and partially inferred bindings.

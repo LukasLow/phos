@@ -190,6 +190,10 @@ impl Parser<'_> {
                 parts.push(Expr::Str(rest.into(), tok.span));
                 Ok(Expr::Format(parts, tok.span))
             }
+            TokenKind::WideDecimal(digits) => {
+                self.bump();
+                Ok(Expr::WideInt(WideLiteral::Decimal(digits), tok.span))
+            }
             TokenKind::Int(v) => {
                 self.bump();
                 self.number(v.to_string(), tok.span)
