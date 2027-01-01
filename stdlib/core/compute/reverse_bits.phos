@@ -1,0 +1,18 @@
+api def reverse_bits:
+    version "0.1.0"
+    docs:
+        summary "Kehrt die Reihenfolge aller 64 Bits um."
+    input:
+        value U64
+    output U64
+    errors None
+    permission None
+
+def!rs reverse_bits(value U64) -> U64:
+    return rs(value) -> U64 { value.reverse_bits() }
+
+test "reverse_bits für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert reverse_bits(0) == 0
+    assert reverse_bits(1) == high
+    assert reverse_bits(reverse_bits(13)) == 13

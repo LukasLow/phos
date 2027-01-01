@@ -1,0 +1,17 @@
+api def leading_zeros:
+    version "0.1.0"
+    docs:
+        summary "Zählt Nullbits vom höchstwertigen Bit aus. Bei null ergibt sich 64."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def!rs leading_zeros(value U64) -> Int:
+    return rs(value) -> Int { value.leading_zeros().into() }
+
+test "leading_zeros für U64 und Grenzwerte":
+    assert leading_zeros(0) == 64
+    assert leading_zeros(1) == 63
+    assert leading_zeros(13) == 60

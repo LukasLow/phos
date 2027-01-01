@@ -1,0 +1,48 @@
+api def insert:
+    version "0.1.0"
+    docs:
+        summary "Ersetzt count Bits ab offset. Das Feld muss ins Wort und field vollständig ins Feld passen."
+    input:
+        value U64
+        offset Int
+        count Int
+        field U64
+    output U64
+    errors Str
+    permission None
+
+def insert(value U64, offset Int, count Int, field U64) -> Result[U64, Str]:
+    if offset < 0 or offset > 64 or count < 0 or count > 64 - offset:
+        return Err("Bitbereich außerhalb des Worts")
+    if count == 64:
+        return field
+    one U64 := 1
+    bound := one << count
+    if field >= bound:
+        return Err("Wert passt nicht in den Bitbereich")
+    if count == 0:
+        return value
+    selected := (bound - 1) << offset
+    return (value ^ (value & selected)) | (field << offset)
+
+test "insert für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert insert(255, 2, 2, 0) == Ok(243)
+    assert insert(0, 63, 1, 1) == Ok(high)
+    assert insert(13, 64, 0, 0) == Ok(13)
+    assert insert(0, 0, 64, full) == Ok(full)
+    assert insert(0, 1, 2, 4) == Err("Wert passt nicht in den Bitbereich")
+    assert insert(0, 64, 0, 1) == Err("Wert passt nicht in den Bitbereich")
+    assert insert(0, 63, 2, 1) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, -1, 1, 0) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, 0, -1, 0) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, 1, 64, 0) == Err("Bitbereich außerhalb des Worts")
+    assert insert(0, 9223372036854775807, 0, 0) == Err("Bitbereich außerhalb des Worts")
+
+test "Größter gültiger und erster zu großer Feldwert je Breite":
+    one U64 := 1
+    for count in 0..64:
+        bound := one << count
+        assert insert(1, 1, count, bound - 1) == Ok(((bound - 1) << 1) | 1)
+        assert insert(1, 1, count, bound) == Err("Wert passt nicht in den Bitbereich")

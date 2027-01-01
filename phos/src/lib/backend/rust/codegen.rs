@@ -1284,7 +1284,7 @@ impl Codegen {
             self.emit_line(methods[0].span, "}");
         }
         for imp in &program.imports {
-            if imp.path.segments.len() > 1 && imp.path.is_bare() {
+            if imp.path.is_bare() {
                 let module = imp.local_name();
                 if let Some(api) = self.external_apis.get(module) {
                     let mut names: Vec<_> = api.units.declared_names().cloned().collect();
