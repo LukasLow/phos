@@ -1963,6 +1963,61 @@ fn lsp_direct_imported_symbol_definition_uses_exact_original_name_and_ready_grap
 }
 
 #[test]
+fn lsp_observed_include_routes_decline_lexical_path_guesses() {
+    let project = Project::new("lsp-include-routes");
+    let root = "file:///virtual/project";
+    let source = "file:///virtual/project/main.phos";
+    let root_init = "file:///virtual/project/__init__.phos";
+    let pkg_init = "file:///virtual/project/pkg/__init__.phos";
+    let pkg_flat = "file:///virtual/project/pkg.phos";
+    let leaf = "file:///virtual/project/leaf.phos";
+    let nested = "file:///virtual/project/pkg/leaf.phos";
+    let good = "def helper() -> Int:\n    return 17\n";
+    let frames = graph_session_frames(
+        &project,
+        &[root],
+        vec![
+            opened(source, 1, "import .leaf\ndef main():\n    print(0)\n"),
+            opened(leaf, 1, good),
+            definition_request(10, source, 0, 8),
+            opened(root_init, 1, "include .other as leaf\n"),
+            definition_request(11, source, 0, 8),
+            replaced(root_init, 2, ""),
+            definition_request(12, source, 0, 8),
+            changed(root_init, "3", "[]"),
+            definition_request(13, source, 0, 8),
+            replaced(root_init, 4, ""),
+            replaced(source, 2, "import .pkg:leaf\ndef main():\n    print(0)\n"),
+            opened(nested, 1, good),
+            definition_request(14, source, 0, 12),
+            opened(pkg_init, 1, "include .other as leaf\n"),
+            definition_request(15, source, 0, 12),
+            replaced(pkg_init, 2, ""),
+            definition_request(16, source, 0, 12),
+            opened(pkg_flat, 1, good),
+            definition_request(17, source, 0, 12),
+            closed(pkg_flat),
+            definition_request(18, source, 0, 12),
+        ],
+    );
+    let reply = |id| {
+        frames
+            .iter()
+            .find(|frame| frame.get("id").and_then(JsonValue::as_u64) == Some(id))
+            .unwrap()
+            .get("result")
+            .unwrap()
+    };
+    for (id, uri) in [(10, leaf), (12, leaf), (14, nested), (16, nested), (18, nested)] {
+        assert_eq!(reply(id).get("uri").and_then(JsonValue::as_str), Some(uri));
+    }
+    for id in [11, 13, 15, 17] {
+        assert!(matches!(reply(id), JsonValue::Null), "{id}: {:?}", reply(id));
+    }
+    assert!(!project.0.join("no-cache").exists());
+}
+
+#[test]
 fn lsp_include_uses_direct_local_bindings_without_guessing_reexports() {
     let project = Project::new("lsp-include-definition");
     let root = "file:///virtual/project";

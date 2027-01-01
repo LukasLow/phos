@@ -150,6 +150,9 @@ struct Node<'a> {
     text: Option<&'a str>,
     path: LogicalPath,
     analysis: Option<analysis::Snapshot>,
+    // The compiler's static module export reader uses this same text signal.
+    // Do not guess its route from an incomplete or unavailable observation.
+    may_route_exports: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -172,6 +175,7 @@ fn destination(
     source: &[String],
     import: &ModulePath,
     open: &BTreeMap<LogicalPath, Vec<usize>>,
+    nodes: &[Node<'_>],
 ) -> Destination {
     if import.root.is_some() || import.relative_dots == 0 {
         // No guessed package, standard library or manifest resolution.
@@ -189,8 +193,37 @@ fn destination(
     if import.segments.is_empty() {
         return Destination::Unsupported;
     }
+    // module_file now consults __init__.phos at the base and each
+    // intermediate module for include aliases. Do not claim a direct
+    // lexical path when an observed entry may redirect or invalidate it.
+    // Unknown/unopened files remain outside this provisional buffer view.
+    let uncertain_entry = |stem: &[String]| {
+        let mut entry = stem.to_vec();
+        entry.push(INIT_FILE.into());
+        match open.get(&entry).map(Vec::as_slice) {
+            None => false,
+            Some([index]) => nodes[*index].may_route_exports,
+            Some(_) => true,
+        }
+    };
     let mut stem = source[..base_len].to_vec();
-    stem.extend(import.segments.iter().cloned());
+    if uncertain_entry(&stem) {
+        return Destination::Unsupported;
+    }
+    for (index, segment) in import.segments.iter().enumerate() {
+        stem.push(segment.clone());
+        if index + 1 == import.segments.len() {
+            break;
+        }
+        let mut flat = stem.clone();
+        flat.last_mut().expect("nonempty import").push_str(".phos");
+        // A flat intermediate module cannot be traversed as a folder.
+        // With an include it could redirect elsewhere; neither case is a
+        // positive proof of the lexical child path in the observed graph.
+        if open.contains_key(&flat) || uncertain_entry(&stem) {
+            return Destination::Unsupported;
+        }
+    }
     let mut file = stem.clone();
     file.last_mut().expect("nonempty import").push_str(".phos");
     let mut package = stem;
@@ -1140,6 +1173,7 @@ impl Roots {
                     text,
                     path,
                     analysis: text.map(analysis::snapshot),
+                    may_route_exports: text.is_none_or(|text| text.contains("include")),
                 })
             })
             .collect()
@@ -1166,7 +1200,7 @@ impl Roots {
                         .flat_map(|analysis| &analysis.imports)
                         .map(|import| Edge {
                             span: import.span,
-                            destination: destination(self, root, &node.path, import, &open),
+                            destination: destination(self, root, &node.path, import, &open, nodes),
                         })
                         .collect()
                 })
@@ -1400,7 +1434,7 @@ impl Roots {
             let mut candidate = import.clone();
             *candidate.segments.last_mut()? = leaf.clone();
             let Destination::Open(target) =
-                destination(self, root, &nodes[source].path, &candidate, &open)
+                destination(self, root, &nodes[source].path, &candidate, &open, &nodes)
             else {
                 continue;
             };
@@ -1772,6 +1806,7 @@ impl Roots {
                     text,
                     path,
                     analysis: text.map(analysis::snapshot),
+                    may_route_exports: text.is_none_or(|text| text.contains("include")),
                 });
             }
         }

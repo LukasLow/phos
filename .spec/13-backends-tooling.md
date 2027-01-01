@@ -174,8 +174,10 @@ importfreien Modus berücksichtigt, auch vor der Funktionsdeklaration.
 Relative Pfade mit `import` oder `include` führen zu eindeutig beobachteten
 bereiten Modulen; originale Namen mit `from ... import` oder `from ... include`
 zu eindeutigen gewöhnlichen Funktions-, expliziten Konstanten- und einfachen
-Typdeklarationen. Direkte gewöhnliche
-Aufrufe über einfache relative Modulalias- oder from-Importnamen werden
+Typdeklarationen. Ein beobachteter Einstieg mit möglichen Include-Routen,
+ein nicht synchronisierter Einstieg oder eine flache Zwischenmoduldatei
+verhindert einen geratenen direkten Pfadtreffer. Ungeöffnete Dateien
+werden auch dafür nicht gelesen. Direkte gewöhnliche Aufrufe über einfache relative Modulalias- oder from-Importnamen werden
 mit getrennten, höchstens 128 Bindungsnachweisen und vollständigem
 beobachteten Quell- und Zielgraphen am exakten Member- oder Aliasnamen zu
 einer direkt deklarierten freien Funktion mit einfacher skalarer Signatur
