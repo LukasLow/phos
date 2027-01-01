@@ -126,11 +126,11 @@ pub(super) fn build_all_apis(
                 hash_hex(&[m.fingerprint.module_head_hash.as_bytes(), shape.as_bytes()]);
         }
         let mut api =
-            ModuleApi::from_program_with_deps(&m.program, &visible, &checked.type_info, &types);
+            ModuleApi::exported_with_deps(&m.program, &visible, &checked.type_info, &types);
         api.units = units.units;
         api.fn_params.remove("main");
         let target = ResolvedTarget::Local(m.name.clone());
-        infos.insert(target.clone(), checked.type_info);
+        infos.insert(target.clone(), api.type_info.clone());
         apis.insert(target, api);
         if index + 1 < module_count {
             numeric_signatures.add_dependency(&m.name, &m.program);

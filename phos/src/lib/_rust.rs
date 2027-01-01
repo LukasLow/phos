@@ -58,7 +58,7 @@ mod mutation;
 pub mod object_blocks;
 #[path = "compiler/08-ownership/ownership.rs"]
 pub mod ownership;
-#[path = "module/resolver.rs"]
+#[path = "module/_rust.rs"]
 pub mod packages;
 #[path = "parser/parser.rs"]
 pub mod parser;
