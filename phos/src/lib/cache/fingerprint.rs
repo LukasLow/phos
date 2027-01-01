@@ -1,4 +1,5 @@
 use crate::timings::fs;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::ast::*;
@@ -646,13 +647,11 @@ fn canonical_expr(e: &Expr) -> String {
             format!("{}{op}{}", canonical_expr(start), canonical_expr(end))
         }
         Expr::Unary { op, expr, .. } => format!("({op:?} {})", canonical_expr(expr)),
-        Expr::Binary {
-            op, left, right, ..
-        } => format!(
-            "({} {op:?} {})",
-            canonical_expr(left),
-            canonical_expr(right)
-        ),
+        Expr::Binary { .. } => {
+            let mut out = String::new();
+            append_binary_expr(e, &mut out);
+            out
+        }
         Expr::OrElse { expr, fallback, .. } => {
             format!("({} || {})", canonical_expr(expr), canonical_expr(fallback))
         }
@@ -716,6 +715,23 @@ fn canonical_expr(e: &Expr) -> String {
     }
 }
 
+// A chain of binary expressions must not repeatedly copy its whole prefix.
+// Keep the existing canonical representation, writing it into one buffer.
+fn append_binary_expr(expr: &Expr, out: &mut String) {
+    if let Expr::Binary {
+        op, left, right, ..
+    } = expr
+    {
+        out.push('(');
+        append_binary_expr(left, out);
+        write!(out, " {op:?} ").expect("writing to String cannot fail");
+        append_binary_expr(right, out);
+        out.push(')');
+    } else {
+        out.push_str(&canonical_expr(expr));
+    }
+}
+
 fn canonical_top_comptime(cif: &TopComptimeIf) -> String {
     let branches: Vec<String> = cif
         .branches
@@ -750,6 +766,45 @@ fn canonical_top_block(b: &TopBlock) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_binary_fingerprints_preserve_canonical_bytes() {
+        use crate::span::Span;
+
+        let span = Span::new(1, 1, 1);
+        let int = |n| Expr::Int(n, span);
+        let binary = |op, left, right| Expr::Binary {
+            op,
+            left: Box::new(left),
+            right: Box::new(right),
+            span,
+        };
+        let mixed = binary(
+            BinaryOp::Mul,
+            binary(BinaryOp::Add, int(1), int(2)),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: Box::new(binary(BinaryOp::Sub, int(3), int(4))),
+                span,
+            },
+        );
+        assert_eq!(canonical_expr(&mixed), "((1 Add 2) Mul (Neg (3 Sub 4)))");
+
+        let mut left = int(0);
+        let mut right = int(0);
+        for _ in 0..256 {
+            left = binary(BinaryOp::Add, left, int(1));
+            right = binary(BinaryOp::Sub, int(1), right);
+        }
+        assert_eq!(
+            canonical_expr(&left),
+            format!("{}0{}", "(".repeat(256), " Add 1)".repeat(256))
+        );
+        assert_eq!(
+            canonical_expr(&right),
+            format!("{}0{}", "(1 Sub ".repeat(256), ")".repeat(256))
+        );
+    }
 
     #[test]
     fn parallel_fingerprints_preserve_canonical_bytes_and_item_order() {
