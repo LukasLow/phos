@@ -235,6 +235,154 @@ fn timing_flag_positions_do_not_consume_option_values_or_forwarded_arguments() {
 
 #[cfg(unix)]
 #[test]
+fn independent_leaf_metadata_checks_preserve_error_order_and_cache_keys() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let real_rustc = std::path::absolute(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("rustc"))
+            .find(|path| path.is_file())
+            .unwrap(),
+    )
+    .unwrap();
+    let p = Project::new("independent-checks");
+    p.write(
+        "main.phos",
+        "import .right\nfrom .facade import number\ndef main():\n    print(right:number(), number())\n",
+    );
+    p.write("right.phos", "def number() -> Int:\n    return 7\n");
+    p.write("left.phos", "def number() -> Int:\n    return 1\n");
+    p.write("facade.phos", "from .left import number\n");
+    p.write(
+        "bin/rustc",
+        r#"#!/bin/sh
+crate=""
+prev=""
+for arg in "$@"; do
+    if [ "$prev" = "--crate-name" ]; then crate="$arg"; break; fi
+    prev="$arg"
+done
+if [ "$crate" = right ] && [ "$PHOS_CHECK_FAIL" != none ]; then
+    sleep 0.05
+    echo "right metadata failure" >&2
+    exit 42
+fi
+if [ "$crate" = left ] && [ "$PHOS_CHECK_FAIL" != none ]; then
+    for arg in "$@"; do
+        case "$arg" in
+            dependency=*/right) echo "pending sibling search directory" >&2; exit 44 ;;
+        esac
+    done
+fi
+if [ "$crate" = left ] && [ "$PHOS_CHECK_FAIL" = both ]; then
+    echo "left metadata failure" >&2
+    exit 43
+fi
+exec "$PHOS_TEST_RUSTC" "$@"
+"#,
+    );
+    let wrapper = p.0.join("bin/rustc");
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(p.0.join("bin"))
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+
+    let invoke = |home: &str, fail: &str, timed: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_phos"));
+        cmd.current_dir(&p.0)
+            .env("PHOS_HOME", p.0.join(home))
+            .env("PATH", &path)
+            .env("PHOS_TEST_RUSTC", &real_rustc)
+            .env("PHOS_CHECK_FAIL", fail)
+            .args(["check", "main.phos"]);
+        if timed {
+            cmd.arg("--timings");
+        }
+        cmd.output().unwrap()
+    };
+    let markers = |home: &str, module: &str| {
+        let path =
+            p.0.join(home)
+                .join("cache/caches/meinproj/dev")
+                .join(module);
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name();
+                name.to_str()
+                    .is_some_and(|s| s.starts_with("check-") && s.ends_with(".ok"))
+            })
+            .count()
+    };
+    let both = invoke("both-fail", "both", false);
+    assert!(!both.status.success(), "{both:?}");
+    let error = String::from_utf8_lossy(&both.stderr);
+    assert!(error.contains("right metadata failure") && !error.contains("left metadata failure"));
+    assert_eq!(markers("both-fail", "right"), 0);
+    assert_eq!(markers("both-fail", "left"), 0);
+
+    let one = invoke("one-fail", "right", false);
+    assert!(!one.status.success(), "{one:?}");
+    assert!(String::from_utf8_lossy(&one.stderr).contains("right metadata failure"));
+    assert_eq!(markers("one-fail", "right"), 0);
+    let sibling_cached = std::thread::available_parallelism().map_or(1, usize::from) > 1;
+    assert_eq!(markers("one-fail", "left"), usize::from(sibling_cached));
+
+    let repaired = invoke("one-fail", "none", false);
+    assert!(repaired.status.success(), "{repaired:?}");
+    let expected = format!("module: {}/4 neu", 4 - usize::from(sibling_cached));
+    assert!(String::from_utf8_lossy(&repaired.stdout).contains(&expected));
+    let warm = invoke("one-fail", "none", true);
+    assert!(warm.status.success(), "{warm:?}");
+    let report = String::from_utf8_lossy(&warm.stderr);
+    assert!(report.contains("cache-total check-module hits=4 misses=0 invalidated=0"));
+
+    // A surviving marker without its .rmeta must take the serial repair path.
+    let right_cache = p.0.join("one-fail/cache/caches/meinproj/dev/right");
+    let artifacts: Vec<_> = fs::read_dir(&right_cache)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "rmeta"))
+        .collect();
+    assert!(!artifacts.is_empty());
+    for artifact in &artifacts {
+        fs::remove_file(artifact).unwrap();
+    }
+    let repair = invoke("one-fail", "none", false);
+    assert!(repair.status.success(), "{repair:?}");
+    assert!(String::from_utf8_lossy(&repair.stdout).contains("module: 1/4 neu"));
+    assert!(artifacts.iter().all(|artifact| artifact.exists()));
+
+    p.write("left.phos", "def number() -> Int:\n    return 2\n");
+    let body = invoke("one-fail", "none", false);
+    assert!(body.status.success(), "{body:?}");
+    assert!(String::from_utf8_lossy(&body.stdout).contains("module: 1/4 neu"));
+
+    // The effective head change must reach the facade and entry, while the
+    // independent right module remains cached.
+    p.write("left.phos", "def number() -> Float:\n    return 2.0\n");
+    let head = invoke("one-fail", "none", false);
+    assert!(head.status.success(), "{head:?}");
+    assert!(String::from_utf8_lossy(&head.stdout).contains("module: 3/4 neu"));
+
+    // Native/foreign leaf modules remain barriers even in a wide graph.
+    p.write(
+        "right.phos",
+        "def!rs number() -> Int:\n    return rs() -> Int { 7 }\n",
+    );
+    let foreign = invoke("foreign-fail", "right", false);
+    assert!(!foreign.status.success(), "{foreign:?}");
+    assert!(String::from_utf8_lossy(&foreign.stderr).contains("right metadata failure"));
+    assert_eq!(markers("foreign-fail", "right"), 0);
+    assert_eq!(markers("foreign-fail", "left"), 0);
+}
+
+#[cfg(unix)]
+#[test]
 fn rustc_version_process_accounting_matches_wrapper() {
     use std::{fs, os::unix::fs::PermissionsExt};
     // Keep the rustc basename: a rustup proxy may be a symlink.
