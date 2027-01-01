@@ -1,4 +1,4 @@
-import "os_env" as os
+import "phos_libs":os_env as os
 from .lookup import select_lookup
 
 def main():
