@@ -141,7 +141,7 @@ impl BodyChecker<'_> {
                 if literal
                     && !right
                         .wide_shift_literal_distance()
-                        .is_some_and(|count| count < kind.width())
+                        .is_some_and(|count| kind.accepts_shift(count))
                 {
                     return Err(PhosError::new(
                         self.hl_file,

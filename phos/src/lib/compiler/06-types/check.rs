@@ -463,6 +463,7 @@ fn sanitize_ident(s: &str) -> String {
 pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
     match name {
         "isize" => Some("Isize"),
+        "bigint" => Some("BigInt"),
         "int" => Some("Int"),
         "float" => Some("Float"),
         "bool" => Some("Bool"),
@@ -1736,7 +1737,7 @@ impl<'a> BodyChecker<'a> {
                 self.hl_file,
                 *span,
                 format!(
-                    "Ganzzahl mit {} Stellen benötigt einen Typ I256/U256 bis I4096/U4096.",
+                    "Ganzzahl mit {} Stellen benötigt einen Typ I256/U256 bis I4096/U4096 oder BigInt.",
                     span_digits.len()
                 ),
             )),

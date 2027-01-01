@@ -6,6 +6,7 @@
 |---|---|
 | Ganze Zahlen mit Vorzeichen | `I8`, `I16`, `I32`, `I64`, `I128`, `I256`, `I512`, `I1024`, `I2048`, `I4096` |
 | Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128`, `U256`, `U512`, `U1024`, `U2048`, `U4096` |
+| Ganze Zahlen mit dynamischer Bitbreite | `BigInt` |
 | Plattformabhängige Größe | `Usize` |
 | Gleitkommazahlen | `F32`, `F64` |
 
@@ -51,7 +52,7 @@ def main():
 
 Der Compiler prüft Dezimalliterale im Zieltyp der Bindung, des Parameters,
 des Rückgabewerts oder des anderen Operanden. Bei Zahlen oberhalb von
-`U128` muss dieser Typ aus dem Kontext hervorgehen. Bereits typisierte
+`U128` muss dieser Typ oder `BigInt` aus dem Kontext hervorgehen. Bereits typisierte
 Operanden müssen für breite Rechnungen in Breite und Vorzeichen übereinstimmen.
 Auf Modulebene ist eine breite Konstante ein explizit typisiertes Dezimalliteral
 wie `LIMIT U512 := 42`.
@@ -66,6 +67,36 @@ Ein Shift verwendet einen ganzzahligen Abstand bis einschließlich `U128` oder
 `I128` sowie `Usize`. Ungültige literale Abstände meldet der Compiler, dynamische
 prüft die Laufzeit. Links herausgeschobene Bits entfallen. Rechts rückt bei
 negativen Zahlen das Vorzeichen nach.
+
+### BigInt
+
+`BigInt` ist eine ganze Zahl mit Vorzeichen, deren Speicher bei Bedarf wächst.
+Ein Literal bekommt diesen Typ durch die Bindung, einen Parameter, den
+Rückgabetyp oder einen anderen Operanden. Bei einem typisierten Operanden
+ist kein stiller Wechsel zwischen `BigInt` und festen Ganzzahlen erlaubt.
+`Int` bleibt `I64`. Eine Modulkonstante braucht ein typisiertes Dezimalliteral.
+
+```phos
+def main():
+    start BigInt := 1
+    large := start << 5000
+    print(large >> 5000, large % 3)
+```
+
+Der Compiler zerlegt Literale in Wörter. Eine Bindung leiht einen vorhandenen
+Wert aus, `!copy` erzeugt eine unabhängige Kopie. Die Regeln für Rückgaben
+und `Clone` entsprechen denen der breiten festen Ganzzahlen.
+
+`+`, `-`, `*`, `//`, `%` und Vergleiche arbeiten ohne feste Bitgrenze.
+Die Division schneidet Richtung null ab. Der Rest hat das Vorzeichen des
+Dividenden, sofern er ungleich null ist. Ein Nullteiler bleibt ein Fehler.
+`/` ist für `BigInt` unzulässig.
+
+`&`, `|` und `^` verhalten sich wie im Zweierkomplement mit fortgesetztem
+Vorzeichen. Ein Linksshift erweitert die Zahl, ein Rechtsshift erweitert
+das Vorzeichen. Beispielsweise ergibt `-3 >> 1` im BigInt-Kontext `-2`.
+Der Abstand muss eine nichtnegative native Ganzzahl sein, die in `Usize`
+passt. Der verfügbare Speicher begrenzt die Größe eines Ergebnisses.
 
 ## Texte und Sammlungen
 
