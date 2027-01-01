@@ -35,8 +35,9 @@ unter kurzen Namen weiter. So lädt `import "phos_libs":web_http as http`
 das externe HTTP-Modul. Bei der Aufnahme in den Kern legen wir den
 Importpfad gemeinsam fest, etwa `web:http`.
 
-Die [Queue im Projektstamm](../../QUEUE.md) zeigt mit `python3 currentque.py`
-bis zu drei aktive Aufnahme-PRs. Jeder neue Ordner und jede Datei
+Im Projektstamm zeigt [`python3 currentque.py`](../../currentque.py) bis zu
+drei aktive Aufnahme-PRs (mit `--json` auch maschinenlesbar).
+Jeder neue Ordner und jede Datei
 unter `stdlib/` werden vorab gemeinsam festgelegt. Der Aufnahme-PR
 erklärt, warum das Modul in den Kern gehört und welche Abhängigkeiten es braucht.
 

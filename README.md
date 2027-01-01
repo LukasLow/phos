@@ -7,7 +7,7 @@ The standard library provides [core:compute](stdlib/core/compute/__init__.phos)
 and [prim:bit](stdlib/prim/bit/__init__.phos) for 64-bit unsigned integers.
 Experimental modules live in
 [phos_libs](https://github.com/LukasLow/phos_libs). See the
-[admission queue](QUEUE.md) and [library plan](.spec/stdlib/README.md).
+[open admission PRs](https://github.com/LukasLow/phos/pulls?q=is%3Apr+is%3Aopen+label%3A%22stdlib%3Aadmission%22+sort%3Acreated-desc) and [library plan](.spec/stdlib/README.md).
 
 ## Build and try it
 
