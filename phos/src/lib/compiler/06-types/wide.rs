@@ -32,7 +32,7 @@ pub(super) fn literal(
     expr: &mut Expr,
     kind: WideNumberKind,
     file: &str,
-    constant: Option<(u128, bool)>,
+    constant: Option<UntypedNumber>,
 ) -> Result<bool, PhosError> {
     let span = expr.span();
     if kind == WideNumberKind::Rational
@@ -62,10 +62,12 @@ pub(super) fn literal(
         );
         return Ok(true);
     }
-    let (digits, negative) =
-        if let Some((value, negative)) = constant.or_else(|| expr.integer_literal()) {
-            (value.to_string(), negative)
-        } else {
+    let (digits, negative) = match constant.or_else(|| expr.number_literal()) {
+        Some(UntypedNumber::Integer(value, negative)) => (value.to_string(), negative),
+        Some(UntypedNumber::Decimal(digits, negative)) if kind == WideNumberKind::Rational => {
+            (digits, negative)
+        }
+        _ => {
             let (magnitude, negative) = match &*expr {
                 Expr::Unary {
                     op: UnaryOp::Neg,
@@ -74,14 +76,12 @@ pub(super) fn literal(
                 } => (&**expr, true),
                 other => (other, false),
             };
-            match magnitude {
-                Expr::WideNumber(WideLiteral::Decimal(text), _) => (text.clone(), negative),
-                Expr::Float(value, _) if kind == WideNumberKind::Rational => {
-                    (value.digits.clone(), negative)
-                }
-                _ => return Ok(false),
-            }
-        };
+            let Expr::WideNumber(WideLiteral::Decimal(text), _) = magnitude else {
+                return Ok(false);
+            };
+            (text.clone(), negative)
+        }
+    };
     let literal = kind.literal(&digits, negative).ok_or_else(|| {
         PhosError::new(
             file,
@@ -122,14 +122,43 @@ impl BodyChecker<'_> {
         Some((self.dep_infos.get(module)?, member))
     }
 
-    pub(super) fn untyped_integer(&self, expr: &Expr) -> Option<(u128, bool)> {
-        if let Expr::Ident(name, _) = expr
-            && let Some(binding) = self.var_types.iter().rev().find_map(|s| s.get(name))
-        {
-            return binding.untyped_integer;
+    fn local_constant(&self, expr: &Expr) -> Option<&LocalBinding> {
+        let Expr::Ident(name, _) = expr else {
+            return None;
+        };
+        self.var_types.iter().rev().find_map(|s| s.get(name))
+    }
+
+    pub(super) fn untyped_number(&self, expr: &Expr) -> Option<UntypedNumber> {
+        if let Some(binding) = self.local_constant(expr) {
+            return binding.untyped_number.clone();
         }
         let (info, member) = self.imported_constant(expr)?;
-        info.untyped_integers.get(member).copied()
+        info.untyped_numbers.get(member).cloned()
+    }
+
+    pub(super) fn check_zero_divisor(&self, expr: &Expr) -> Result<(), PhosError> {
+        let mut value = expr;
+        while let Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+            ..
+        } = value
+        {
+            value = inner;
+        }
+        if self.local_constant(value).is_some_and(|b| b.known_zero)
+            || self
+                .imported_constant(value)
+                .is_some_and(|(info, name)| info.zero_constants.contains(name))
+        {
+            return Err(PhosError::new(
+                self.hl_file,
+                expr.span(),
+                "Division durch 0 ist nicht erlaubt.",
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn wide_kind(&self, expr: &Expr) -> Option<WideNumberKind> {
@@ -144,17 +173,6 @@ impl BodyChecker<'_> {
         expected: Option<&TypeExpr>,
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
-        if matches!(op, BinaryOp::Div | BinaryOp::FloorDiv | BinaryOp::Rem)
-            && self
-                .imported_constant(right)
-                .is_some_and(|(info, name)| info.zero_constants.contains(name))
-        {
-            return Err(PhosError::new(
-                self.hl_file,
-                right.span(),
-                "Division durch 0 ist nicht erlaubt.",
-            ));
-        }
         let shift = matches!(op, BinaryOp::Shl | BinaryOp::Shr);
         let compare = matches!(
             op,
@@ -179,7 +197,14 @@ impl BodyChecker<'_> {
             }
             let ty = WideNumberKind::Rational.ty(left.span());
             self.check_expected(left, Some(&ty), facts)?;
-            return self.check_expected(right, Some(&ty), facts);
+            self.check_expected(right, Some(&ty), facts)?;
+            if op == BinaryOp::Div {
+                self.check_zero_divisor(right)?;
+            }
+            return Ok(());
+        }
+        if matches!(op, BinaryOp::Div | BinaryOp::FloorDiv | BinaryOp::Rem) {
+            self.check_zero_divisor(right)?;
         }
         if !same_width(op) && !shift && !compare {
             self.check_expr(left, facts)?;

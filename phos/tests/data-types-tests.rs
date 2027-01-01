@@ -2493,3 +2493,75 @@ fn rational_reduces_across_word_boundaries() {
         "true true\ntrue true\n2 true\n",
     );
 }
+
+#[test]
+fn rational_optional_literals_keep_exact_context() {
+    Project::new().both(
+        r#"def price() -> Rational?:
+    return 1 / 3
+
+def main():
+    amount Rational? := 0.1
+    other Rational? := 0.1 + 0.2
+    missing Rational? := None
+    explicit Rational? := Some(2 / 3)
+    print(amount, price(), other, missing, explicit)
+"#,
+        "Some(1/10) Some(1/3) Some(3/10) None Some(2/3)\n",
+    );
+}
+
+#[test]
+fn rational_constant_zero_divisors_use_values_and_scope() {
+    let p = Project::new();
+    fs::write(p.dir.join("prices.phos"), "ZERO Rational := 0 / 3\n").unwrap();
+    for divisor in [
+        "(1 / 2 - 0.5)",
+        "(1 / 2 - 2 / 4)",
+        "(1 / 2 + -2 / 4)",
+        "(-(1 / 2) + 0.5)",
+        "(0.25 + 0.25 - 0.5)",
+        "(0.1 * 10 - (1 / 3) / (2 / 6))",
+        "(340282366920938463463374607431768211457 / 3 - 680564733841876926926749214863536422914 / 6)",
+    ] {
+        p.rejects(
+            &format!("def main():\n    amount Rational := 3\n    print(amount / {divisor})\n"),
+            "Division durch 0",
+        );
+    }
+    for scope in [
+        "from .prices import ZERO\ndef main():\n",
+        "def main():\n    ZERO Rational := 0 / 3\n",
+    ] {
+        for operation in [
+            "print(amount / ZERO)",
+            "amount /= ZERO",
+            "print(amount / -ZERO)",
+        ] {
+            p.rejects(
+                &format!("{scope}    amount Rational := 3\n    {operation}\n"),
+                "Division durch 0",
+            );
+        }
+    }
+    p.both("def main():\n    amount Rational := 3\n    print(amount / (1 / 2 - 2 / 5))\n    divisor Rational := 0\n    divisor = 2\n    amount /= divisor\n    print(amount)\n", "30\n3/2\n");
+}
+
+#[test]
+fn rational_untyped_decimal_bindings_keep_source_digits() {
+    let p = Project::new();
+    fs::write(p.dir.join("prices.phos"), "BASE := 9007199254740992.25\n").unwrap();
+    p.both(
+        r#"from .prices import BASE
+PRICE := 0.1
+
+def main():
+    REDUCTION := -0.02
+    amount Rational := PRICE
+    discount Rational := REDUCTION
+    large Rational := BASE
+    print(amount, amount + discount, large - 9007199254740992)
+"#,
+        "1/10 2/25 1/4\n",
+    );
+}

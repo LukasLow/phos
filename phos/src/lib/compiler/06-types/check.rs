@@ -428,7 +428,8 @@ pub fn check_module(
         if let Item::Const(c) = item
             && let Some(kind) = c.ty.as_ref().and_then(WideNumberKind::from_type)
         {
-            if !wide::literal(&mut c.value, kind, hl_file, None)? {
+            let constant = checker.untyped_number(&c.value);
+            if !wide::literal(&mut c.value, kind, hl_file, constant)? {
                 return Err(PhosError::new(
                     hl_file,
                     c.value.span(),
@@ -1226,7 +1227,8 @@ enum IfBranchType {
 
 struct LocalBinding {
     ty: TypeExpr,
-    untyped_integer: Option<(u128, bool)>,
+    untyped_number: Option<UntypedNumber>,
+    known_zero: bool,
 }
 
 struct BodyChecker<'a> {
@@ -1300,7 +1302,8 @@ impl<'a> BodyChecker<'a> {
                 name.to_string(),
                 LocalBinding {
                     ty: t,
-                    untyped_integer: None,
+                    untyped_number: None,
+                    known_zero: false,
                 },
             );
         }
@@ -1308,11 +1311,13 @@ impl<'a> BodyChecker<'a> {
 
     fn bind_value(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
         self.bind_var(name, ty.cloned().or_else(|| self.infer_expr_type(value)));
-        if ty.is_none()
-            && crate::checker::is_const_name(name)
+        if crate::checker::is_const_name(name)
             && let Some(binding) = self.var_types.last_mut().and_then(|s| s.get_mut(name))
         {
-            binding.untyped_integer = value.integer_literal();
+            if ty.is_none() {
+                binding.untyped_number = value.number_literal();
+            }
+            binding.known_zero = crate::data_types_check::zero(value);
         }
     }
 
@@ -1520,6 +1525,9 @@ impl<'a> BodyChecker<'a> {
                     ));
                 }
                 self.check_expected(value, ty.as_ref(), facts)?;
+                if *op == CompoundOp::Div {
+                    self.check_zero_divisor(value)?;
+                }
                 self.check_expr(target, facts)?;
                 if let Expr::Ident(name, _) = target {
                     if let Some(ConstVal::Flags(cid, bits)) = self.eval_const(value, facts) {
@@ -1720,8 +1728,25 @@ impl<'a> BodyChecker<'a> {
         expected: Option<&TypeExpr>,
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
+        // The backend wraps a plain value in Some. Give its literals the
+        // payload context here, without treating optional operands as numbers.
+        let expected = match expected {
+            Some(TypeExpr::Optional { inner, .. })
+                if WideNumberKind::from_type(inner).is_some()
+                    && !crate::errors_opt::is_none_literal(expr) =>
+            {
+                if crate::errors_opt::is_explicit_some(expr)
+                    && let Expr::Call { args, .. } = expr
+                    && let [arg] = args.as_mut_slice()
+                {
+                    return self.check_expected(&mut arg.value, Some(inner), facts);
+                }
+                Some(inner.as_ref())
+            }
+            other => other,
+        };
         if let Some(kind) = expected.and_then(WideNumberKind::from_type) {
-            if wide::literal(expr, kind, self.hl_file, self.untyped_integer(expr))? {
+            if wide::literal(expr, kind, self.hl_file, self.untyped_number(expr))? {
                 return Ok(());
             }
             if !matches!(

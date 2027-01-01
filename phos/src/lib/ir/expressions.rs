@@ -354,19 +354,26 @@ impl ModuleDot {
     }
 }
 
+/// Preserve the source of a fixed, unannotated number for contextual typing.
+#[derive(Debug, Clone)]
+pub enum UntypedNumber {
+    Integer(u128, bool),
+    Decimal(String, bool),
+}
+
 impl Expr {
-    /// An unannotated fixed binding can supply its original literal at a use site.
-    pub(crate) fn integer_literal(&self) -> Option<(u128, bool)> {
-        match self {
-            Self::Int(value, _) => Some((*value, false)),
+    pub(crate) fn number_literal(&self) -> Option<UntypedNumber> {
+        let (value, negative) = match self {
             Self::Unary {
                 op: UnaryOp::Neg,
                 expr,
                 ..
-            } => match **expr {
-                Self::Int(value, _) => Some((value, true)),
-                _ => None,
-            },
+            } => (expr.as_ref(), true),
+            value => (value, false),
+        };
+        match value {
+            Self::Int(n, _) => Some(UntypedNumber::Integer(*n, negative)),
+            Self::Float(n, _) => Some(UntypedNumber::Decimal(n.digits.clone(), negative)),
             _ => None,
         }
     }

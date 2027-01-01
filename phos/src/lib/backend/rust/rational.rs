@@ -7,7 +7,7 @@ use std::{cmp::Ordering, fmt};
 
 // The denominator is positive. Equality and ordering must also work
 // on unreduced pairs, so never derive them from the stored words.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Rational {
     numerator: BigInt,
     denominator: BigInt,
@@ -124,6 +124,12 @@ impl Eq for Rational {}
 impl PhosShow for Rational {
     fn phos_show(&self) -> String {
         self.to_string()
+    }
+}
+// Option and collections use Debug to render their contents.
+impl fmt::Debug for Rational {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 impl fmt::Display for Rational {

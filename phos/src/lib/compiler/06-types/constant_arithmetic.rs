@@ -1,5 +1,5 @@
 //! Conservative evaluation of numeric literal expressions.
-use crate::ast::{BinaryOp, Expr, UnaryOp, WideLiteral, WideNumberKind};
+use crate::ast::{BinaryOp, Expr, UnaryOp, WideLiteral};
 
 // Evaluate only literal trees. The caller supplies the numeric context, since
 // the same expression can fit in one integer type and overflow in another.
@@ -122,32 +122,29 @@ macro_rules! evaluate_float {
 evaluate_float!(eval_f32, f32);
 evaluate_float!(eval_f64, f64);
 
-// Directly compare normalized words so cancellation is exact even beyond
-// the range of i128 or the precision of f64.
-fn wide_parts(e: &Expr) -> Option<(WideNumberKind, bool, &[u64], &[u64])> {
-    match e {
+#[path = "constant_fraction.rs"]
+mod constant_fraction;
+
+// Exact cancellation does not require narrowing a 4096-bit literal to i128.
+fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
+    let (
         Expr::WideNumber(
             WideLiteral::Checked {
-                kind,
-                magnitude,
-                negative,
+                kind: lk,
+                magnitude: l,
+                negative: ln,
             },
             _,
-        ) => Some((*kind, *negative, magnitude, &[])),
+        ),
         Expr::WideNumber(
-            WideLiteral::Fraction {
-                negative,
-                numerator,
-                denominator,
+            WideLiteral::Checked {
+                kind: rk,
+                magnitude: r,
+                negative: rn,
             },
             _,
-        ) => Some((WideNumberKind::Rational, *negative, numerator, denominator)),
-        _ => None,
-    }
-}
-
-fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
-    let (Some((lk, ln, l, le)), Some((rk, rn, r, re))) = (wide_parts(left), wide_parts(right))
+        ),
+    ) = (left, right)
     else {
         return false;
     };
@@ -155,8 +152,8 @@ fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
         return false;
     }
     match op {
-        BinaryOp::Sub => le == re && l == r && ln == rn,
-        BinaryOp::Add => le == re && l == r && (ln != rn || zero(left)),
+        BinaryOp::Sub => l == r && ln == rn,
+        BinaryOp::Add => l == r && ln != rn,
         BinaryOp::Mul => zero(left) || zero(right),
         _ => false,
     }
@@ -183,6 +180,7 @@ pub(crate) fn zero(e: &Expr) -> bool {
             op, left, right, ..
         } => {
             wide_terms_cancel(*op, left, right)
+                || constant_fraction::zero(e)
                 || integer_value(e) == Some(0)
                 || (eval_f32(e) == Some(0.0) && eval_f64(e) == Some(0.0))
         }
