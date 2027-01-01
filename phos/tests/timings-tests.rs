@@ -251,7 +251,7 @@ fn independent_leaf_metadata_checks_preserve_error_order_and_cache_keys() {
     );
     p.write("right.phos", "def number() -> Int:\n    return 7\n");
     p.write("left.phos", "def number() -> Int:\n    return 1\n");
-    p.write("facade.phos", "from .left import number\n");
+    p.write("facade.phos", "from .left include number\n");
     p.write(
         "bin/rustc",
         r#"#!/bin/sh
