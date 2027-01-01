@@ -21,7 +21,7 @@ phos tools instructions - <<'EOF'
 def main():
     word U64 := 1234567
     total U64 := 0
-    for index in 0..10000:
+    for _index in 0..10000:
         word = word ^ (word << 13)
         word = word ^ (word >> 7)
         word = word ^ (word << 17)
