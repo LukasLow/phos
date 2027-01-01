@@ -316,7 +316,7 @@ fn template_package_and_ambiguous_names() {
     fs::create_dir(p.root.join("tools")).unwrap();
     fs::write(
         p.root.join("tools/__init__.phos"),
-        "from .math import number\n",
+        "from .math include number\n",
     )
     .unwrap();
     fs::write(
