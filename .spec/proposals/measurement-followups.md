@@ -2,7 +2,7 @@
 
 Status: offene Messaufgaben, keine Implementierung.
 
-Die vorhandenen lokalen Messprogramme dokumentieren Quellskalierung, Importkosten und kontrollierte Änderungen. Eine weitere Messreihe kann vollständig ausgeführte und ausgewählte Tests in gleichartigen synthetischen Projekten vergleichen. Ergebnisse müssen anhand der erwarteten Testausgaben und Statuswerte geprüft werden, bevor Laufzeiten ausgewertet werden.
+Die separat vorgeschlagenen lokalen Messprogramme sollen Quellskalierung, Importkosten und kontrollierte Änderungen dokumentieren. Weitere Messungen müssen auch `.tests/` und explizite Modul-Reexports berücksichtigen, ohne von einer schon integrierten betroffenen Testauswahl auszugehen. Eine weitere Messreihe kann vollständig ausgeführte und ausgewählte Tests in gleichartigen synthetischen Projekten vergleichen. Ergebnisse müssen anhand der erwarteten Testausgaben und Statuswerte geprüft werden, bevor Laufzeiten ausgewertet werden.
 
 Spezielle Experimente am nativen Backend sind davon getrennt und benötigen eine klar begrenzte, tatsächlich verfügbare lokale Testumgebung. Alte Messwerte sind keine Leistungsreferenz für den aktuellen Compiler.
 
