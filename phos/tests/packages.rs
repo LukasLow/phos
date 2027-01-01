@@ -353,7 +353,7 @@ fn git_local_path_packages_keep_distinct_logical_version_types() {
     );
     f.write(
         "outer/__init__.phos",
-        "from \"common\" import Record, make, read\n",
+        "from \"common\" include Record, make, read\n",
     );
     f.write("outer/shared/phos.toml", "name='shared'\n");
     f.write("outer/shared/__init__.phos", "type Record all:\n    number Int\n\ndef make() -> Record:\n    return Record(number=7)\n\ndef read(item_r Record) -> Int:\n    return item_r.number\n");
@@ -467,7 +467,7 @@ fn package_store_preserves_git_root_relative_entry() {
         "helper/phos.toml",
         &format!("name='helper'\n[deps]\nback='{SOURCE}#back@1.0.0'\n"),
     );
-    f.write("helper/__init__.phos", "from \"back\" import value\n");
+    f.write("helper/__init__.phos", "from \"back\" include value\n");
     f.tag("tool@v1.0.0");
     f.git(&["tag", "helper@v1.0.0"]);
     f.git(&["tag", "back@v1.0.0"]);
@@ -603,7 +603,7 @@ fn path_dependency_and_transitive_pin_conflict() {
         "local/phos.toml",
         &format!("name='local'\n[deps]\ndb='{SOURCE}#database@0.3.0'\n"),
     );
-    f.0.write("local/__init__.phos", "from \"db\" import value\n");
+    f.0.write("local/__init__.phos", "from \"db\" include value\n");
     f.0.write(
         "main.phos",
         "import \"local\" as lib\n\ndef main():\n    print(lib:value())\n",
@@ -763,7 +763,7 @@ fn local_get_uses_manifest_name_and_relative_path_without_a_lock() {
     p.write("modules/number lib/phos.toml", "name='numbers'\n");
     p.write(
         "modules/number lib/__init__.phos",
-        "from .helpers import value\n",
+        "from .helpers include value\n",
     );
     p.write(
         "modules/number lib/helpers.phos",
@@ -898,11 +898,14 @@ fn repository_library_resolves_self_relative_and_external_imports() {
     let f = Fixture::new("pkg-library");
     fs::remove_file(f.0.0.join("repo/phos.mod.toml")).unwrap();
     f.write("phos.toml", "[package]\nname='repo'\n");
-    f.write("__init__.phos", "import .lib:net\nimport .lib:ip\n");
+    f.write("__init__.phos", "include .lib:net\ninclude .lib:ip\n");
     f.write("lib/__init__.phos", "");
     f.write("lib/ip.phos", "def value() -> Int:\n    return 21\n");
     f.write("lib/net/__init__.phos","import \"repo\":ip as a\nimport ..ip as b\n\ndef total() -> Int:\n    return a:value() + b:value()\n");
     f.write(".dev/unused.phos", "invalid");
+    f.write("lib/net/.tests/a.phos", "invalid");
+    f.write("lib/net/.env", "ignored");
+    f.write("lib/net/cmd/demo.phos", "def main():\n    print(1)\n");
     f.write(
         "main.phos",
         "import \"repo\":net as n\n\ndef main():\n    print(n:total())\n",
@@ -916,6 +919,9 @@ fn repository_library_resolves_self_relative_and_external_imports() {
     ));
     assert!(dir.join("lib/ip.phos").is_file());
     assert!(!dir.join(".dev").exists());
+    assert!(!dir.join("lib/net/.tests").exists());
+    assert!(!dir.join("lib/net/.env").exists());
+    assert!(dir.join("lib/net/cmd/demo.phos").is_file());
     f.0.write(
         "main.phos",
         "import \"repo\":net as n\n\ndef main():\n    print(n:total())\n",
@@ -953,7 +959,7 @@ fn repository_module_reexports_and_two_independent_programs() {
     f.write("phos.toml", "name='repo'\n");
     f.write(
         "__init__.phos",
-        "import:\n    .libs:net_http as http\n\ndef answer() -> Int:\n    return 7\n\ndef main():\n    print(answer())\n",
+        "include:\n    .libs:net_http as http\n\ndef answer() -> Int:\n    return 7\n\ndef main():\n    print(answer())\n",
     );
     f.write(
         "libs/net_http/__init__.phos",

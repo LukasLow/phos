@@ -77,10 +77,26 @@ Definitionen und explizite Reexporte bereit.
 
 ```phos
 # http/__init__.phos
-from .response import status
+from .response include status
 ```
 
-Damit ist `status` über `http:status()` erreichbar. Weitere Namen aus
+Ein `import` bindet Namen nur lokal. Ein `include` bindet sie lokal und
+stellt sie zusätzlich über das aktuelle Modul bereit. Für ein ganzes Modul
+schreibst du `include .handlers:auth as login`, für ein einzelnes Symbol
+`from .handlers:auth include verify as check`. Ein Modulpfad nach `include`
+beginnt mit einem Punkt. Mehrere Module lassen sich wie bei `import` bündeln.
+
+```phos
+include:
+    .handlers:auth as login
+    .handlers:profile
+```
+
+Der Alias gilt auf der jeweiligen Ebene. Ein Name darf nicht zugleich auf
+ein anderes Modul oder eine eigene Definition verweisen. Jeder Ordner
+entscheidet in seinem eigenen Einstieg, welche Namen er weiterreicht.
+
+Im Beispiel mit `response` ist `status` über `http:status()` erreichbar. Weitere Namen aus
 `response.phos` bleiben im Untermodul. Die Datei `main.phos` dient als
 Programmeinstieg. Sie ersetzt beim Import eines Paketordners keine
 `__init__.phos`.
@@ -119,7 +135,7 @@ db = { path = "../database" }
 Jedes Paket löst seine Aliase im eigenen Manifest auf. Lokale Pfade
 beginnen am Manifest. Ein Git-Repository veröffentlicht eine Bibliothek.
 Im Stamm stehen `phos.toml` und der Bibliothekseinstieg `__init__.phos`.
-Ein statischer, relativer Modulimport im Einstieg wie `import .libs:net_http`
+Ein relativer Moduleintrag im Einstieg wie `include .lib:net_http`
 stellt das Modul unter `"repo":net_http` bereit. Mit `as http` heißt es
 `"repo":http`. Auch `from "repo" import http as h` bindet das Modul.
 Ausgewählte Module werden direkt aufgelöst. Die übrigen Importe des

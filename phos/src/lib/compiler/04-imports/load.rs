@@ -149,7 +149,7 @@ impl Driver {
         }
         evaluate_program(&mut program, ctx, &hl_display)
             .map_err(|e| CompileError::Frontend(e.render(&hl_source)))?;
-        crate::source::expand_reexports(&mut program, |name| {
+        crate::source::expand_reexports(&mut program, hl_path, &owner.manifest.root_dir, |name| {
             let package = if name == owner.manifest.name {
                 owner
             } else {
@@ -244,6 +244,7 @@ impl Driver {
                 }
             };
             resolved_imports.from_imports.push(ResolvedFromImport {
+                exported: fimp.exported,
                 target,
                 symbols: fimp.symbols.clone(),
                 span: fimp.span,

@@ -79,14 +79,18 @@ Die `phos.toml` im Stamm benennt das Projekt. Die Datei `__init__.phos`
 kann Module aus Unterordnern unter einem kurzen Namen anbieten.
 
 ```phos
-import .lib:net_ip
-import .lib:web_http as http
+include .lib:net_ip
+include .lib:web_http as http
 ```
 
 Für das Projekt `phos_libs` funktionieren damit `import "phos_libs":net_ip as ip`
 und `from "phos_libs" import http`. Der ursprüngliche Pfad wie
 `"phos_libs":lib:web_http` bleibt gültig. Die Module teilen sich eine
 Version und brauchen untereinander keine Einträge in `[deps]`.
+
+Beim Laden aus Git bleiben Dateien und Ordner mit führendem Punkt auf
+allen Ebenen außerhalb des Stores. Lokale Phos-Tests unter `.tests/` führt
+`phos test .` mit aus. Programme unter `cmd/` bleiben installierbar.
 
 ## Mehrere Programme installieren
 

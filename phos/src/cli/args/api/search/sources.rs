@@ -161,12 +161,8 @@ fn walk(
 ) -> Result<(), String> {
     let packages =
         (source == Source::Stdlib).then(|| phos::stdlib_loader::available_std_packages(root));
-    let mut routes = BTreeMap::new();
-    if source != Source::Stdlib && root.join("phos.toml").is_file() {
-        for (name, path) in phos::source::module_exports(root)? {
-            routes.insert(path.iter().collect::<PathBuf>(), name);
-        }
-    }
+    let mut routes = BTreeMap::<PathBuf, PathBuf>::new();
+    let mut includes = BTreeMap::<PathBuf, Vec<String>>::new();
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
         let namespace = packages.as_ref().is_some_and(|packages| {
@@ -182,10 +178,8 @@ fn walk(
             .map_err(error)?
             .collect::<io::Result<Vec<_>>>()
             .map_err(error)?;
-        let mut public = BTreeMap::new();
-        if source == Source::Stdlib {
-            entries.sort_by_key(|e| !phos::source::is_init(&e.path()));
-        }
+        // Routers register aliases before any sibling or descendant is scanned.
+        entries.sort_by_key(|e| !phos::source::is_init(&e.path()));
         for item in entries {
             let path = item.path();
             let ty = item.file_type().map_err(error)?;
@@ -213,14 +207,15 @@ fn walk(
             let data = read(&path, &info, 4 << 20)?;
             let rel = path.strip_prefix(root).unwrap();
             let mut module = rel.with_extension("");
-            if (source == Source::Stdlib && !single) || phos::source::is_init(&path) {
+            if phos::source::is_init(&path) {
                 module.pop();
             }
+            let physical = module.clone();
             if let Some((base, name)) = module
                 .ancestors()
                 .find_map(|dir| routes.get(dir).map(|name| (dir, name)))
             {
-                module = Path::new(name).join(module.strip_prefix(base).unwrap());
+                module = name.join(module.strip_prefix(base).unwrap());
             }
             let prefix = std::iter::once(alias)
                 .filter(|s| !s.is_empty())
@@ -236,12 +231,38 @@ fn walk(
                 Source::Stdlib => format!("stdlib/{relative}"),
                 _ => relative,
             };
-            if source == Source::Stdlib && phos::source::is_init(&path) {
-                public = super::super::sources::exports(&data);
+            if phos::source::is_init(&path) && data.contains("include") {
+                let aliases = if source == Source::Stdlib {
+                    BTreeMap::new()
+                } else {
+                    phos::source::module_exports(&dir)?
+                };
+                for (name, segments) in &aliases {
+                    let target = physical.join(segments.iter().collect::<PathBuf>());
+                    routes.insert(target, module.join(name));
+                }
+                for (segments, symbols) in super::super::sources::exports(&data) {
+                    let mut target = physical.clone();
+                    if let Some(route) = aliases.get(&segments[0]) {
+                        target.extend(route);
+                        target.extend(&segments[1..]);
+                    } else {
+                        target.extend(segments);
+                    }
+                    for (original, public) in symbols {
+                        // Propagate re-exports from ancestors through this router.
+                        let mut names = includes
+                            .get(&physical.join(&public))
+                            .cloned()
+                            .unwrap_or_default();
+                        names.push(format!("{prefix}{public}"));
+                        includes
+                            .entry(target.join(original))
+                            .or_default()
+                            .extend(names);
+                    }
+                }
             }
-            let renames = path
-                .file_stem()
-                .and_then(|stem| public.get(stem.to_string_lossy().as_ref()));
             let program = data
                 .contains("docs")
                 .then(|| super::super::sources::declarations(&data, &file).ok())
@@ -266,22 +287,30 @@ fn walk(
                 });
             }
             let apis = program.as_ref().map_or(&[][..], |p| p.apis.as_slice());
-            for mut sym in symbols::scan(&data, apis) {
+            for sym in symbols::scan(&data, apis) {
                 let receiver = sym.name.split('.').next().unwrap_or_default();
-                if internal {
-                    let Some(alias) = renames.and_then(|m| m.get(receiver)) else {
-                        continue;
-                    };
-                    sym.name.replace_range(..receiver.len(), alias);
+                if let Some(names) = includes.get(&physical.join(receiver)) {
+                    for public in names {
+                        add(Hit {
+                            source,
+                            kind: sym.kind,
+                            name: format!("{public}{}", &sym.name[receiver.len()..]),
+                            description: sym.description.clone(),
+                            file: file.clone(),
+                            line: sym.line,
+                        });
+                    }
                 }
-                add(Hit {
-                    source,
-                    kind: sym.kind,
-                    name: format!("{prefix}{}", sym.name),
-                    description: sym.description,
-                    file: file.clone(),
-                    line: sym.line,
-                });
+                if !internal {
+                    add(Hit {
+                        source,
+                        kind: sym.kind,
+                        name: format!("{prefix}{}", sym.name),
+                        description: sym.description,
+                        file: file.clone(),
+                        line: sym.line,
+                    });
+                }
             }
         }
     }
@@ -399,7 +428,7 @@ path = "../lib"
         fs::write(stdlib.join("web/other.phos"), "def internal():").unwrap();
         fs::write(
             http.join("__init__.phos"),
-            "from .requests import send as get\n",
+            "from .requests include send as get\n",
         )
         .unwrap();
         fs::write(

@@ -206,6 +206,10 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
         let (meta, path) = std::str::from_utf8(row)?
             .split_once('\t')
             .ok_or("Git-Baum ungültig")?;
+        // Filter before requesting any blobs, including nested development files.
+        if path.split('/').any(|part| part.starts_with('.')) {
+            continue;
+        }
         if !super::safe_path(path) {
             return Err(format!("Unsicherer Git-Pfad: {path}").into());
         }
@@ -245,9 +249,6 @@ fn extract(repo: &Path, sha: &str, name: &str, tree: &Path) -> Result<u64> {
     let mut files = Vec::new();
     for (path, meta) in entries {
         if path == index {
-            continue;
-        }
-        if !legacy && (path.starts_with(".dev") || path.starts_with(".github")) {
             continue;
         }
         if path.starts_with(root) {

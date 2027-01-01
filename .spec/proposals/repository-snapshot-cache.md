@@ -9,8 +9,9 @@ bei einer Transportumleitung Teil der Identität. Der volle Commit aus
 
 Git fordert den Commit mit `--depth=1 --filter=blob:none` an. Phos liest
 `phos.toml` im Stamm dieses Commits. Eine Bibliothek und ihre Programme
-teilen sich den Quellbaum. Die Ordner `.dev/` und `.github/` im Stamm
-bleiben bei neuen Repository-Quellen außerhalb des Stores. Die Auswahl
+teilen sich den Quellbaum. Dateien und Ordner mit führendem Punkt bleiben auf jeder Ebene
+bei neuen Git-Quellen außerhalb des Stores. Lokal findet `phos test`
+auch Phos-Dateien unter `.tests/`. Die Auswahl
 mit `--bin` ändert weder den Store-Pfad noch die Versionsauswahl.
 Server ohne Filterunterstützung können den gesamten Commit übertragen.
 
