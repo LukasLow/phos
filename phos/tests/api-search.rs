@@ -101,7 +101,11 @@ fn offline() {
         .collect::<Vec<_>>();
     let mut groups = sources;
     groups.dedup();
-    assert_eq!(groups, ["core", "deps", "project"]);
+    if phos::embedded_stdlib::bundled_files().is_empty() {
+        assert_eq!(groups, ["core", "deps", "project"]);
+    } else {
+        assert_eq!(groups, ["core", "stdlib", "deps", "project"]);
+    }
     assert_eq!(hits[0].get("line").unwrap().as_u64(), Some(0));
     let local = names(&json)
         .into_iter()
@@ -295,18 +299,10 @@ fn stdlib_aliases_and_unimported_files() {
         .unwrap();
     assert!(out.status.success());
     let json = String::from_utf8(out.stdout).unwrap();
-    // Built-in modules also have qualified names. Check the source instead
-    // of assuming every colon belongs to a file-backed package.
-    let parsed = parse_json(&json).unwrap();
-    let hits = parsed.as_array().unwrap();
-    assert!(hits.iter().any(
-        |h| h.get("source").and_then(JsonValue::as_str) == Some("core")
-            && h.get("name").and_then(JsonValue::as_str) == Some("core:compute:popcount")
-    ));
     assert_eq!(
-        hits.iter()
-            .filter(|h| h.get("source").and_then(JsonValue::as_str) != Some("core"))
-            .map(|h| h.get("name").unwrap().as_str().unwrap())
+        names(&json)
+            .into_iter()
+            .filter(|n| n.contains(':'))
             .collect::<Vec<_>>(),
         ["web:net:Socket", "web:net:Socket.open", "web:net:Status"]
     );

@@ -24,13 +24,6 @@ Die [Compilersteuerung](../phos/src/lib/compiler/pipeline.rs) verbindet die
 Schritte. Die Verzeichnisse im Compiler gliedern Zuständigkeiten.
 Sie definieren keine öffentliche, versionierte IR-Schnittstelle.
 
-## Eingebaute Rechenoperationen
-
-Der Compiler bettet die [API von `core:compute`](../phos/src/lib/compiler/compute.phos)
-für die Typprüfung und die Offline-Hilfe ein. Das Rust-Backend verwendet die
-`u64`-Operationen der Laufzeitbibliothek. Die konkrete Maschineninstruktion
-hängt von der Zielplattform ab.
-
 ## Prüfungen und Artefakte
 
 `phos check` prüft das Ziel ohne abschließendes Linken eines Programms.

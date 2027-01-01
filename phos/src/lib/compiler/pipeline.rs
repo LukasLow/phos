@@ -124,7 +124,6 @@ struct LoadedStd {
 
 enum ResolvedPathResult {
     Core,
-    Compute,
     Std(String),
     Local { mod_id: String, file_path: PathBuf },
 }

@@ -16,21 +16,6 @@ pub(super) fn build_all_apis(
         .iter()
         .map(|(name, info)| (ResolvedTarget::Std(name.clone()), info.clone()))
         .collect();
-    if modules.iter().any(|m| {
-        let imports = &m.resolved_imports;
-        imports
-            .modules
-            .iter()
-            .any(|i| i.target == ResolvedTarget::Compute)
-            || imports
-                .from_imports
-                .iter()
-                .any(|i| i.target == ResolvedTarget::Compute)
-    }) {
-        let api = crate::compute::API.clone();
-        infos.insert(ResolvedTarget::Compute, api.type_info.clone());
-        apis.insert(ResolvedTarget::Compute, api);
-    }
     let std_names = std.apis.keys().cloned().collect();
     // A later consumer can encounter these private keys through re-exports.
     // Keep them available to type resolution, outside the visible module set.
@@ -67,7 +52,6 @@ pub(super) fn build_all_apis(
                     ResolvedTarget::Local(id) => format!(".{id}"),
                     ResolvedTarget::Std(package) => format!("std/{package}"),
                     ResolvedTarget::Core => "std/core".to_owned(),
-                    ResolvedTarget::Compute => crate::compute::NAME.to_owned(),
                 };
                 if let Some(info) = infos.get(&resolved.target) {
                     symbol_types

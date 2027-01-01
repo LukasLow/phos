@@ -176,7 +176,6 @@ impl Driver {
             )?;
             let target = match resolved {
                 ResolvedPathResult::Core => ResolvedTarget::Core,
-                ResolvedPathResult::Compute => ResolvedTarget::Compute,
                 ResolvedPathResult::Std(pkg) => {
                     if !std_deps.contains(&pkg) {
                         std_deps.push(pkg.clone());
@@ -224,7 +223,6 @@ impl Driver {
             )?;
             let target = match resolved {
                 ResolvedPathResult::Core => ResolvedTarget::Core,
-                ResolvedPathResult::Compute => ResolvedTarget::Compute,
                 ResolvedPathResult::Std(pkg) => {
                     if !std_deps.contains(&pkg) {
                         std_deps.push(pkg.clone());

@@ -57,8 +57,7 @@ fn fingerprint(path: &Path, hash: &mut DefaultHasher) {
             .collect();
         files.sort();
         for file in files {
-            if !file.is_symlink()
-                && (file.is_dir() || file.extension().is_some_and(|s| s == "rs" || s == "phos"))
+            if !file.is_symlink() && (file.is_dir() || file.extension().is_some_and(|s| s == "rs"))
             {
                 fingerprint(&file, hash);
             }

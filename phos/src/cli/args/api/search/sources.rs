@@ -210,10 +210,6 @@ fn walk(
             if phos::source::is_init(&path) {
                 module.pop();
             }
-            // The built-in module always wins, even with a PHOS_STDLIB override.
-            if source == Source::Stdlib && module == Path::new("core/compute") {
-                continue;
-            }
             let physical = module.clone();
             if let Some((base, name)) = module
                 .ancestors()

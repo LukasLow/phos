@@ -295,35 +295,3 @@ pub mod prelude {
         }
     }
 }
-
-/// Compiler-backed scalar operations exported through core:compute.
-pub mod compute {
-    #[inline]
-    pub fn popcount(value: u64) -> i64 {
-        value.count_ones().into()
-    }
-    #[inline]
-    pub fn leading_zeros(value: u64) -> i64 {
-        value.leading_zeros().into()
-    }
-    #[inline]
-    pub fn trailing_zeros(value: u64) -> i64 {
-        value.trailing_zeros().into()
-    }
-    #[inline]
-    pub fn reverse_bits(value: u64) -> u64 {
-        value.reverse_bits()
-    }
-    #[inline]
-    pub fn swap_bytes(value: u64) -> u64 {
-        value.swap_bytes()
-    }
-    #[inline]
-    pub fn rotate_left(value: u64, amount: i64) -> u64 {
-        value.rotate_left(amount.rem_euclid(64) as u32)
-    }
-    #[inline]
-    pub fn rotate_right(value: u64, amount: i64) -> u64 {
-        value.rotate_right(amount.rem_euclid(64) as u32)
-    }
-}

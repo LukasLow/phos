@@ -29,8 +29,6 @@ mod codegen_tests;
 mod comptime_tests;
 #[path = "concurrency-tests.rs"]
 mod concurrency_tests;
-#[path = "core-compute.rs"]
-mod core_compute;
 #[path = "data-types-tests.rs"]
 mod data_types_tests;
 mod distribution;

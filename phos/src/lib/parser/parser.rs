@@ -32,29 +32,19 @@ pub(crate) fn parse_for_lint(
     file: &str,
 ) -> Result<(Program, Vec<ModuleDot>), PhosError> {
     let _timing = crate::timings::span("parsing");
-    let mut p = Parser::new(tokens, file);
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        file,
+        current_foreign: None,
+        in_test: false,
+        dotted_paths: Vec::new(),
+    };
     let program = p.parse_program()?;
     Ok((program, p.dotted_paths))
 }
 
-/// Compiler-owned API contracts have signatures but no Phos function body.
-pub(crate) fn builtin_signature(signature: &str, file: &str) -> Result<FnDecl, PhosError> {
-    let tokens = crate::lexer::lex(&format!("def {signature}\n"), file)?;
-    Parser::new(tokens, file).parse_fn(true)
-}
-
 impl<'a> Parser<'a> {
-    fn new(tokens: Vec<Token>, file: &'a str) -> Self {
-        Self {
-            tokens,
-            pos: 0,
-            file,
-            current_foreign: None,
-            in_test: false,
-            dotted_paths: Vec::new(),
-        }
-    }
-
     fn peek(&self) -> &Token {
         &self.tokens[self.pos.min(self.tokens.len() - 1)]
     }

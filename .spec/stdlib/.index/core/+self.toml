@@ -1,1 +1,1 @@
-description = "Built-in modules for compiler hooks and intrinsics. Available without an installed standard library."
+description = "Standard library access to compiler hooks and intrinsics."

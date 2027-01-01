@@ -197,10 +197,6 @@ pub(super) fn resolve_module_path(
         return Ok(ResolvedPathResult::Local { mod_id, file_path });
     }
 
-    if crate::compute::matches(path) {
-        return Ok(ResolvedPathResult::Compute);
-    }
-
     // Legacy stdlib overrides may only provide the built-in core.
     if path.segments == ["core"] && !std_names.contains("core") {
         return Ok(ResolvedPathResult::Core);
@@ -233,10 +229,7 @@ pub(crate) fn local_import_suggestion(
     manifest: &PackageManifest,
     std_names: &HashSet<String>,
 ) -> Option<String> {
-    if !path.is_bare()
-        || crate::compute::matches(path)
-        || path.segments == ["core"]
-        || std_names.contains(&path.segments.join("__"))
+    if !path.is_bare() || path.segments == ["core"] || std_names.contains(&path.segments.join("__"))
     {
         return None;
     }

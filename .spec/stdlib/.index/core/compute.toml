@@ -1,4 +1,4 @@
-description = "Compiler hooks and intrinsics for scalar computation. The backend implements each operation for the target without requiring a specific instruction or device."
+description = "Scalar U64 operations backed by Rust intrinsics. No specific machine instruction is guaranteed."
 
 [functions]
 popcount = "Count set bits in a U64 and return an Int in 0 through 64."

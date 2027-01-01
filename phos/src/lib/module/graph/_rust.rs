@@ -31,7 +31,6 @@ enum Module {
     },
     Std(PathBuf),
     Core,
-    Compute,
     Remote {
         repo: String,
         version: String,
@@ -243,7 +242,6 @@ impl Reader<'_> {
                     &self.std_names,
                 )? {
                     ResolvedPathResult::Core => Module::Core,
-                    ResolvedPathResult::Compute => Module::Compute,
                     ResolvedPathResult::Std(name) => Module::Std(
                         crate::stdlib_loader::package_source(&self.std_dir, &name)
                             .map_err(CompileError::Frontend)?,
