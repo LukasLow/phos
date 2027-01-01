@@ -1,0 +1,21 @@
+from .count_ones import count_ones
+
+api def count_zeros:
+    version "0.1.0"
+    docs:
+        summary "Zählt alle ungesetzten Bits im Wort."
+    input:
+        value U64
+    output Int
+    errors None
+    permission None
+
+def count_zeros(value U64) -> Int:
+    return 64 - count_ones(value)
+
+test "count_zeros für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert count_zeros(0) == 64
+    assert count_zeros(13) == 61
+    assert count_zeros(full) == 0

@@ -142,8 +142,7 @@ pub(crate) fn check_with_imports<'a>(
     let _timing = crate::timings::span("type-analysis");
     let mut checker = Checker::new(file);
     for (imp, api) in program.imports.iter().zip(modules) {
-        if imp.path.segments.len() > 1
-            && imp.path.is_bare()
+        if imp.path.is_bare()
             && let Some(api) = api
         {
             checker
@@ -172,11 +171,7 @@ pub(crate) fn module_dots(
     // Source-only lint cannot enumerate implicit unit types provided by
     // subpackages. Preserve potential scale accesses, even when a regular
     // module alias must first be renamed to resolve a conflict.
-    if program
-        .imports
-        .iter()
-        .any(|i| i.path.segments.len() > 1 && i.path.is_bare())
-    {
+    if program.imports.iter().any(|i| i.path.is_bare()) {
         checker.type_names.extend(
             program
                 .imports
@@ -270,7 +265,7 @@ impl<'a> Checker<'a> {
                 // Re-exports may change the spelling of a constant (ALPHABET as alphabet).
                 if api.map_or_else(
                     || is_const_name(name),
-                    |api| api.const_types.contains_key(name),
+                    |api| api.type_info.const_types.contains_key(name),
                 ) {
                     self.module_consts.insert(symbol.local_name().to_owned());
                 }
@@ -300,7 +295,21 @@ impl<'a> Checker<'a> {
                     )
                     .with_hint("Jede Konstante auf Modulebene darf nur einmal angelegt werden."));
                 }
-                self.check_const_expr(&c.value, &c.name)?;
+                // Only a typed module constant can contain an oversized literal.
+                // Its exact signed bounds are checked during type analysis.
+                let magnitude = match &c.value {
+                    Expr::Unary {
+                        op: UnaryOp::Neg,
+                        expr,
+                        ..
+                    } => expr.as_ref(),
+                    other => other,
+                };
+                if !matches!(magnitude, Expr::WideInt(..))
+                    || c.ty.as_ref().and_then(WideIntKind::from_type).is_none()
+                {
+                    self.check_const_expr(&c.value, &c.name)?;
+                }
                 self.module_consts.insert(c.name.clone());
                 module_scope.insert(
                     c.name.clone(),
@@ -558,6 +567,11 @@ impl<'a> Checker<'a> {
 
     fn check_const_expr(&mut self, expr: &Expr, const_name: &str) -> Result<(), PhosError> {
         match expr {
+            Expr::WideInt(_, span) => Err(PhosError::new(
+                self.file,
+                *span,
+                "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096.",
+            )),
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
             Expr::Quantity { unit, span, .. } => self.check_unit_path(unit.as_deref(), *span),
             Expr::Embed(..) | Expr::UnitNumber(..) => Ok(()),
@@ -1378,6 +1392,7 @@ impl<'a> Checker<'a> {
                 self.pop_scope();
                 Ok(())
             }
+            Expr::WideInt(..) => Ok(()),
             Expr::ForeignBlock { inputs, ret, .. } => {
                 if let Some(ty) = ret {
                     self.check_type_modules(ty)?;

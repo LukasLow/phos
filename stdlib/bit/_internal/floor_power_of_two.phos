@@ -1,0 +1,32 @@
+from .bit_len import bit_len
+
+api def floor_power_of_two:
+    version "0.1.0"
+    docs:
+        summary "Rundet zur nächsten Zweierpotenz ab. Null liefert einen Fehler."
+    input:
+        value U64
+    output U64
+    errors Str
+    permission None
+
+def floor_power_of_two(value U64) -> Result[U64, Str]:
+    if value == 0:
+        return Err("Keine positive Zweierpotenz")
+    one U64 := 1
+    return one << (bit_len(value) - 1)
+
+test "floor_power_of_two für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    full := high | (high - 1)
+    assert floor_power_of_two(0) == Err("Keine positive Zweierpotenz")
+    assert floor_power_of_two(1) == Ok(1)
+    assert floor_power_of_two(13) == Ok(8)
+    assert floor_power_of_two(full) == Ok(high)
+
+test "Übergänge beim Abrunden":
+    one U64 := 1
+    for index in 1..64:
+        power := one << index
+        assert floor_power_of_two(power) == Ok(power)
+        assert floor_power_of_two(power - 1) == Ok(power >> 1)

@@ -276,6 +276,7 @@ impl<'a> Resolver<'a> {
             repo.clone()
         };
         if let Some(path) = program {
+            crate::source::check_internal(path, &target, None)?;
             target = program_entry(&target, path)?;
         }
         let origin = GitOrigin {

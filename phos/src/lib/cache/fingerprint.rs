@@ -609,6 +609,7 @@ fn canonical_expr(e: &Expr) -> String {
             format!("object({},{})", canonical_expr(head), canonical_stmts(body))
         }
         Expr::Int(v, _) => v.to_string(),
+        Expr::WideInt(value, _) => format!("wide({value:?})"),
         Expr::Float(v, _) => format!("{v:?}"),
         Expr::Str(s, _) => format!("{s:?}"),
         Expr::Bool(b, _) => b.to_string(),
