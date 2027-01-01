@@ -1,3 +1,5 @@
+from .bit_len import bit_len
+
 api def floor_power_of_two:
     version "0.1.0"
     docs:
@@ -8,20 +10,11 @@ api def floor_power_of_two:
     errors Str
     permission None
 
-# Fülle alle Bits unterhalb des höchsten gesetzten Bits.
-def _fill_down(value U64) -> U64:
-    bits := value | (value >> 1)
-    bits = bits | (bits >> 2)
-    bits = bits | (bits >> 4)
-    bits = bits | (bits >> 8)
-    bits = bits | (bits >> 16)
-    return bits | (bits >> 32)
-
 def floor_power_of_two(value U64) -> Result[U64, Str]:
     if value == 0:
         return Err("Keine positive Zweierpotenz")
-    bits := _fill_down(value)
-    return bits ^ (bits >> 1)
+    one U64 := 1
+    return one << (bit_len(value) - 1)
 
 test "floor_power_of_two für U64 und Grenzwerte":
     high U64 := 1 << 63

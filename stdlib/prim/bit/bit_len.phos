@@ -1,3 +1,5 @@
+import core:compute
+
 api def bit_len:
     version "0.1.0"
     docs:
@@ -8,20 +10,8 @@ api def bit_len:
     errors None
     permission None
 
-def _width(value U64) -> Int:
-    remaining := value
-    count := 0
-    while remaining != 0:
-        remaining = remaining >> 1
-        count += 1
-    return count
-
 def bit_len(value U64) -> Int:
-    if value == 0:
-        return 0
-    # Bei positiven Werten zählt das erste Bit immer. Der getrennte Schritt
-    # erlaubt dem Prod-Backend, die Restschleife durch CLZ zu ersetzen.
-    return 1 + _width(value >> 1)
+    return 64 - compute:leading_zeros(value)
 
 test "bit_len für U64 und Grenzwerte":
     high U64 := 1 << 63

@@ -1,3 +1,5 @@
+import core:compute
+
 api def rotate_right:
     version "0.1.0"
     docs:
@@ -12,11 +14,7 @@ api def rotate_right:
 def rotate_right(value U64, amount Int) -> Result[U64, Str]:
     if amount < 0:
         return Err("Negative Rotation")
-    width := 64
-    shift := amount % width
-    if shift == 0:
-        return value
-    return (value >> shift) | (value << (width - shift))
+    return compute:rotate_right(value, amount)
 
 test "rotate_right für U64 und Grenzwerte":
     high U64 := 1 << 63

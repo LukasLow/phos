@@ -1,4 +1,4 @@
-from .floor_power_of_two import _fill_down
+from .bit_len import bit_len
 
 api def ceil_power_of_two:
     version "0.1.0"
@@ -13,10 +13,11 @@ api def ceil_power_of_two:
 def ceil_power_of_two(value U64) -> Result[U64, Str]:
     if value <= 1:
         return 1
-    high U64 := 1 << 63
-    if value > high:
+    distance := bit_len(value - 1)
+    if distance == 64:
         return Err("Zweierpotenz außerhalb des Worts")
-    return _fill_down(value - 1) + 1
+    one U64 := 1
+    return one << distance
 
 test "ceil_power_of_two für U64 und Grenzwerte":
     high U64 := 1 << 63

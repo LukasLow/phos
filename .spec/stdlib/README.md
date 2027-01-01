@@ -24,9 +24,9 @@ Die geplante Lib [`compute:`](.index/compute/+self.toml) ist für SIMD und GPU v
 
 ## Vom externen Paket zum Kern
 
-Die erste Aufnahme ist [`prim:bit`](../../stdlib/prim/bit/__init__.phos).
-Das Modul arbeitet mit U64. Der Index beschreibt auch Ideen für spätere
-Erweiterungen. Die verfügbaren Funktionen zeigt `phos api docs prim:bit`.
+[`prim:bit`](../../stdlib/prim/bit/__init__.phos) nutzt `core:compute` für
+U64-Bitoperationen und ergänzt geprüfte Shifts, Rotationen und Bitfelder.
+Die verfügbaren Funktionen zeigt `phos api docs prim:bit`.
 
 Weitere Module entstehen in [phos_libs](https://github.com/LukasLow/phos_libs).
 Dort liegen sie unter `lib/gruppe_modul/` und teilen sich das Manifest

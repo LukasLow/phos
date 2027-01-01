@@ -5,12 +5,14 @@ api module:
             Verwendung mit `import prim:bit`. Position 0 ist das niederwertigste
             Bit. Positionen und Abstände zählen in Bits.
             Alle Funktionen arbeiten mit Werten und lassen die Eingaben
-            unverändert. Sie benötigen konstanten Zusatzspeicher und höchstens
-            64 Schritte pro Schleife. Fehler werden als Str in Err zurückgegeben.
+            unverändert. Sie benötigen konstanten Zusatzspeicher. Fehler werden
+            als Str in Err zurückgegeben.
 
             shift_left und shift_right schieben Nullen nach und verwerfen Bits
-            am Rand. rotate_left und rotate_right führen sie am anderen Ende
-            wieder ein. Nur Rotationen reduzieren den Abstand modulo 64.
+            am Rand. Gültige Abstände liegen zwischen 0 und 63.
+            rotate_left und rotate_right führen die Bits am anderen Ende
+            wieder ein. Sie lehnen negative Abstände ab und reduzieren
+            alle übrigen Abstände modulo 64.
 
             Bitfelder beginnen bei offset und enthalten count Bits. Ein leeres
             Feld darf direkt hinter dem Wort beginnen. extract schiebt das Feld
