@@ -769,7 +769,10 @@ fn rustify_transitive_local_diamond_has_one_shared_source_type_and_runtime() {
             "from \"datum\" import passed\ntype Shared all:\n    amount Int\ndef make(amount Int) -> Shared:\n    return Shared(amount=passed(amount))\n",
         );
         project.write("libraries/d/phos.toml", "name = \"datum\"\n");
-        project.write("libraries/d/__init__.phos", "def passed(amount Int) -> Int:\n    return amount\n");
+        project.write(
+            "libraries/d/__init__.phos",
+            "def passed(amount Int) -> Int:\n    return amount\n",
+        );
         project.write("libraries/z/phos.toml", "name = \"unused\"\n");
         // Valid declared leaf but not imported: this deliberately cannot be
         // exported as source. No source or license artifact may be emitted.

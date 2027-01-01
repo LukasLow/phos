@@ -92,7 +92,8 @@ pub(crate) fn module_file_with_policy(
     while let Some(name) = pending.pop_front() {
         let mut stem = dir.join(&name);
         if let Some(entry) = &current
-            && let Some(route) = reexports::file_exports_with_policy(entry, export_root)?.remove(&name)
+            && let Some(route) =
+                reexports::file_exports_with_policy(entry, export_root)?.remove(&name)
         {
             // The first segment of an include is relative to its declaring
             // file. The remaining segments may themselves be re-exports.
@@ -123,5 +124,5 @@ pub(crate) fn module_file_with_policy(
 mod export;
 mod reexports;
 pub(crate) use export::{read_export_text, require_export_source};
-pub(crate) use reexports::{expand_reexports, expand_reexports_with_policy};
 pub use reexports::module_exports;
+pub(crate) use reexports::{expand_reexports, expand_reexports_with_policy};

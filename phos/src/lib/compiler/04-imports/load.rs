@@ -132,9 +132,9 @@ impl Driver {
                     .map_err(|e| CompileError::Frontend(e.render(&module.hl_source)))?;
                 if export_root.is_some() {
                     let file = Path::new(&module.hl_display);
-                    let owner = graph.export_owner(file).ok_or_else(|| {
-                        CompileError::Frontend("Export-Paket fehlt.".into())
-                    })?;
+                    let owner = graph
+                        .export_owner(file)
+                        .ok_or_else(|| CompileError::Frontend("Export-Paket fehlt.".into()))?;
                     crate::source::expand_reexports_with_policy(
                         &mut program,
                         file,
@@ -409,16 +409,23 @@ impl Driver {
 // silently keep stale links if the final registry pass changes bindings.
 fn same_export_bindings(old: &Program, new: &Program) -> bool {
     old.imports.len() == new.imports.len()
-        && old.imports.iter().zip(&new.imports).all(|(a, b)| {
-            a.path == b.path && a.alias == b.alias && a.exported == b.exported
-        })
+        && old
+            .imports
+            .iter()
+            .zip(&new.imports)
+            .all(|(a, b)| a.path == b.path && a.alias == b.alias && a.exported == b.exported)
         && old.from_imports.len() == new.from_imports.len()
-        && old.from_imports.iter().zip(&new.from_imports).all(|(a, b)| {
-            a.path == b.path
-                && a.exported == b.exported
-                && a.symbols.len() == b.symbols.len()
-                && a.symbols.iter().zip(&b.symbols).all(|(a, b)| {
-                    a.name == b.name && a.alias == b.alias
-                })
-        })
+        && old
+            .from_imports
+            .iter()
+            .zip(&new.from_imports)
+            .all(|(a, b)| {
+                a.path == b.path
+                    && a.exported == b.exported
+                    && a.symbols.len() == b.symbols.len()
+                    && a.symbols
+                        .iter()
+                        .zip(&b.symbols)
+                        .all(|(a, b)| a.name == b.name && a.alias == b.alias)
+            })
 }
