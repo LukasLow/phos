@@ -7,6 +7,7 @@
 | Ganze Zahlen mit Vorzeichen | `I8`, `I16`, `I32`, `I64`, `I128`, `I256`, `I512`, `I1024`, `I2048`, `I4096` |
 | Ganze Zahlen ohne Vorzeichen | `U8`, `U16`, `U32`, `U64`, `U128`, `U256`, `U512`, `U1024`, `U2048`, `U4096` |
 | Ganze Zahlen mit dynamischer Bitbreite | `BigInt` |
+| Exakte Brüche | `Rational` |
 | Plattformabhängige Größe | `Usize` |
 | Gleitkommazahlen | `F32`, `F64` |
 
@@ -52,7 +53,7 @@ def main():
 
 Der Compiler prüft Dezimalliterale im Zieltyp der Bindung, des Parameters,
 des Rückgabewerts oder des anderen Operanden. Bei Zahlen oberhalb von
-`U128` muss dieser Typ oder `BigInt` aus dem Kontext hervorgehen. Bereits typisierte
+`U128` muss der Zieltyp aus dem Kontext hervorgehen. Bereits typisierte
 Operanden müssen für breite Rechnungen in Breite und Vorzeichen übereinstimmen.
 Auf Modulebene ist eine breite Konstante ein explizit typisiertes Dezimalliteral
 wie `LIMIT U512 := 42`.
@@ -97,6 +98,34 @@ Vorzeichen. Ein Linksshift erweitert die Zahl, ein Rechtsshift erweitert
 das Vorzeichen. Beispielsweise ergibt `-3 >> 1` im BigInt-Kontext `-2`.
 Der Abstand muss eine nichtnegative native Ganzzahl sein, die in `Usize`
 passt. Der verfügbare Speicher begrenzt die Größe eines Ergebnisses.
+
+### Rational
+
+`Rational` stellt exakte Brüche mit einem vorzeichenbehafteten Zähler und einem
+positiven Nenner dar. Beide sind dynamisch große ganze Zahlen. Im
+`Rational`-Kontext übernimmt der Compiler Dezimalstellen direkt aus dem Quelltext.
+So ist `0.1` exakt ein Zehntel. Bereits typisierte Gleitkommazahlen werden
+nicht automatisch umgewandelt.
+
+```phos
+THIRD Rational := 1 / 3
+
+def main():
+    mixed Rational := 24 + 1 / 3
+    total Rational := 0.1 + 0.2
+    print(mixed, THIRD * 3, total == 0.3)
+    print(1 / 2)
+```
+
+Die Ausgabe ist `73/3 1 true` und in der zweiten Zeile `0.5`. Ohne
+`Rational`-Kontext behält `/` seine bisherige Bedeutung. Auf Modulebene sind
+Ganzzahl- und Dezimalliterale sowie Quotienten zweier Ganzzahlliterale erlaubt.
+
+`+`, `-`, `*` und `/` rechnen exakt. Division durch null ist ein Fehler.
+Ganzzahldivision, Rest und Bitoperationen sind für Brüche unzulässig. Vergleiche
+und Map-Schlüssel richten sich nach dem Wert, sodass `2/6` und `1/3` denselben
+Schlüssel bezeichnen. Die Ausgabe kürzt vollständig und lässt den Nenner 1 weg.
+Wie bei `BigInt` erzeugt `!copy` eine unabhängige Kopie.
 
 ## Texte und Sammlungen
 
