@@ -473,6 +473,9 @@ pub mod prelude {
     pub fn str_concat(a: impl AsRef<str>, b: impl AsRef<str>) -> String {
         [a.as_ref(), b.as_ref()].concat()
     }
+    pub fn str_concat3(prefix: &str, middle: impl AsRef<str>, suffix: &str) -> String {
+        [prefix, middle.as_ref(), suffix].concat()
+    }
 
     pub trait PhosLen {
         fn phos_len(&self) -> i64;
