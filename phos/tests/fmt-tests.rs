@@ -279,6 +279,18 @@ def f() -> Str:
 }
 
 #[test]
+fn split_returns_and_unnamed_error_match_formatting() {
+    assert_fmt(
+        "def read() -> Int || Str:\n    fail match code:\n        _: \"error\"\n",
+        "def read() -> Int || Str:\n    fail match code:\n             _: \"error\"\n",
+    );
+    assert_fmt(
+        "def run() -> Int:\n    return read() || match:\n        _: 0\n",
+        "def run() -> Int:\n    return read() || match:\n                         _: 0\n",
+    );
+}
+
+#[test]
 fn regression_comments_strings_and_multiline_calls() {
     let input = "\
 def f(name Str?, other Bool) -> Str:

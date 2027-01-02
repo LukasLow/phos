@@ -481,8 +481,8 @@ fn canonical_stmt(s: &Stmt) -> String {
             canonical_expr(target),
             canonical_expr(value)
         ),
-        Stmt::Return { value, .. } => format!(
-            "ret({})",
+        Stmt::Return { value, wrapped, .. } => format!(
+            "ret({wrapped},{})",
             value.as_ref().map(canonical_expr).unwrap_or_default()
         ),
         Stmt::Break { .. } => "break".to_string(),
@@ -669,8 +669,9 @@ fn canonical_expr(e: &Expr) -> String {
         } => {
             let a: Vec<String> = arms.iter().map(canonical_arm).collect();
             format!(
-                "({} || match {err_name}: {})",
+                "({} || match {}: {})",
                 canonical_expr(expr),
+                err_name.as_deref().unwrap_or_default(),
                 a.join("|")
             )
         }

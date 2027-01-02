@@ -8,12 +8,20 @@ struct IfParts {
     span: Span,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReturnStyle {
+    Plain,
+    Split,
+    SplitWithResultValue,
+}
+
 pub struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     file: &'a str,
     current_foreign: Option<ForeignLang>,
     in_test: bool,
+    returns: ReturnStyle,
     dotted_paths: Vec<ModuleDot>,
 }
 
@@ -38,6 +46,7 @@ pub(crate) fn parse_for_lint(
         file,
         current_foreign: None,
         in_test: false,
+        returns: ReturnStyle::Plain,
         dotted_paths: Vec::new(),
     };
     let program = p.parse_program()?;
@@ -87,6 +96,13 @@ impl<'a> Parser<'a> {
     }
 
     fn expect_ident(&mut self, what: &str) -> Result<(String, Span), PhosError> {
+        if self.check(&TokenKind::Fail) {
+            return Err(PhosError::new(
+                self.file,
+                self.peek().span,
+                "`fail` ist ein reserviertes Schlüsselwort und kein Name.",
+            ));
+        }
         if matches!(self.peek().kind, TokenKind::Start | TokenKind::Wait) {
             return Err(PhosError::new(
                 self.file,
@@ -363,6 +379,7 @@ pub(crate) fn constant_expr(source: &str) -> Result<Expr, String> {
         file: "templ",
         current_foreign: None,
         in_test: false,
+        returns: ReturnStyle::Plain,
         dotted_paths: Vec::new(),
     };
     let expr = parser.parse_expr().map_err(|e| e.message)?;

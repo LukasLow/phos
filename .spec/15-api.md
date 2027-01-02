@@ -85,7 +85,7 @@ Test für negative Zahlen und prüft die Ausgabe von `show`.
   explizites `!read` sind beim Eingang gleichwertig.
 - `output` bezeichnet den Erfolgswert. Bei `errors None` ist er der
   Rückgabetyp. `output Int` zusammen mit `errors Str` verlangt
-  `Result[Int, Str]`. Eine Funktion ohne Rückgabewert verwendet `output None`.
+  `-> Int || Str` oder gleichwertig `-> Result[Int, Str]`. Eine Funktion ohne Rückgabewert verwendet `output None`.
 
 ## Der Block `docs`
 

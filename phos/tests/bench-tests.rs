@@ -39,10 +39,10 @@ fn application_bench_detects_stdout_change_and_nonzero_reference() {
     p.write(
         "main.phos",
         r#"
-def!rs fail() -> Int:
+def!rs exit_with_error() -> Int:
     return rs() -> Int { std::process::exit(7) }
 def main():
-    print(fail())
+    print(exit_with_error())
 "#,
     );
     let out = p.invoke(

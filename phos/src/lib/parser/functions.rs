@@ -76,9 +76,20 @@ impl Parser<'_> {
             }
         }
         self.expect(&TokenKind::RParen, "`)`")?;
+        let mut returns = ReturnStyle::Plain;
         let ret = if self.eat(&TokenKind::Arrow) {
-            let ty = self.parse_type()?;
+            let (ty, style) = self.parse_return_type()?;
+            returns = style;
             let attach_opt = self.try_parse_attach()?;
+            if returns != ReturnStyle::Plain
+                && let Some((_, span)) = attach_opt
+            {
+                return Err(PhosError::new(
+                    self.file,
+                    span,
+                    "Ein Rückgabetyp mit `||` liefert ein eigenes Ergebnis ohne Attachment.",
+                ));
+            }
             let span = attach_opt
                 .map(|(_, s)| ty.span().merge(s))
                 .unwrap_or_else(|| ty.span());
@@ -108,7 +119,9 @@ impl Parser<'_> {
 
         let prev_foreign = self.current_foreign;
         self.current_foreign = foreign;
+        self.returns = returns;
         let body = self.parse_block()?;
+        self.returns = ReturnStyle::Plain;
         self.current_foreign = prev_foreign;
 
         Ok(FnDecl {

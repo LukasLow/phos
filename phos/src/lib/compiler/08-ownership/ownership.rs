@@ -597,7 +597,7 @@ impl<'a> OwnershipChecker<'a> {
                 self.check_target_subexprs(target)?;
                 Ok(())
             }
-            Stmt::Return { value, span } => {
+            Stmt::Return { value, span, .. } => {
                 if let Some(v) = value {
                     self.check_expr(v)?;
                 }
@@ -803,16 +803,18 @@ impl<'a> OwnershipChecker<'a> {
                     .and_then(|ty| crate::errors_opt::is_result_type(&ty).map(|(_, e)| e.clone()));
                 for arm in arms {
                     self.push_scope();
-                    self.declare(
-                        err_name,
-                        VarInfo {
-                            ty: err_ty.clone(),
-                            access: VarAccess::Owned,
-                            is_const_gross: false,
-                            is_self: false,
-                            from_self: false,
-                        },
-                    );
+                    if let Some(err_name) = err_name {
+                        self.declare(
+                            err_name,
+                            VarInfo {
+                                ty: err_ty.clone(),
+                                access: VarAccess::Owned,
+                                is_const_gross: false,
+                                is_self: false,
+                                from_self: false,
+                            },
+                        );
+                    }
                     let mut ignored = Vec::new();
                     self.bind_pattern(&arm.pattern, err_ty.as_ref(), MatchMode::Take, &mut ignored);
                     match &arm.body {

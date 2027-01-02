@@ -872,7 +872,7 @@ fn detect_expr_block_in_slice(tokens: &[Tok], allow_direct: bool) -> Option<(Blo
     }
 
     if let TokKind::Word(first) = &tokens[0].kind {
-        if first == "return" {
+        if matches!(first.as_str(), "return" | "fail") {
             let rest = &tokens[1..];
             if let Some(hit) = match_block_keyword(rest) {
                 return Some(hit);
