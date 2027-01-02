@@ -1,7 +1,6 @@
-description = "Exact rational numbers."
-
-[types]
-Rational = "An exact rational value represented by an integer numerator and denominator."
+description = "Additional operations for the built-in Rational type."
 
 [functions]
-rational_arithmetic = "Construct, normalize, compare, add, subtract, multiply, divide, and convert exact rational values."
+parse = "Read an exact fraction or decimal from text."
+parts = "Return the reduced numerator and positive denominator as BigInt values."
+format = "Render an exact fraction as a decimal with explicit precision and rounding."
