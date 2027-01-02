@@ -2716,3 +2716,37 @@ def main():
         "Some(1/10) Some(1/5) 1/3 1/10 1/4 7/10\n",
     );
 }
+
+#[test]
+fn literal_string_membership_borrows_entries_and_preserves_exact_values() {
+    let p = Project::new();
+    let source = r#"def next() -> Str:
+    print("once")
+    return "red"
+
+def main():
+    word := "blue"
+    print(word in ["red", "blue", ""], word not in ["green", ""])
+    print("é" in ["é"], "é" in ["é"], "" in ["", "x"])
+    print(next() in ["red", "red"])
+    known := ["a", "blue"]
+    print(word in known)
+    suffix := "blue"
+    print(word in ["red", suffix!copy])
+    print(word in ["a", "b", "c", "d", "e", "f", "g", "h", "i"])
+    print(2 in [1, 2], true in [true, false])
+"#;
+    p.both(
+        source,
+        "true true\nfalse true true\nonce\ntrue\ntrue\ntrue\nfalse\ntrue true\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("phos_in(&[\"red\", \"blue\", \"\"], &(word))"));
+        assert!(rust.contains("phos_in(&[\"green\", \"\"], &(word))"));
+        assert!(rust.contains("vec![String::from(\"a\"), String::from(\"blue\")]"));
+        assert!(rust.contains("vec![String::from(\"red\"), (suffix).clone()]"));
+        assert!(rust.contains("vec![1, 2]"));
+        assert!(rust.contains("vec![true, false]"));
+    }
+}
