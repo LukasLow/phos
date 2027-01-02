@@ -1562,9 +1562,16 @@ impl<'a> BodyChecker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, wrapped, .. } => {
                 if let Some(v) = value {
                     if let Some(ret_ty) = self.current_ret.clone() {
+                        // A legacy return may construct a success variant named Ok or Err.
+                        // Synthetic wrappers on split exits always belong to Result itself.
+                        if !*wrapped
+                            && let Some((ok, _)) = crate::errors_opt::is_result_type(&ret_ty)
+                        {
+                            self.rewrite_prefix_free_variant(v, ok);
+                        }
                         let (payload, expected) = return_payload(v, &ret_ty, self.hl_file)?;
                         self.rewrite_prefix_free_variant(payload, expected);
                         self.check_expected(payload, Some(expected), facts)?;

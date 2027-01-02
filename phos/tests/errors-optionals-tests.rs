@@ -142,6 +142,87 @@ def main():
 }
 
 #[test]
+fn split_returns_use_declared_failure_type() {
+    let source = r#"
+def unsigned() -> Int || U64:
+    fail 1
+
+def large() -> Int || Int:
+    fail 3000000000
+
+def empty() -> Int || None:
+    fail None
+
+def negative() -> Int || Int:
+    fail -7
+
+def main():
+    first := unsigned() || match:
+        1: 11
+        _: 0
+    second := large() || match reason:
+        _: reason
+    third := empty() || 33
+    fourth := negative() || match reason:
+        _: reason
+    print(first, second, third, fourth)
+"#;
+    let (ok, out, err) = run_hl("error_types", source, false);
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "11 3000000000 33 -7");
+    let wrong = source.replace("fail 3000000000", "fail true");
+    let err = expect_compile_err("no_bool_into_int", &wrong);
+    assert!(err.contains("bool") || err.contains("Bool"), "{err}");
+    let indirect = source.replace("def large() -> Int || Int:\n    fail 3000000000",
+        "def flag() -> Int || Bool:\n    fail true\n\ndef large() -> Int || Int:\n    return flag()?");
+    let err = expect_compile_err("no_bool_into_int_propagation", &indirect);
+    assert!(err.contains("bool") || err.contains("Bool"), "{err}");
+}
+
+#[test]
+fn split_returns_reserve_fail_like_return() {
+    for source in [
+        "def main():\n    fail := 1\n",
+        "def read(fail Int) -> Int:\n    return fail\n",
+        "def fail() -> Int:\n    return 1\n",
+        "def main():\n    value := read() || match fail:\n        _: fail - 1\n",
+    ] {
+        let err = expect_compile_err("reserved_fail", source);
+        assert!(
+            err.contains("`fail` ist ein reserviertes Schlüsselwort"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn split_returns_keep_legacy_result_variant_resolution() {
+    let source = r#"
+type Value one:
+    Err(code Int)
+    Ok(code Int)
+    Other
+
+def legacy(ok Bool) -> Result[Value, Int]:
+    if ok:
+        return Ok(5)
+    return Err(4)
+
+def current() -> Value || Int:
+    fail 6
+
+def main():
+    first := legacy(false) || Value.Other
+    second := legacy(true) || Value.Other
+    third := current() || Value.Other
+    print(first, second, third)
+"#;
+    let (ok, out, err) = run_hl("legacy_variants", source, false);
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "Err(4) Ok(5) Other");
+}
+
+#[test]
 fn split_returns_and_error_patterns() {
     let source = r#"
 type ReadError one:
@@ -162,6 +243,9 @@ def read(count Int) -> Int || ReadError:
 def load(count Int) -> Int || AppError:
     return read(count)?
 
+def convert() -> Int || AppError:
+    fail ReadError.Invalid
+
 def recover(count Int) -> Int || ReadError:
     value := read(count) || match failure:
         ReadError.Missing: 42
@@ -177,6 +261,9 @@ def main():
     first := load(0) || match:
         AppError.ReadError(_): 15
         AppError.Other: 2
+    converted := convert() || match:
+        AppError.ReadError(_): 15
+        _: 0
     second := recover(0) || 0
     third := recover(-1) || 3
     fourth := load(7) || 0
@@ -184,12 +271,12 @@ def main():
     bad := text(false) || match:
         "error": "fallback"
         _: "wrong"
-    print(first, second, third, fourth, good, bad)
+    print(first, converted, second, third, fourth, good, bad)
 "#;
     for prod in [false, true] {
         let (ok, out, err) = run_hl("split_returns", source, prod);
         assert!(ok, "{err}");
-        assert_eq!(out.trim(), "15 42 3 7 ok fallback");
+        assert_eq!(out.trim(), "15 15 42 3 7 ok fallback");
     }
 }
 
@@ -248,7 +335,7 @@ def main():
 #[test]
 fn split_returns_nested_results_and_legacy_calls() {
     let source = r#"
-def fail() -> Result[Int, Str]:
+def inner_error() -> Result[Int, Str]:
     return Err("inner")
 
 def fallback() -> Int || Str:
@@ -256,7 +343,7 @@ def fallback() -> Int || Str:
 
 def outer(ok Bool) -> Result[Int, Str] || Str:
     if ok:
-        return fail()
+        return inner_error()
     fail "outer"
 
 def save() -> None || Str:
@@ -377,7 +464,7 @@ def load_or_recover(code Int) -> Result[Str, IoErr]:
 def scan_loop() -> Int:
     total := 0
     for index_i in 0..5:
-        val := load(index_i) || match fail:
+        val := load(index_i) || match failure:
             IoErr.NotFound(_): continue
             IoErr.PermissionDenied(_): "skip_ok"
             IoErr.DiskFull: break

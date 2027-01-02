@@ -38,6 +38,8 @@ pub enum Stmt {
         span: Span,
     },
     Return {
+        /// The parser supplied the outer Ok/Err for a split exit.
+        wrapped: bool,
         value: Option<Expr>,
         span: Span,
     },

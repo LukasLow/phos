@@ -31,6 +31,7 @@ pub enum TokenKind {
     Struct,
     Enum,
     Return,
+    Fail,
     Comptime,
     If,
     ElseIf,

@@ -60,6 +60,7 @@ def main():
 ```
 
 Links von `||` steht der Typ für `return`, rechts der Typ für `fail`.
+`fail` ist wie `return` als Schlüsselwort reserviert.
 Mehrere Ursachen bündelst du in einem `one`-Typ mit `from`. Am Aufruf
 reicht `checked(count)?` einen Fehler weiter. `checked(count) || 0` setzt
 einen Ersatzwert ein. Mit `|| match failure:` kannst du den Fehler im

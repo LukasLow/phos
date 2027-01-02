@@ -1050,7 +1050,7 @@ impl<'a> Validator<'a> {
                 }
                 Ok(())
             }
-            Stmt::Return { value, span } => {
+            Stmt::Return { value, span, .. } => {
                 match (self.current_outer_kind, value) {
                     (OuterReturnKind::None, Some(_v)) => {
                         return Err(PhosError::new(

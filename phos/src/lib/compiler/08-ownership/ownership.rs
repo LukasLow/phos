@@ -597,7 +597,7 @@ impl<'a> OwnershipChecker<'a> {
                 self.check_target_subexprs(target)?;
                 Ok(())
             }
-            Stmt::Return { value, span } => {
+            Stmt::Return { value, span, .. } => {
                 if let Some(v) = value {
                     self.check_expr(v)?;
                 }

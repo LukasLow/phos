@@ -481,8 +481,8 @@ fn canonical_stmt(s: &Stmt) -> String {
             canonical_expr(target),
             canonical_expr(value)
         ),
-        Stmt::Return { value, .. } => format!(
-            "ret({})",
+        Stmt::Return { value, wrapped, .. } => format!(
+            "ret({wrapped},{})",
             value.as_ref().map(canonical_expr).unwrap_or_default()
         ),
         Stmt::Break { .. } => "break".to_string(),

@@ -195,7 +195,7 @@ fn first_error_cancels_siblings_and_preserves_cleanup_in_both_backends() {
 def!rs cancelled() -> Bool:
     return rs() -> Bool { phos_runtime::prelude::CancelToken::cancelled() }
 
-def fail() -> Result[Int, Str]:
+def failed_task() -> Result[Int, Str]:
     return Err("failed")
 
 type Guard all:
@@ -217,13 +217,13 @@ def!rs observe():
 def waiting() -> Result[Int, Str]:
     wait:
         observe()
-        value := fail()?
+        value := failed_task()?
     return value
 
 def starting() -> Result[Int, Str]:
     start:
         observe()
-        fail()?
+        failed_task()?
     return 7
 
 def early() -> Result[Int, Str]:
@@ -232,11 +232,11 @@ def early() -> Result[Int, Str]:
     label := [1]
     start:
         len(label)
-    return fail()?
+    return failed_task()?
 
 def bare() -> Result[None, Str]:
     start:
-        fail()
+        failed_task()
     return None
 
 def direct() -> Result[Int, Str]:

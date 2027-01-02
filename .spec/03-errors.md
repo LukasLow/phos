@@ -31,7 +31,7 @@ Die Ausgabe ist `6 0 4`. Der erste Aufruf liefert einen Erfolg, der zweite nimmt
 
 ## Rückgabe und Weiterreichen
 
-In `-> T || E` legt `return` einen Erfolg vom Typ `T` fest. `fail` beendet die Funktion mit einem Fehler vom Typ `E`. Das gilt auch bei `-> Str || Str`. Das Schlüsselwort entscheidet, welcher Fall vorliegt. Auf `fail` folgt ein Leerzeichen und ein Fehlerwert. Ein Aufruf wie `fail()` bleibt ein gewöhnlicher Funktionsaufruf.
+In `-> T || E` legt `return` einen Erfolg vom Typ `T` fest. `fail` beendet die Funktion mit einem Fehler vom Typ `E`. Das gilt auch bei `-> Str || Str`. Das Schlüsselwort entscheidet, welcher Fall vorliegt. `fail` erwartet einen Fehlerwert und ist wie `return` ein reserviertes Schlüsselwort. Bisherige Variablen, Fehlerbindungen oder Funktionen namens `fail` müssen umbenannt werden, etwa von `|| match fail:` zu `|| match failure:`.
 
 Das Ergebnis eines Aufrufs hat den Typ `Result[T, E]`. Die bisherige Schreibweise `-> Result[T, E]` mit `return Err(error)` und `return value` bleibt gültig. In der neuen Schreibweise entfallen die äußeren Konstruktoren `Ok` und `Err`. Bei der Umstellung wird aus `return Ok(value)` ein `return value` und aus `return Err(error)` ein `fail error`.
 

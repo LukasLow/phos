@@ -255,6 +255,7 @@ pub fn generate_with_context(
         empty_structs: HashSet::new(),
         field_names: HashMap::new(),
         enums: HashSet::new(),
+        converting_errors: HashSet::new(),
         copy_summaries: HashMap::new(),
         equality: HashMap::new(),
         requirements: Default::default(),
@@ -342,6 +343,7 @@ struct Codegen {
     empty_structs: HashSet<String>,
     field_names: HashMap<String, Vec<String>>,
     enums: HashSet<String>,
+    converting_errors: HashSet<String>,
     requirements: crate::requirements::Functions,
     fn_params: HashMap<String, Vec<ParamPass>>,
     fn_param_types: HashMap<String, Vec<Option<TypeExpr>>>,
@@ -457,6 +459,7 @@ impl Codegen {
         own.type_info.copy_types = own.copy_types.clone();
         self.structs = own.structs;
         self.enums = own.enums;
+        self.converting_errors = own.enum_from_errors.into_keys().collect();
         self.copy_summaries = own.copy_summaries;
         self.equality = own.equality;
         self.any_types = own.any_types;
@@ -2395,7 +2398,7 @@ impl Codegen {
  "{{ let __hl_rhs = {rhs}; let __hl_slot = &mut {lhs}; *__hl_slot = {prelude}::{operation}(*__hl_slot, __hl_rhs); }}"
  ));
             }
-            Stmt::Return { value, span } => match value {
+            Stmt::Return { value, span, .. } => match value {
                 Some(Expr::OrMatch {
                     expr,
                     err_name,
@@ -2683,6 +2686,22 @@ impl Codegen {
         }
     }
 
+    // Only Phos error aggregations opt into From. Rust also provides unrelated
+    // conversions such as bool -> i64, which must not change a failure payload.
+    fn converts_errors(&self, ty: &TypeExpr) -> bool {
+        let TypeExpr::Named { path, .. } = ty else {
+            return false;
+        };
+        match path.as_slice() {
+            [name] => name == "AnyErr" || self.converting_errors.contains(name),
+            [module, name] => self
+                .external_apis
+                .get(module)
+                .is_some_and(|api| api.enum_from_errors.contains_key(name)),
+            _ => false,
+        }
+    }
+
     fn emit_return_value(&mut self, v: &Expr, span: Span) {
         let ret_clone = self.current_fn_ret.clone();
         let Some(r) = ret_clone else {
@@ -2727,13 +2746,19 @@ impl Codegen {
             return;
         }
 
-        if let Some((ok_ty, _err_ty)) = is_result_type(&r.ty) {
+        if let Some((ok_ty, err_ty)) = is_result_type(&r.ty) {
             if is_explicit_err(v)
                 && let Expr::Call { args, .. } = v
                 && let Some(arg) = args.first()
             {
-                let inner = self.lower_expr(&arg.value);
-                self.emit_line(span, &format!("return Err(({inner}).into());"));
+                let inner = if is_none_type(err_ty) && is_none_literal(&arg.value) {
+                    "()".to_owned()
+                } else if self.converts_errors(err_ty) {
+                    format!("({}).into()", self.lower_expr(&arg.value))
+                } else {
+                    self.lower_expr_for_expected(&arg.value, Some(err_ty))
+                };
+                self.emit_line(span, &format!("return Err({inner});"));
                 return;
             }
             if is_explicit_ok(v)
@@ -4239,6 +4264,19 @@ impl Codegen {
                         return format!("(*(({e}).as_ref()?))");
                     }
                     return format!("(({e}).as_ref()?)");
+                }
+                // Rust's ? also invokes From. Constrain ordinary error payloads
+                // before propagating so they obey the same rules as direct fail.
+                if let Some((_, error)) = self
+                    .current_fn_ret
+                    .as_ref()
+                    .and_then(|ret| is_result_type(&ret.ty))
+                    && !self.converts_errors(error)
+                {
+                    let ty = self.lower_type(error);
+                    return format!(
+                        "({{ let __phos_result: Result<_, {ty}> = {e}; __phos_result }})?"
+                    );
                 }
                 format!("({e})?")
             }

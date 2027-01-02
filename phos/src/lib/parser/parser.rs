@@ -96,6 +96,13 @@ impl<'a> Parser<'a> {
     }
 
     fn expect_ident(&mut self, what: &str) -> Result<(String, Span), PhosError> {
+        if self.check(&TokenKind::Fail) {
+            return Err(PhosError::new(
+                self.file,
+                self.peek().span,
+                "`fail` ist ein reserviertes Schlüsselwort und kein Name.",
+            ));
+        }
         if matches!(self.peek().kind, TokenKind::Start | TokenKind::Wait) {
             return Err(PhosError::new(
                 self.file,

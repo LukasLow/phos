@@ -37,7 +37,7 @@ impl Parser<'_> {
                 span: self.bump().span,
             }),
             TokenKind::Extern => self.parse_local_extern(),
-            TokenKind::Return => self.parse_return(false),
+            TokenKind::Return | TokenKind::Fail => self.parse_return(),
             TokenKind::Comptime => self.parse_comptime_if_stmt(),
             TokenKind::If => self.parse_if(),
             TokenKind::While => self.parse_while(),
@@ -154,8 +154,16 @@ impl Parser<'_> {
         })
     }
 
-    pub(super) fn parse_return(&mut self, failure: bool) -> Result<Stmt, PhosError> {
+    pub(super) fn parse_return(&mut self) -> Result<Stmt, PhosError> {
+        let failure = self.check(&TokenKind::Fail);
         let start = self.bump().span;
+        if failure && matches!(self.peek().kind, TokenKind::Eq | TokenKind::ColonEq) {
+            return Err(PhosError::new(
+                self.file,
+                start,
+                "`fail` ist ein reserviertes Schlüsselwort und kein Variablenname.",
+            ));
+        }
         if self.eat(&TokenKind::Newline)
             || self.check(&TokenKind::Dedent)
             || self.check(&TokenKind::Eof)
@@ -168,6 +176,7 @@ impl Parser<'_> {
                 ));
             }
             return Ok(Stmt::Return {
+                wrapped: false,
                 value: None,
                 span: start,
             });
@@ -213,6 +222,7 @@ impl Parser<'_> {
         };
         let _ = self.eat(&TokenKind::Newline);
         Ok(Stmt::Return {
+            wrapped: wrapper.is_some(),
             value: Some(value),
             span: start.merge(end),
         })
