@@ -905,7 +905,7 @@ impl Codegen {
     fn infer_expr_type_raw(&self, expr: &Expr) -> Option<TypeExpr> {
         let sp = expr.span();
         match expr {
-            Expr::WideInt(literal, span) => literal.ty(*span),
+            Expr::WideNumber(literal, span) => literal.ty(*span),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],
@@ -2053,6 +2053,17 @@ impl Codegen {
     }
 
     fn lower_wide_literal(&self, literal: &WideLiteral) -> String {
+        if let WideLiteral::Fraction {
+            negative,
+            numerator,
+            denominator,
+        } = literal
+        {
+            return format!(
+                "{}::Rational::from_words({negative}, &{numerator:?}, &{denominator:?})",
+                self.prelude_path()
+            );
+        }
         let WideLiteral::Checked {
             kind,
             negative,
@@ -2061,7 +2072,7 @@ impl Codegen {
         else {
             return "compile_error!(\"Breites Literal ohne Typ\")".into();
         };
-        if *kind == WideIntKind::BigInt {
+        if *kind == WideNumberKind::BigInt {
             return format!(
                 "{}::BigInt::from_words({negative}, &{magnitude:?})",
                 self.prelude_path()
@@ -2081,7 +2092,7 @@ impl Codegen {
 
     fn lower_const_expr(&self, expr: &Expr) -> String {
         match expr {
-            Expr::WideInt(literal, _) => self.lower_wide_literal(literal),
+            Expr::WideNumber(literal, _) => self.lower_wide_literal(literal),
             Expr::Int(v, _) => v.to_string(),
             Expr::Float(v, _) => {
                 let s = format!("{v}");
@@ -2318,14 +2329,14 @@ impl Codegen {
                 if let Some(kind) = self
                     .infer_expr_type(target)
                     .as_ref()
-                    .and_then(WideIntKind::from_type)
-                    && *op != CompoundOp::Div
+                    .and_then(WideNumberKind::from_type)
+                    && (*op != CompoundOp::Div || kind == WideNumberKind::Rational)
                 {
                     let method = match op {
                         CompoundOp::Add => "add_checked",
                         CompoundOp::Sub => "sub_checked",
                         CompoundOp::Mul => "mul_checked",
-                        CompoundOp::Div => unreachable!(),
+                        CompoundOp::Div => "divide_checked",
                     };
                     let arg = self.lower_call_arg(value, Some(ParamPass::BorrowRead));
                     let place = match target {
@@ -2335,7 +2346,7 @@ impl Codegen {
                         _ => self.lower_lvalue(target),
                     };
                     // Evaluate the RHS before borrowing the destination (also for x += x).
-                    let update = if kind == WideIntKind::BigInt
+                    let update = if kind == WideNumberKind::BigInt
                         && matches!(op, CompoundOp::Add | CompoundOp::Sub)
                     {
                         format!(
@@ -2516,7 +2527,7 @@ impl Codegen {
                     .chain(second)
                     .zip([first_ty, second_ty])
                 {
-                    if borrowed && ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                    if borrowed && ty.as_ref().and_then(WideNumberKind::from_type).is_some() {
                         self.declare(name, ty, VarMode::BorrowRead);
                     } else {
                         self.declare(name, ty, VarMode::Owned);
@@ -2673,7 +2684,7 @@ impl Codegen {
             return;
         };
 
-        if r.attach.is_none() && WideIntKind::from_type(&r.ty).is_some() {
+        if r.attach.is_none() && WideNumberKind::from_type(&r.ty).is_some() {
             let value = self.lower_expr_for_expected(v, Some(&r.ty));
             self.emit_line(span, &format!("return {value};"));
             return;
@@ -2725,7 +2736,7 @@ impl Codegen {
                 if is_none_type(ok_ty) && is_none_literal(&arg.value) {
                     self.emit_line(span, "return Ok(());");
                 } else {
-                    let inner = self.lower_expr(&arg.value);
+                    let inner = self.lower_expr_for_expected(&arg.value, Some(ok_ty));
                     self.emit_line(span, &format!("return Ok({inner});"));
                 }
                 return;
@@ -2744,14 +2755,7 @@ impl Codegen {
                 self.emit_line(span, &format!("return Ok({inner_expr});"));
                 return;
             }
-            let e = if let Expr::Match {
-                scrutinee, arms, ..
-            } = v
-            {
-                self.lower_match_expr(scrutinee.as_deref(), arms, VarMode::Owned)
-            } else {
-                self.lower_expr(v)
-            };
+            let e = self.lower_expr_for_expected(v, Some(ok_ty));
             self.emit_line(span, &format!("return Ok({e});"));
             return;
         }
@@ -3271,7 +3275,7 @@ impl Codegen {
         match result_mode {
             VarMode::Owned => {
                 let ty = self.infer_expr_type(expr);
-                if ty.as_ref().and_then(WideIntKind::from_type).is_some() {
+                if ty.as_ref().and_then(WideNumberKind::from_type).is_some() {
                     self.lower_expr_for_expected(expr, ty.as_ref())
                 } else {
                     self.lower_expr(expr)
@@ -3482,7 +3486,7 @@ impl Codegen {
         let Some(exp_ty) = expected else {
             return self.lower_expr(expr);
         };
-        if WideIntKind::from_type(exp_ty).is_some() {
+        if WideNumberKind::from_type(exp_ty).is_some() {
             match expr {
                 Expr::Ident(name, _)
                     if matches!(
@@ -3512,11 +3516,22 @@ impl Codegen {
                 _ => {}
             }
         }
-        if is_optional_type(exp_ty).is_some() && !is_nested_optional(exp_ty) {
+        if let Some(payload) = is_optional_type(exp_ty)
+            && !is_nested_optional(exp_ty)
+        {
             if is_none_literal(expr) {
                 return "None".to_string();
             }
             if is_explicit_some(expr) {
+                if WideNumberKind::from_type(payload).is_some()
+                    && let Expr::Call { args, .. } = expr
+                    && let [arg] = args.as_slice()
+                {
+                    return format!(
+                        "Some({})",
+                        self.lower_expr_for_expected(&arg.value, Some(payload))
+                    );
+                }
                 return self.lower_expr(expr);
             }
             if self
@@ -3532,7 +3547,9 @@ impl Codegen {
                     self.lower_expr(expr)
                 };
             }
-            let inner = if let Expr::Match {
+            let inner = if WideNumberKind::from_type(payload).is_some() {
+                self.lower_expr_for_expected(expr, Some(payload))
+            } else if let Expr::Match {
                 scrutinee, arms, ..
             } = expr
             {
@@ -3628,7 +3645,7 @@ impl Codegen {
                         "U32" => "u32".to_string(),
                         "U64" => "u64".to_string(),
                         "U128" => "u128".to_string(),
-                        name if WideIntKind::from_name(name).is_some() => {
+                        name if WideNumberKind::from_name(name).is_some() => {
                             format!("{}::{name}", self.prelude_path())
                         }
                         "Usize" => "usize".to_string(),
@@ -3865,7 +3882,7 @@ impl Codegen {
             }
             Expr::Cast(e, t) => format!("{}::from({})", t, self.lower_expr(e)),
             Expr::Int(v, _) => v.to_string(),
-            Expr::WideInt(literal, _) => self.lower_wide_literal(literal),
+            Expr::WideNumber(literal, _) => self.lower_wide_literal(literal),
             Expr::Float(v, _) => {
                 let s = format!("{v}");
                 if s.contains('.') { s } else { format!("{s}.0") }
@@ -3970,7 +3987,7 @@ impl Codegen {
                     && let Some(kind) = self
                         .infer_expr_type(expr)
                         .as_ref()
-                        .and_then(WideIntKind::from_type)
+                        .and_then(WideNumberKind::from_type)
                     && kind.signed()
                 {
                     let arg = self.lower_call_arg(expr, Some(ParamPass::BorrowRead));
@@ -3991,12 +4008,13 @@ impl Codegen {
                 if let Some(kind) = self
                     .infer_expr_type(left)
                     .as_ref()
-                    .and_then(WideIntKind::from_type)
+                    .and_then(WideNumberKind::from_type)
                 {
                     let method = match op {
                         BinaryOp::Add => Some("add_checked"),
                         BinaryOp::Sub => Some("sub_checked"),
                         BinaryOp::Mul => Some("mul_checked"),
+                        BinaryOp::Div if kind == WideNumberKind::Rational => Some("divide_checked"),
                         BinaryOp::FloorDiv => Some("quotient_checked"),
                         BinaryOp::Rem => Some("remainder_checked"),
                         BinaryOp::BitAnd => Some("bit_and"),
