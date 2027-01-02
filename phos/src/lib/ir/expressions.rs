@@ -7,9 +7,11 @@ pub struct CallArg {
     pub span: Span,
 }
 
-/// Compiler-owned fixed wide value kinds, distinct from primitive Copy types.
+/// Compiler-owned wide value kinds, distinct from primitive Copy types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WideIntKind {
+pub enum WideNumberKind {
+    BigInt,
+    Rational,
     I256,
     U256,
     I512,
@@ -21,12 +23,14 @@ pub enum WideIntKind {
     I4096,
     U4096,
 }
-impl WideIntKind {
-    // ceil(log10(2^4096)); lexer retains exact decimal text up to this limit.
+impl WideNumberKind {
+    // ceil(log10(2^4096)); only fixed-width integers use this limit.
     pub(crate) const MAX_DECIMAL_DIGITS: usize = 1234;
 
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
+            "Rational" => Some(Self::Rational),
+            "BigInt" => Some(Self::BigInt),
             "I256" => Some(Self::I256),
             "U256" => Some(Self::U256),
             "I512" => Some(Self::I512),
@@ -43,6 +47,8 @@ impl WideIntKind {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Rational => "Rational",
+            Self::BigInt => "BigInt",
             Self::I256 => "I256",
             Self::U256 => "U256",
             Self::I512 => "I512",
@@ -56,24 +62,34 @@ impl WideIntKind {
         }
     }
 
-    fn limbs(self) -> usize {
-        match self {
+    fn fixed_limbs(self) -> Option<usize> {
+        Some(match self {
+            Self::BigInt | Self::Rational => return None,
             Self::I256 | Self::U256 => 4,
             Self::I512 | Self::U512 => 8,
             Self::I1024 | Self::U1024 => 16,
             Self::I2048 | Self::U2048 => 32,
             Self::I4096 | Self::U4096 => 64,
-        }
+        })
     }
 
-    pub(crate) fn width(self) -> u128 {
-        (self.limbs() * 64) as u128
+    pub(crate) fn accepts_shift(self, distance: u128) -> bool {
+        self.fixed_limbs().map_or_else(
+            || usize::try_from(distance).is_ok(),
+            |n| distance < (n * 64) as u128,
+        )
     }
 
     pub(crate) fn signed(self) -> bool {
         matches!(
             self,
-            Self::I256 | Self::I512 | Self::I1024 | Self::I2048 | Self::I4096
+            Self::Rational
+                | Self::BigInt
+                | Self::I256
+                | Self::I512
+                | Self::I1024
+                | Self::I2048
+                | Self::I4096
         )
     }
 
@@ -97,6 +113,22 @@ impl WideIntKind {
     }
 
     pub(crate) fn literal(self, digits: &str, negative: bool) -> Option<WideLiteral> {
+        if self == Self::Rational {
+            let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+            let fraction = fraction.trim_end_matches('0');
+            let numerator = format!("{whole}{fraction}");
+            let divisor = format!("1{}", "0".repeat(fraction.len()));
+            let words = |text: &str| match Self::BigInt.literal(text, false)? {
+                WideLiteral::Checked { magnitude, .. } => Some(magnitude),
+                _ => None,
+            };
+            let numerator = words(&numerator)?;
+            return Some(WideLiteral::Fraction {
+                negative: negative && !numerator.is_empty(),
+                numerator,
+                denominator: words(&divisor)?,
+            });
+        }
         if digits.is_empty()
             || !digits.bytes().all(|b| b.is_ascii_digit())
             || (negative && !self.signed())
@@ -105,27 +137,30 @@ impl WideIntKind {
         }
         let digits = digits.trim_start_matches('0');
         let digits = if digits.is_empty() { "0" } else { digits };
-        if digits.len() > Self::MAX_DECIMAL_DIGITS {
+        let fixed = self.fixed_limbs();
+        if fixed.is_some() && digits.len() > Self::MAX_DECIMAL_DIGITS {
             return None;
         }
-        // Accumulate in exactly the selected number of little-endian limbs.
-        // A carry beyond the last limb rejects the unsigned-width overflow;
-        // signed magnitude additionally permits exactly 2^(bits-1) only when
-        // negative. No primitive truncation or floating-point approximation.
-        let mut storage = [0_u64; 64];
-        let limbs = &mut storage[..self.limbs()];
+        // Build little-endian words, growing only when a digit generates a carry.
+        let mut limbs = Vec::<u64>::new();
         for digit in digits.bytes() {
             let mut carry = u128::from(digit - b'0');
-            for limb in &mut *limbs {
+            for limb in &mut limbs {
                 let next = u128::from(*limb) * 10 + carry;
                 *limb = next as u64;
                 carry = next >> 64;
             }
             if carry != 0 {
-                return None;
+                if fixed == Some(limbs.len()) {
+                    return None;
+                }
+                limbs.push(carry as u64);
             }
         }
-        if self.signed() {
+        if let Some(size) = fixed {
+            limbs.resize(size, 0);
+        }
+        if fixed.is_some() && self.signed() {
             let (&high, rest) = limbs.split_last()?;
             let sign_bit = 1_u64 << 63;
             if high >= sign_bit
@@ -147,8 +182,13 @@ impl WideIntKind {
 #[derive(Debug, Clone)]
 pub enum WideLiteral {
     Decimal(String),
+    Fraction {
+        negative: bool,
+        numerator: Box<[u64]>,
+        denominator: Box<[u64]>,
+    },
     Checked {
-        kind: WideIntKind,
+        kind: WideNumberKind,
         negative: bool,
         magnitude: Box<[u64]>,
     },
@@ -158,8 +198,22 @@ impl WideLiteral {
     pub(crate) fn ty(&self, span: Span) -> Option<TypeExpr> {
         match self {
             Self::Decimal(_) => None,
+            Self::Fraction { .. } => Some(WideNumberKind::Rational.ty(span)),
             Self::Checked { kind, .. } => Some(kind.ty(span)),
         }
+    }
+}
+
+// Retain the original decimal for contextual Rational conversion and cache keys.
+#[derive(Debug, Clone)]
+pub struct FloatLiteral {
+    pub native: f64,
+    pub digits: String,
+}
+
+impl std::fmt::Display for FloatLiteral {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.native.fmt(f)
     }
 }
 
@@ -185,8 +239,8 @@ pub enum Expr {
 
     Int(u128, Span),
     /// Decimal text above U128 is kept exact until its context selects a width.
-    WideInt(WideLiteral, Span),
-    Float(f64, Span),
+    WideNumber(WideLiteral, Span),
+    Float(FloatLiteral, Span),
     Str(String, Span),
     Bool(bool, Span),
     Ident(String, Span),
@@ -300,19 +354,26 @@ impl ModuleDot {
     }
 }
 
+/// Preserve the source of a fixed, unannotated number for contextual typing.
+#[derive(Debug, Clone)]
+pub enum UntypedNumber {
+    Integer(u128, bool),
+    Decimal(String, bool),
+}
+
 impl Expr {
-    /// An unannotated fixed binding can supply its original literal at a use site.
-    pub(crate) fn integer_literal(&self) -> Option<(u128, bool)> {
-        match self {
-            Self::Int(value, _) => Some((*value, false)),
+    pub(crate) fn number_literal(&self) -> Option<UntypedNumber> {
+        let (value, negative) = match self {
             Self::Unary {
                 op: UnaryOp::Neg,
                 expr,
                 ..
-            } => match **expr {
-                Self::Int(value, _) => Some((value, true)),
-                _ => None,
-            },
+            } => (expr.as_ref(), true),
+            value => (value, false),
+        };
+        match value {
+            Self::Int(n, _) => Some(UntypedNumber::Integer(*n, negative)),
+            Self::Float(n, _) => Some(UntypedNumber::Decimal(n.digits.clone(), negative)),
             _ => None,
         }
     }
@@ -389,7 +450,7 @@ impl Expr {
             | Expr::Map(_, s)
             | Expr::Format(_, s)
             | Expr::Int(_, s)
-            | Expr::WideInt(_, s)
+            | Expr::WideNumber(_, s)
             | Expr::Float(_, s)
             | Expr::Str(_, s)
             | Expr::Bool(_, s)
