@@ -1,11 +1,12 @@
 use crate::{
     bigint::BigInt,
+    binary_arithmetic::Operation,
     binary_format::Format,
     prelude::{PhosShow, fail},
 };
 use std::{cmp::Ordering, fmt};
 
-// Exactly N words in storage. BigInt temporaries are only used during arithmetic.
+// Exactly N words in storage. Intermediate arithmetic uses unpacked words.
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Float<const N: usize>([u64; N]);
@@ -26,27 +27,13 @@ impl<const N: usize> Float<N> {
     fn zero(&self) -> bool {
         self.0 == [0; N]
     }
-    fn unpack(&self) -> (BigInt, i64) {
-        let f = Self::FORMAT;
-        let mut words = self.0;
-        let top = &mut words[N - 1];
-        let field = ((*top & !SIGN) >> f.high_bits) as i64;
-        *top &= (1 << f.high_bits) - 1;
-        if field != 0 {
-            *top |= 1 << f.high_bits;
-        }
-        (
-            BigInt::new(self.negative(), words.to_vec()),
-            field.max(1) - f.bias - (f.precision as i64 - 1),
-        )
-    }
-    fn pack(negative: bool, n: &[u64], d: &[u64], exp: i64) -> Self {
-        let words = Self::FORMAT
-            .pack(n, d, exp)
+    fn calculate(&self, op: Operation, rhs: &Self) -> Self {
+        let (negative, words) = Self::FORMAT
+            .calculate(op, (self.negative(), &self.0), (rhs.negative(), &rhs.0))
             .unwrap_or_else(|| fail("Gleitkommaüberlauf"));
         let mut result = [0; N];
         result.copy_from_slice(&words);
-        Self::from_words(negative && result != [0; N], result)
+        Self::from_words(negative, result)
     }
     pub fn compare(&self, rhs: &Self) -> Ordering {
         let magnitude = self.0.iter().rev().cmp(rhs.0.iter().rev());
@@ -71,41 +58,19 @@ impl<const N: usize> Float<N> {
         if rhs.zero() {
             return self.clone();
         }
-        let (a, ae) = self.unpack();
-        let (b, be) = rhs.unpack();
-        let gap = ae.abs_diff(be);
-        // Never allocate in proportion to an unbounded exponent gap.
-        if gap > Self::FORMAT.precision as u64 + 1 {
-            return if ae > be { self.clone() } else { rhs.clone() };
-        }
-        let sum = if ae >= be {
-            a.shift_checked(gap, true).add_checked(&b)
-        } else {
-            b.shift_checked(gap, true).add_checked(&a)
-        };
-        Self::pack(sum.is_negative(), sum.words(), &[1], ae.min(be))
+        self.calculate(Operation::Add, rhs)
     }
     pub fn sub_checked(&self, rhs: &Self) -> Self {
-        self.add_checked(&rhs.neg_checked())
+        self.calculate(Operation::Sub, rhs)
     }
     pub fn mul_checked(&self, rhs: &Self) -> Self {
-        let (a, ae) = self.unpack();
-        let (b, be) = rhs.unpack();
-        let product = a.mul_checked(&b);
-        Self::pack(product.is_negative(), product.words(), &[1], ae + be)
+        self.calculate(Operation::Mul, rhs)
     }
     pub fn divide_checked(&self, rhs: &Self) -> Self {
         if rhs.zero() {
             fail("Division durch 0");
         }
-        let (a, ae) = self.unpack();
-        let (b, be) = rhs.unpack();
-        Self::pack(
-            a.is_negative() ^ b.is_negative(),
-            a.words(),
-            b.words(),
-            ae - be,
-        )
+        self.calculate(Operation::Div, rhs)
     }
 }
 impl<const N: usize> Ord for Float<N> {
@@ -129,7 +94,8 @@ impl<const N: usize> fmt::Display for Float<N> {
         if self.zero() {
             return f.write_str("0");
         }
-        let (value, exponent) = self.unpack();
+        let (words, exponent) = Self::FORMAT.unpack(&self.0);
+        let value = BigInt::new(self.negative(), words);
         // Bound the size of expanded output for very large exponents.
         if exponent.unsigned_abs() > 16384 {
             return write!(f, "{value} * 2^{}", exponent);

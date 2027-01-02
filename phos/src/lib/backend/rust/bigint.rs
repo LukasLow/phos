@@ -40,9 +40,6 @@ impl BigInt {
     pub(crate) fn is_zero(&self) -> bool {
         self.magnitude.is_empty()
     }
-    pub(crate) fn words(&self) -> &[u64] {
-        &self.magnitude
-    }
     pub(crate) fn word_count(&self) -> usize {
         self.magnitude.len()
     }

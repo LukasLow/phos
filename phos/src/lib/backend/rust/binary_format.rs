@@ -88,7 +88,7 @@ fn bits(words: &[u64]) -> usize {
     words.len() * 64 - words.last().unwrap().leading_zeros() as usize
 }
 
-fn shifted(words: &[u64], amount: usize) -> Vec<u64> {
+pub(super) fn shifted(words: &[u64], amount: usize) -> Vec<u64> {
     let (offset, shift) = (amount / 64, amount % 64);
     let mut result = vec![0; words.len() + offset + 1];
     for (i, &word) in words.iter().enumerate() {

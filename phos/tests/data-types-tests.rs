@@ -2439,6 +2439,24 @@ def main():
 }
 
 #[test]
+fn fixed_float_constant_zero_divisors() {
+    let p = Project::new();
+    for width in [128, 256, 512, 1024, 2048, 4096] {
+        for divisor in ["0.0 + 0.0", "1.0 + 2.0 - 3.0", "-(2.5 * 2) + 10 / 2"] {
+            p.rejects(
+                &format!("def main():\n    value F{width} := 1\n    print(value / ({divisor}))\n"),
+                "Division durch 0",
+            );
+        }
+    }
+    fs::write(p.dir.join("scale.phos"), "BASE F128 := 1.25\n").unwrap();
+    p.rejects("from .scale import BASE\ndef main():\n    DOUBLE F128 := BASE * 2\n    value F128 := 1\n    value /= DOUBLE - 2.5\n    print(value)\n","Division durch 0");
+    // 2^113 + 1 rounds back to 2^113 only for F128.
+    p.rejects("def main():\n    value F128 := 1\n    print(value / (10384593717069655257060992658440192 + 1 - 10384593717069655257060992658440192))\n","Division durch 0");
+    p.both("def main():\n    value F256 := 1\n    print(value / (10384593717069655257060992658440192 + 1 - 10384593717069655257060992658440192))\n    divisor F256 := 0\n    divisor = 4\n    print(value / (divisor + 0))\n","1\n0.25\n");
+}
+
+#[test]
 fn fixed_float_invalid_operations() {
     let p = Project::new();
     for expr in ["value // 2", "value % 2", "value & 2", "value << 1"] {

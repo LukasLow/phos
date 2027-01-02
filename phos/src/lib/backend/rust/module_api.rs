@@ -346,9 +346,11 @@ impl ModuleApi {
                             .untyped_numbers
                             .insert(c.name.clone(), literal);
                     }
-                    if let Expr::WideNumber(literal @ WideLiteral::Fraction { .. }, _) = &c.value {
+                    if let Expr::WideNumber(literal, _) = &c.value
+                        && WideNumberKind::from_type(&ty).is_some_and(WideNumberKind::fractional)
+                    {
                         api.type_info
-                            .rational_constants
+                            .fractional_constants
                             .insert(c.name.clone(), literal.clone());
                     }
                     if crate::data_types_check::zero(&c.value) {
@@ -592,9 +594,9 @@ impl ModuleApi {
         if src.type_info.zero_constants.contains(symbol) {
             self.type_info.zero_constants.insert(local.to_owned());
         }
-        if let Some(literal) = src.type_info.rational_constants.get(symbol) {
+        if let Some(literal) = src.type_info.fractional_constants.get(symbol) {
             self.type_info
-                .rational_constants
+                .fractional_constants
                 .insert(local.to_owned(), literal.clone());
         }
         if let Some(literal) = src.type_info.untyped_numbers.get(symbol) {

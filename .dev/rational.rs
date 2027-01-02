@@ -15,6 +15,8 @@ mod fraction;
 mod integer_words;
 #[path = "../phos/src/lib/backend/rust/unsigned.rs"]
 mod unsigned;
+#[path = "../phos/src/lib/backend/rust/binary_arithmetic.rs"]
+mod binary_arithmetic;
 #[path = "../phos/src/lib/backend/rust/binary_format.rs"]
 mod binary_format;
 #[path = "../phos/src/lib/backend/rust/fixed_float.rs"]

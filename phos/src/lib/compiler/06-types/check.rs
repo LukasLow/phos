@@ -6,6 +6,8 @@ use crate::span::{PhosError, Span};
 
 pub use crate::types::*;
 
+#[path = "constant_float.rs"]
+mod constant_float;
 #[path = "constant_fraction.rs"]
 mod constant_fraction;
 
@@ -1238,7 +1240,7 @@ struct LocalBinding {
     ty: TypeExpr,
     untyped_number: Option<UntypedNumber>,
     known_zero: bool,
-    rational: Option<WideLiteral>,
+    fractional: Option<WideLiteral>,
 }
 
 struct BodyChecker<'a> {
@@ -1314,7 +1316,7 @@ impl<'a> BodyChecker<'a> {
                     ty: t,
                     untyped_number: None,
                     known_zero: false,
-                    rational: None,
+                    fractional: None,
                 },
             );
         }
@@ -1322,8 +1324,8 @@ impl<'a> BodyChecker<'a> {
 
     fn bind_value(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
         let fixed = crate::checker::is_const_name(name);
-        let rational = if fixed {
-            constant_fraction::evaluate(value, |expr| self.rational_constant(expr))
+        let fractional = if fixed {
+            self.fractional_value(value)
         } else {
             None
         };
@@ -1333,7 +1335,7 @@ impl<'a> BodyChecker<'a> {
                 binding.untyped_number = value.number_literal();
             }
             binding.known_zero = crate::data_types_check::zero(value);
-            binding.rational = rational;
+            binding.fractional = fractional;
         }
     }
 

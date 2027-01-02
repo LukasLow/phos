@@ -142,12 +142,18 @@ impl BodyChecker<'_> {
         info.untyped_numbers.get(member).cloned()
     }
 
-    pub(super) fn rational_constant(&self, expr: &Expr) -> Option<&WideLiteral> {
+    fn fractional_constant(&self, expr: &Expr) -> Option<&WideLiteral> {
         if let Some(binding) = self.local_constant(expr) {
-            return binding.rational.as_ref();
+            return binding.fractional.as_ref();
         }
         let (info, member) = self.imported_constant(expr)?;
-        info.rational_constants.get(member)
+        info.fractional_constants.get(member)
+    }
+
+    pub(super) fn fractional_value(&self, expr: &Expr) -> Option<WideLiteral> {
+        let lookup = |term: &Expr| self.fractional_constant(term);
+        constant_fraction::evaluate(expr, lookup)
+            .or_else(|| constant_float::evaluate(expr, &lookup))
     }
 
     pub(super) fn check_zero_divisor(&self, expr: &Expr) -> Result<(), PhosError> {
@@ -160,8 +166,12 @@ impl BodyChecker<'_> {
         {
             value = inner;
         }
-        if matches!(constant_fraction::evaluate(expr, |term| self.rational_constant(term)),
-            Some(WideLiteral::Fraction { numerator, .. }) if numerator.is_empty())
+        let fractional_zero = match self.fractional_value(expr) {
+            Some(WideLiteral::Fraction { numerator, .. }) => numerator.is_empty(),
+            Some(WideLiteral::Checked { magnitude, .. }) => magnitude.iter().all(|&w| w == 0),
+            _ => false,
+        };
+        if fractional_zero
             || self.local_constant(value).is_some_and(|b| b.known_zero)
             || self
                 .imported_constant(value)
