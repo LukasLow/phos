@@ -4621,6 +4621,11 @@ impl Codegen {
                 return format!("{prelude}::print_line(&[{}])", parts.join(", "));
             }
             if name == "len" && args.len() == 1 {
+                // A decoded string literal has no runtime evaluation. Match
+                // PhosLen for str: count Unicode scalars, not UTF-8 bytes.
+                if let Expr::Str(text, _) = &args[0].value {
+                    return format!("{}i64", text.chars().count() as i64);
+                }
                 let a = self.lower_expr(&args[0].value);
                 return format!("{prelude}::len(&{a})");
             }
