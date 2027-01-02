@@ -28,6 +28,7 @@ fn header(mut text: &str) -> Option<(&'static str, String, bool)> {
     }
     let kind = match keyword.as_str() {
         "enum" | "struct" | "type" if !api => "type",
+        "contract" if !api => "contract",
         "fn" | "def" => "def",
         "templ" => "templ",
         "const" if !api => return Some(("const", ident(&mut text)?, false)),
@@ -57,7 +58,8 @@ fn header(mut text: &str) -> Option<(&'static str, String, bool)> {
             .strip_prefix("contract")
             .is_some_and(|rest| rest.trim_start().starts_with(':'))
     {
-        return Some(("contract", name, false));
+        // A legacy contract header must not turn into a type search result.
+        return None;
     }
     if kind == "def"
         && let Some(rest) = text.strip_prefix('.')
@@ -69,7 +71,7 @@ fn header(mut text: &str) -> Option<(&'static str, String, bool)> {
     if api && text.starts_with('[') {
         text = text.split_once(']')?.1.trim_start();
     }
-    if api || kind == "templ" {
+    if api || matches!(kind, "templ" | "contract") {
         text.strip_prefix(':')?;
     } else if kind == "def" && !text.starts_with(['(', '[']) {
         return None;

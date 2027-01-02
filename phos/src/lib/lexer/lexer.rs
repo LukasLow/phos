@@ -405,6 +405,7 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                     "extern" => TokenKind::Extern,
                     "fn" | "def" => TokenKind::Fn,
                     "type" => TokenKind::Type,
+                    "contract" => TokenKind::Contract,
                     "struct" => TokenKind::Struct,
                     "enum" => TokenKind::Enum,
                     "return" => TokenKind::Return,

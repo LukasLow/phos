@@ -111,7 +111,7 @@
           "match": "^\\s*has(?=\\s*:(?!=))"
         },
         {
-          "match": "^\\s*(type)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit|contract)\\b)?",
+          "match": "^\\s*(type|contract)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit)\\b)?",
           "captures": {
             "1": {
               "name": "storage.type.class.phos"

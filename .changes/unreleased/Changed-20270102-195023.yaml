@@ -1,0 +1,3 @@
+kind: Changed
+body: Declare structural contracts with `contract Name:` and a nested `has:` block. Write method signatures without `def`. The keyword `contract` is now reserved.
+time: 2027-01-02T19:50:23.105246+01:00

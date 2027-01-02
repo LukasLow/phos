@@ -1,13 +1,12 @@
 # 05 — Eigene Typen und Regeln
 
-`type` benennt einen Typ oder eine Anforderung an Typen.
+`type` definiert einen Typ. Mit [`contract`](#generische-funktionen-und-benannte-anforderungen) benennst du Anforderungen an Typparameter.
 
 | Form | Bedeutung |
 |---|---|
 | `type Point all:` | Alle deklarierten Felder gehören zum Wert |
 | `type Message one:` | Genau eine Variante ist aktiv |
 | `type Rights any:` | Eine Kombination von Merkmalen, auch die leere Menge |
-| `type Printable contract:` | Erforderliche Methoden für einen Typparameter |
 | `type UserId Str` | Eigenständiger Typ auf Grundlage von `Str` |
 | `type Percent Int where self in 0..=100` | Eigenständiger Typ mit geprüfter Bedingung |
 
@@ -109,14 +108,14 @@ Eine freie Funktion kann Typparameter in eckigen Klammern angeben. Bei
 des Arguments. Verwendet der Funktionskörper `return value.display()`,
 ergibt sich daraus die Anforderung einer Methode, die einen Text liefert.
 
-Mit `type Printable contract:` erhält eine Gruppe von Anforderungen einen
+Mit `contract Printable:` erhält eine Gruppe von Anforderungen einen
 Namen. Der Contract enthält genau einen `has:`-Block mit mindestens einer
 Methodensignatur. Jede Signatur nennt den Empfänger, die Parameter und
 gegebenenfalls den Rückgabetyp. Sie hat weder `def` noch einen Funktionsrumpf.
 Die Implementierung steht am konkreten Typ.
 
 ```phos
-type Printable contract:
+contract Printable:
     has:
         display(self) -> Str
 
@@ -146,8 +145,10 @@ bleiben wirksam. Das [Beispiel mit mehreren Modulen](../examples/generics/main.p
 zeigt die Weitergabe zwischen generischen Funktionen.
 
 Ein Contract dient als Schranke für Typparameter. Er hat keinen Konstruktor.
-Beim Umstieg von `contract Printable:` verschiebe die bisherigen Signaturen
-in den `has:`-Block von `type Printable contract:` und entferne dort das `def`.
-Die Implementierung `def Invoice.display` bleibt unverändert.
+`contract` ist ein reserviertes Schlüsselwort. Ändere bei bestehenden
+Deklarationen nur die Kopfzeile von `type Printable contract:` in
+`contract Printable:`. Der `has:`-Block und die Implementierung
+`def Invoice.display` bleiben unverändert.
+
 Ein [API-Vertrag](15-api.md) dokumentiert die Zusagen einer Funktion
 oder eines Templates gegenüber deren Aufrufern.

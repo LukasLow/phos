@@ -1,3 +1,0 @@
-kind: Changed
-body: Declare structural contracts with `type Name contract:` and a nested `has:` block. Write required method signatures without `def`.
-time: 2027-01-01T20:33:11.23672+01:00

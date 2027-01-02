@@ -1,7 +1,7 @@
 def respond[Item](value Item) -> Str:
     return value.to_json()
 
-type Printable contract:
+contract Printable:
     has:
         display(self) -> Str
 
