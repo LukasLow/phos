@@ -1,0 +1,26 @@
+import core:compute
+
+api def rotate_right:
+    version "0.1.0"
+    docs:
+        summary "Rotiert um amount Bits nach rechts. Negative Werte sind ungültig, sonst gilt der Rest modulo 64."
+    input:
+        value U64
+        amount Int
+    output U64
+    errors Str
+    permission None
+
+def rotate_right(value U64, amount Int) -> Result[U64, Str]:
+    if amount < 0:
+        return Err("Negative Rotation")
+    return compute:rotate_right(value, amount)
+
+test "rotate_right für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert rotate_right(1, 0) == Ok(1)
+    assert rotate_right(1, 1) == Ok(high)
+    assert rotate_right(high, 63) == Ok(1)
+    assert rotate_right(1, 64) == Ok(1)
+    assert rotate_right(2, 65) == Ok(1)
+    assert rotate_right(1, -1) == Err("Negative Rotation")

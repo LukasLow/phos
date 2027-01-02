@@ -3,6 +3,16 @@ use super::{Hit, Source};
 // Names understood by codegen and the runtime prelude without an import.
 pub(super) fn collect(add: &mut impl FnMut(Hit)) {
     for (kind, name, description) in [
+        (
+            "type",
+            "BigInt",
+            "Ganze Zahl mit Vorzeichen und dynamischer Bitbreite. Division mit //, Rest mit %.",
+        ),
+        (
+            "type",
+            "Rational",
+            "Exakter Bruch aus zwei BigInt-Werten. Division mit /, Dezimalliterale ohne Rundung.",
+        ),
         ("type", "Int", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
         ("type", "I32", "Vorzeichenbehaftete Ganzzahl mit 32 Bit."),
         ("type", "I64", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
@@ -18,6 +28,28 @@ pub(super) fn collect(add: &mut impl FnMut(Hit)) {
         ("type", "I128", "Vorzeichenbehaftete Ganzzahl mit 128 Bit."),
         ("type", "U16", "Vorzeichenlose Ganzzahl mit 16 Bit."),
         ("type", "U128", "Vorzeichenlose Ganzzahl mit 128 Bit."),
+        ("type", "I256", "Vorzeichenbehaftete Ganzzahl mit 256 Bit."),
+        ("type", "U256", "Vorzeichenlose Ganzzahl mit 256 Bit."),
+        ("type", "I512", "Vorzeichenbehaftete Ganzzahl mit 512 Bit."),
+        ("type", "U512", "Vorzeichenlose Ganzzahl mit 512 Bit."),
+        (
+            "type",
+            "I1024",
+            "Vorzeichenbehaftete Ganzzahl mit 1024 Bit.",
+        ),
+        ("type", "U1024", "Vorzeichenlose Ganzzahl mit 1024 Bit."),
+        (
+            "type",
+            "I2048",
+            "Vorzeichenbehaftete Ganzzahl mit 2048 Bit.",
+        ),
+        ("type", "U2048", "Vorzeichenlose Ganzzahl mit 2048 Bit."),
+        (
+            "type",
+            "I4096",
+            "Vorzeichenbehaftete Ganzzahl mit 4096 Bit.",
+        ),
+        ("type", "U4096", "Vorzeichenlose Ganzzahl mit 4096 Bit."),
         ("type", "F32", "Gleitkommazahl mit 32 Bit."),
         ("type", "Float", "Gleitkommazahl mit 64 Bit."),
         ("type", "Char", "Ein Unicode-Zeichen."),

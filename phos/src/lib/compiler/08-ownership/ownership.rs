@@ -666,17 +666,8 @@ impl<'a> OwnershipChecker<'a> {
                             ..
                         }
                 );
-                let (first_ty, second_ty) = match iter {
-                    Expr::Range { .. } => (
-                        Some(TypeExpr::Named {
-                            path: vec!["int".to_string()],
-                            args: vec![],
-                            span: iter.span(),
-                        }),
-                        None,
-                    ),
-                    _ => self.infer_iter_types(iter, second.is_some()),
-                };
+                let (first_ty, second_ty) =
+                    iter.iteration_types(self.infer_expr_type(iter), second.is_some());
                 let first_acc = if iter_owned || first_ty.as_ref().is_some_and(|t| self.copies(t)) {
                     VarAccess::Owned
                 } else {
@@ -772,6 +763,7 @@ impl<'a> OwnershipChecker<'a> {
     fn check_expr(&mut self, expr: &Expr) -> Result<(), PhosError> {
         match expr {
             Expr::Int(_, _)
+            | Expr::WideNumber(..)
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)
@@ -2419,6 +2411,7 @@ impl<'a> OwnershipChecker<'a> {
         let sp = expr.span();
         match expr {
             Expr::Int(_, _) => Some(named_ty("int", sp)),
+            Expr::WideNumber(literal, s) => literal.ty(*s),
             Expr::Float(_, _) => Some(named_ty("float", sp)),
             Expr::Bool(_, _) => Some(named_ty("bool", sp)),
             Expr::Str(_, _) | Expr::Format(..) => Some(named_ty("str", sp)),
@@ -2462,7 +2455,7 @@ impl<'a> OwnershipChecker<'a> {
                 if let Some(ty) = self.lookup(name).and_then(|v| v.ty.clone()) {
                     return Some(ty);
                 }
-                if let Some(ty) = self.own_api.const_types.get(name) {
+                if let Some(ty) = self.own_api.type_info.const_types.get(name) {
                     return Some(ty.clone());
                 }
                 if self.own_api.empty_structs.contains(name) {
@@ -2472,7 +2465,7 @@ impl<'a> OwnershipChecker<'a> {
             }
             Expr::ModuleAccess { module, member, .. } => {
                 let api = self.external_apis.get(module)?;
-                if let Some(ty) = api.const_types.get(member) {
+                if let Some(ty) = api.type_info.const_types.get(member) {
                     return Some(ty.clone());
                 }
                 if api.empty_structs.contains(member) {
@@ -2735,42 +2728,6 @@ impl<'a> OwnershipChecker<'a> {
             return api.field_type(Some(&path[0]), &path[1], args, field);
         }
         None
-    }
-
-    fn infer_iter_types(
-        &self,
-        iter: &Expr,
-        has_second: bool,
-    ) -> (Option<TypeExpr>, Option<TypeExpr>) {
-        let Some(ty) = self.infer_expr_type(iter) else {
-            return if has_second {
-                (Some(named_ty("Int", iter.span())), None)
-            } else {
-                (None, None)
-            };
-        };
-        if let TypeExpr::Named { path, args, .. } = ty
-            && path.len() == 1
-        {
-            if path[0] == "Map" || path[0] == "map" {
-                let k = args.first().cloned();
-                let v = args.get(1).cloned();
-                return if has_second { (k, v) } else { (k, None) };
-            }
-            if path[0] == "List" || path[0] == "list" {
-                let elem = args.into_iter().next();
-                return if has_second {
-                    (Some(named_ty("Int", iter.span())), elem)
-                } else {
-                    (elem, None)
-                };
-            }
-        }
-        if has_second {
-            (Some(named_ty("Int", iter.span())), None)
-        } else {
-            (None, None)
-        }
     }
 
     fn mark_mut_binding_name(&mut self, name: &str) {
@@ -3349,6 +3306,7 @@ fn collect_referenced_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
             }
         }
         Expr::Int(..)
+        | Expr::WideNumber(..)
         | Expr::Float(..)
         | Expr::Str(..)
         | Expr::Bool(..)

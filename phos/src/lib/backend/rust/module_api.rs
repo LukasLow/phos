@@ -56,7 +56,6 @@ pub struct ModuleApi {
     pub extensions: Vec<Extension>,
     pub aliases: HashMap<String, TypeExpr>,
     pub returns: HashMap<String, TypeExpr>,
-    pub const_types: HashMap<String, TypeExpr>,
     pub const_str_values: HashMap<String, String>,
     pub type_info: ModuleTypeInfo,
 }
@@ -271,8 +270,10 @@ impl ModuleApi {
                         if let Some(summary) = dep.equality.get(&sym.name) {
                             api.equality.insert(local.to_owned(), summary.clone());
                         }
-                        if let Some(ty) = dep.const_types.get(&sym.name) {
-                            api.const_types.insert(local.to_owned(), ty.clone());
+                        if let Some(ty) = dep.type_info.const_types.get(&sym.name) {
+                            api.type_info
+                                .const_types
+                                .insert(local.to_owned(), ty.clone());
                         }
                         if let Some(value) = dep.const_str_values.get(&sym.name) {
                             api.const_str_values.insert(local.to_owned(), value.clone());
@@ -321,21 +322,39 @@ impl ModuleApi {
         for item in &program.items {
             match item {
                 Item::Const(c) => {
-                    let ty =
-                        c.ty.clone()
-                            .or_else(|| infer_const_type(&c.value, &api.const_types, external_apis))
-                            .unwrap_or_else(|| TypeExpr::Named {
-                                path: vec!["int".to_string()],
-                                args: vec![],
-                                span: c.span,
-                            });
+                    let ty = c
+                        .ty
+                        .clone()
+                        .or_else(|| {
+                            infer_const_type(&c.value, &api.type_info.const_types, external_apis)
+                        })
+                        .unwrap_or_else(|| TypeExpr::Named {
+                            path: vec!["int".to_string()],
+                            args: vec![],
+                            span: c.span,
+                        });
                     if is_str_type(&ty)
                         && let Some(s) =
                             eval_const_str(&c.value, &api.const_str_values, external_apis)
                     {
                         api.const_str_values.insert(c.name.clone(), s);
                     }
-                    api.const_types.insert(c.name.clone(), ty);
+                    if c.ty.is_none()
+                        && let Some(literal) = c.value.number_literal()
+                    {
+                        api.type_info
+                            .untyped_numbers
+                            .insert(c.name.clone(), literal);
+                    }
+                    if let Expr::WideNumber(literal @ WideLiteral::Fraction { .. }, _) = &c.value {
+                        api.type_info
+                            .rational_constants
+                            .insert(c.name.clone(), literal.clone());
+                    }
+                    if crate::data_types_check::zero(&c.value) {
+                        api.type_info.zero_constants.insert(c.name.clone());
+                    }
+                    api.type_info.const_types.insert(c.name.clone(), ty);
                 }
                 Item::Alias(n, ty) => {
                     api.aliases.insert(n.clone(), ty.clone());
@@ -520,7 +539,7 @@ impl ModuleApi {
                         api.private_types.insert(local.to_owned(), origin);
                     }
                     api.equality.remove(local);
-                    api.const_types.remove(local);
+                    api.type_info.const_types.remove(local);
                     api.const_str_values.remove(local);
                 }
             }
@@ -568,9 +587,26 @@ impl ModuleApi {
             fn_param_types,
             fn_returns,
             fn_rets,
-            const_types,
             const_str_values
         );
+        if src.type_info.zero_constants.contains(symbol) {
+            self.type_info.zero_constants.insert(local.to_owned());
+        }
+        if let Some(literal) = src.type_info.rational_constants.get(symbol) {
+            self.type_info
+                .rational_constants
+                .insert(local.to_owned(), literal.clone());
+        }
+        if let Some(literal) = src.type_info.untyped_numbers.get(symbol) {
+            self.type_info
+                .untyped_numbers
+                .insert(local.to_owned(), literal.clone());
+        }
+        if let Some(ty) = src.type_info.const_types.get(symbol) {
+            self.type_info
+                .const_types
+                .insert(local.to_owned(), ty.clone());
+        }
         copy_sets!(
             structs,
             empty_structs,

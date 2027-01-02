@@ -1,5 +1,8 @@
 //! ABI used by generated Rust. This crate has no dependency on Phos modules.
 pub mod prelude {
+    pub use crate::bigint::BigInt;
+    pub use crate::rational::Rational;
+    use crate::integer_words;
     use std::{
         collections::{BTreeMap, HashMap},
         fmt::{self, Debug},
@@ -77,6 +80,356 @@ pub mod prelude {
         )+};
     }
     floating!(f32, f64);
+
+    // Compiler-owned fixed-width values. Deliberately separate from the
+    // primitive Copy arithmetic traits; no public layout or ABI contract.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Magnitude<const N: usize>([u64; N]);
+
+    impl<const N: usize> Magnitude<N> {
+        fn is_zero(&self) -> bool {
+            self.0.iter().all(|&limb| limb == 0)
+        }
+
+        // The array is little-endian; compare the highest limb first.
+        fn compare(&self, other: &Self) -> std::cmp::Ordering {
+            self.0.iter().rev().cmp(other.0.iter().rev())
+        }
+
+        fn checked_add(&self, other: &Self) -> Option<Self> {
+            let mut result = self.0;
+            (integer_words::add(&mut result, &other.0) == 0).then_some(Self(result))
+        }
+
+        fn checked_sub(&self, other: &Self) -> Option<Self> {
+            let mut result = self.0;
+            (!integer_words::subtract(&mut result, &other.0)).then_some(Self(result))
+        }
+
+        fn checked_mul(&self, other: &Self) -> Option<Self> {
+            let mut result = [0_u64; N];
+            integer_words::multiply(&mut result, &self.0, &other.0).then_some(Self(result))
+        }
+
+        fn div_rem(&self, divisor: &Self) -> Option<(Self, Self)> {
+            if divisor.is_zero() { return None; }
+            let mut quotient = Self([0_u64; N]);
+            let mut remainder = Self([0_u64; N]);
+            for bit in (0..N * 64).rev() {
+                let mut carry = (self.0[bit / 64] >> (bit % 64)) & 1;
+                // The remainder is at most the processed dividend prefix.
+                // Appending its next bit therefore fits the original width,
+                // even if the divisor has its highest bit set.
+                for limb in &mut remainder.0 {
+                    let next = *limb >> 63;
+                    *limb = (*limb << 1) | carry;
+                    carry = next;
+                }
+                if carry != 0 { return None; }
+                // The old remainder is strictly below divisor, so this
+                // single subtraction is sufficient after appending a bit.
+                if remainder.compare(divisor) != std::cmp::Ordering::Less {
+                    remainder = remainder.checked_sub(divisor)?;
+                    quotient.0[bit / 64] |= 1_u64 << (bit % 64);
+                }
+            }
+            Some((quotient, remainder))
+        }
+
+        // A temporary declared-width bit pattern, not the signed storage
+        // representation or a wrapping arithmetic rule for source values.
+        fn twos_complement_bits(&self) -> Self {
+            let mut result = self.0;
+            integer_words::complement(&mut result);
+            Self(result)
+        }
+
+        fn bitwise(&self, other: &Self, operation: fn(u64, u64) -> u64) -> Self {
+            let mut result = [0_u64; N];
+            for (i, limb) in result.iter_mut().enumerate() {
+                *limb = operation(self.0[i], other.0[i]);
+            }
+            Self(result)
+        }
+
+        // Shift a logical fixed-width bit pattern, discarding bits beyond N.
+        fn shift_bits(&self, distance: usize, left: bool, fill: u64) -> Self {
+            let words = distance / 64;
+            let bits = distance % 64;
+            let mut result = [0_u64; N];
+            for (i, limb) in result.iter_mut().enumerate() {
+                if left {
+                    if i < words { continue; }
+                    let source = i - words;
+                    *limb = self.0[source] << bits;
+                    if bits != 0 && source > 0 {
+                        *limb |= self.0[source - 1] >> (64 - bits);
+                    }
+                } else {
+                    let source = i + words;
+                    let low = self.0.get(source).copied().unwrap_or(fill);
+                    *limb = low >> bits;
+                    if bits != 0 {
+                        *limb |= self.0.get(source + 1).copied().unwrap_or(fill) << (64 - bits);
+                    }
+                }
+            }
+            Self(result)
+        }
+
+        fn fits_signed(&self, negative: bool) -> bool {
+            let Some((&high, rest)) = self.0.split_last() else { return false };
+            high < (1_u64 << 63)
+                || (negative && high == (1_u64 << 63) && rest.iter().all(|&limb| limb == 0))
+        }
+
+        fn decimal(&self) -> String {
+            let mut words = self.0;
+            integer_words::decimal(&mut words)
+        }
+    }
+
+    // Distinct public concrete types, private shared magnitude implementation.
+    // No Copy or primitive arithmetic implementation is introduced.
+    fn wide_shift_distance<C: Integer + TryInto<u128>>(count: C, width: usize) -> usize {
+        let distance = count.try_into().ok().filter(|n| *n < width as u128)
+            .unwrap_or_else(|| fail("Ungültiger Shift-Abstand"));
+        distance as usize
+    }
+
+    macro_rules! wide_order {
+        ($ty:ident) => {
+            impl Ord for $ty {
+                fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                    self.compare(other)
+                }
+            }
+            impl PartialOrd for $ty {
+                fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                    Some(self.cmp(other))
+                }
+            }
+        };
+    }
+
+    macro_rules! wide_pair {
+        ($signed:ident, $unsigned:ident, $limbs:literal) => {
+            #[derive(Debug, Clone, PartialEq, Eq)]
+            pub struct $signed {
+                magnitude: Magnitude<$limbs>,
+                negative: bool,
+            }
+
+            impl $signed {
+                pub const fn from_words(negative: bool, words: [u64; $limbs]) -> Self {
+                    Self { magnitude: Magnitude(words), negative }
+                }
+
+                pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+                    match (self.negative, other.negative) {
+                        (true, false) => std::cmp::Ordering::Less,
+                        (false, true) => std::cmp::Ordering::Greater,
+                        (false, false) => self.magnitude.compare(&other.magnitude),
+                        (true, true) => self.magnitude.compare(&other.magnitude).reverse(),
+                    }
+                }
+
+                fn sum_with_sign(&self, other: &Self, subtract: bool) -> Option<Self> {
+                    // Do not materialize a negated operand: the signed minimum
+                    // itself cannot be negated, but e.g. min - min is valid.
+                    let other_negative = other.negative ^ subtract;
+                    let (magnitude, negative) = if self.negative == other_negative {
+                        (self.magnitude.checked_add(&other.magnitude)?, self.negative)
+                    } else {
+                        match self.magnitude.compare(&other.magnitude) {
+                            std::cmp::Ordering::Less =>
+                                (other.magnitude.checked_sub(&self.magnitude)?, other_negative),
+                            _ => (self.magnitude.checked_sub(&other.magnitude)?, self.negative),
+                        }
+                    };
+                    if !magnitude.fits_signed(negative) {
+                        return None;
+                    }
+                    let negative = negative && !magnitude.is_zero();
+                    Some(Self { magnitude, negative })
+                }
+
+                pub fn add_checked(&self, other: &Self) -> Self {
+                    checked(self.sum_with_sign(other, false))
+                }
+
+                pub fn sub_checked(&self, other: &Self) -> Self {
+                    checked(self.sum_with_sign(other, true))
+                }
+
+                pub fn mul_checked(&self, other: &Self) -> Self {
+                    let negative = self.negative ^ other.negative;
+                    let magnitude = checked(self.magnitude.checked_mul(&other.magnitude)
+                        .filter(|m| m.fits_signed(negative)));
+                    let negative = negative && !magnitude.is_zero();
+                    Self { magnitude, negative }
+                }
+
+                fn div_rem_checked(&self, other: &Self) -> (Self, Self) {
+                    if other.magnitude.is_zero() { fail("Division durch 0"); }
+                    let (quotient, remainder) = checked(self.magnitude.div_rem(&other.magnitude));
+                    let quotient_negative = self.negative ^ other.negative;
+                    let remainder_negative = self.negative;
+                    // Both operations reject signed MIN / -1, even though
+                    // the mathematical remainder in that case would be zero.
+                    checked((quotient.fits_signed(quotient_negative)
+                        && remainder.fits_signed(remainder_negative)).then(|| {
+                        let quotient_negative = quotient_negative && !quotient.is_zero();
+                        let remainder_negative = remainder_negative && !remainder.is_zero();
+                        (
+                            Self { magnitude: quotient, negative: quotient_negative },
+                            Self { magnitude: remainder, negative: remainder_negative },
+                        )
+                    }))
+                }
+
+                pub fn quotient_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).0
+                }
+
+                pub fn remainder_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).1
+                }
+
+                fn bits(&self) -> Magnitude<$limbs> {
+                    if self.negative {
+                        self.magnitude.twos_complement_bits()
+                    } else {
+                        Magnitude(self.magnitude.0)
+                    }
+                }
+
+                fn from_bits(bits: Magnitude<$limbs>) -> Self {
+                    // Every declared-width bit pattern is a valid signed
+                    // value: high bit set means magnitude 2^W - pattern.
+                    let negative = bits.0[$limbs - 1] >> 63 != 0;
+                    let magnitude = if negative { bits.twos_complement_bits() } else { bits };
+                    let negative = negative && !magnitude.is_zero();
+                    Self { magnitude, negative }
+                }
+
+                fn bitwise(&self, other: &Self, operation: fn(u64, u64) -> u64) -> Self {
+                    Self::from_bits(self.bits().bitwise(&other.bits(), operation))
+                }
+
+                pub fn bit_and(&self, other: &Self) -> Self {
+                    self.bitwise(other, |left, right| left & right)
+                }
+
+                pub fn bit_or(&self, other: &Self) -> Self {
+                    self.bitwise(other, |left, right| left | right)
+                }
+
+                pub fn bit_xor(&self, other: &Self) -> Self {
+                    self.bitwise(other, |left, right| left ^ right)
+                }
+
+                pub fn shift_checked<C: Integer + TryInto<u128>>(&self, count: C, left: bool) -> Self {
+                    let distance = wide_shift_distance(count, $limbs * 64);
+                    let fill = if !left && self.negative { u64::MAX } else { 0 };
+                    Self::from_bits(self.bits().shift_bits(distance, left, fill))
+                }
+
+                pub fn neg_checked(&self) -> Self {
+                    let negative = !self.negative && !self.magnitude.is_zero();
+                    checked(self.magnitude.fits_signed(negative).then(|| Self {
+                        magnitude: Magnitude(self.magnitude.0),
+                        negative,
+                    }))
+                }
+            }
+
+            impl fmt::Display for $signed {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    if self.negative {
+                        f.write_str("-")?;
+                    }
+                    f.write_str(&self.magnitude.decimal())
+                }
+            }
+
+            #[derive(Debug, Clone, PartialEq, Eq)]
+            pub struct $unsigned(Magnitude<$limbs>);
+            wide_order!($signed);
+            wide_order!($unsigned);
+
+            impl $unsigned {
+                pub const fn from_words(words: [u64; $limbs]) -> Self {
+                    Self(Magnitude(words))
+                }
+
+                pub fn compare(&self, other: &Self) -> std::cmp::Ordering {
+                    self.0.compare(&other.0)
+                }
+
+                pub fn add_checked(&self, other: &Self) -> Self {
+                    Self(checked(self.0.checked_add(&other.0)))
+                }
+
+                pub fn sub_checked(&self, other: &Self) -> Self {
+                    Self(checked(self.0.checked_sub(&other.0)))
+                }
+
+                pub fn mul_checked(&self, other: &Self) -> Self {
+                    Self(checked(self.0.checked_mul(&other.0)))
+                }
+
+                fn div_rem_checked(&self, other: &Self) -> (Self, Self) {
+                    if other.0.is_zero() { fail("Division durch 0"); }
+                    let (quotient, remainder) = checked(self.0.div_rem(&other.0));
+                    (Self(quotient), Self(remainder))
+                }
+
+                pub fn quotient_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).0
+                }
+
+                pub fn remainder_checked(&self, other: &Self) -> Self {
+                    self.div_rem_checked(other).1
+                }
+
+                pub fn bit_and(&self, other: &Self) -> Self {
+                    Self(self.0.bitwise(&other.0, |left, right| left & right))
+                }
+
+                pub fn bit_or(&self, other: &Self) -> Self {
+                    Self(self.0.bitwise(&other.0, |left, right| left | right))
+                }
+
+                pub fn bit_xor(&self, other: &Self) -> Self {
+                    Self(self.0.bitwise(&other.0, |left, right| left ^ right))
+                }
+
+                pub fn shift_checked<C: Integer + TryInto<u128>>(&self, count: C, left: bool) -> Self {
+                    let distance = wide_shift_distance(count, $limbs * 64);
+                    Self(self.0.shift_bits(distance, left, 0))
+                }
+            }
+
+            impl fmt::Display for $unsigned {
+                fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str(&self.0.decimal())
+                }
+            }
+
+            impl PhosShow for $signed {
+                fn phos_show(&self) -> String { self.to_string() }
+            }
+            impl PhosShow for $unsigned {
+                fn phos_show(&self) -> String { self.to_string() }
+            }
+        };
+    }
+    wide_pair!(I256, U256, 4);
+    wide_pair!(I512, U512, 8);
+    wide_pair!(I1024, U1024, 16);
+    wide_pair!(I2048, U2048, 32);
+    wide_pair!(I4096, U4096, 64);
 
     pub trait PhosShow {
         fn phos_show(&self) -> String;

@@ -107,7 +107,11 @@
           }
         },
         {
-          "match": "^\\s*(type)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit)\\b)?",
+          "name": "storage.modifier.phos",
+          "match": "^\\s*has(?=\\s*:(?!=))"
+        },
+        {
+          "match": "^\\s*(type)\\s+(\\w+)(?:\\[[^\\]]+\\])?(?:\\s+(all|one|any|unit|contract)\\b)?",
           "captures": {
             "1": {
               "name": "storage.type.class.phos"
@@ -328,7 +332,7 @@
       "patterns": [
         {
           "name": "support.type.phos",
-          "match": "\\b([IU](?:8|16|32|64|128)|F32|F64|Int|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
+          "match": "\\b([IU](?:8|16|32|64|128|256|512|1024|2048|4096)|F32|F64|Int|BigInt|Rational|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
         },
         {
           "name": "support.function.builtin.phos",

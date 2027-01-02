@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "constant_arithmetic.rs"]
 mod constant_arithmetic;
-use constant_arithmetic::{integer_overflow, integer_value, zero};
+pub(crate) use constant_arithmetic::zero;
+use constant_arithmetic::{integer_overflow, integer_value};
 
 pub fn number(name: &str) -> Option<String> {
     let s = name.to_ascii_lowercase();
@@ -656,8 +657,8 @@ impl State<'_> {
             };
             if let Expr::Float(v, _) = magnitude
                 && (!t.starts_with('f')
-                    || !v.is_finite()
-                    || (t == "f32" && !(*v as f32).is_finite()))
+                    || !v.native.is_finite()
+                    || (t == "f32" && !(v.native as f32).is_finite()))
             {
                 return Err(self.error(span, &format!("Wert passt nicht in {}", t.to_uppercase())));
             }
@@ -667,7 +668,14 @@ impl State<'_> {
                     if t == "f32" && !(f as f32).is_finite() {
                         return Err(self.error(span, &format!("Wert passt nicht in {t}")));
                     }
-                    *e = Expr::Float(if negative { -f } else { f }, *s);
+                    let native = if negative { -f } else { f };
+                    *e = Expr::Float(
+                        FloatLiteral {
+                            native,
+                            digits: native.to_string(),
+                        },
+                        *s,
+                    );
                 } else {
                     let max = u128::MAX >> (128 - bits(t) + u32::from(t.starts_with('i')));
                     if (negative && t.starts_with('u')) || *v > max + u128::from(negative) {

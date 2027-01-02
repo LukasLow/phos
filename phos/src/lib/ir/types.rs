@@ -5,7 +5,12 @@ use std::collections::{HashMap, HashSet};
 pub type CanonicalTypeId = (String, String);
 
 /// Function parameter + return signature used for type inference.
-pub type FnSigInfo = (Vec<(String, Option<TypeExpr>)>, Option<TypeExpr>);
+#[derive(Debug, Clone)]
+pub struct FnSigInfo {
+    pub generics: Vec<String>,
+    pub params: Vec<(String, Option<TypeExpr>)>,
+    pub ret: Option<TypeExpr>,
+}
 
 #[derive(Debug, Clone)]
 pub enum TypeKindInfo {
@@ -44,6 +49,11 @@ pub struct MethodEntry {
 #[derive(Debug, Clone, Default)]
 pub struct ModuleTypeInfo {
     pub mod_name: String,
+    pub const_types: HashMap<String, TypeExpr>,
+    pub zero_constants: HashSet<String>,
+    pub rational_constants: HashMap<String, WideLiteral>,
+    /// Numeric literals without a declared type, including their original decimal digits.
+    pub untyped_numbers: HashMap<String, UntypedNumber>,
     pub defined_types: HashMap<String, TypeKindInfo>,
     pub copy_types: HashSet<String>,
     /// Local symbol alias -> `(source_module, symbol_name)` from `from ... import ...`

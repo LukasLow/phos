@@ -1,0 +1,25 @@
+api def is_set:
+    version "0.1.0"
+    docs:
+        summary "Prüft das Bit an position. Erlaubt sind 0 bis 63."
+    input:
+        value U64
+        position Int
+    output Bool
+    errors Str
+    permission None
+
+def is_set(value U64, position Int) -> Result[Bool, Str]:
+    if position < 0 or position >= 64:
+        return Err("Bitposition außerhalb des Worts")
+    one U64 := 1
+    single := one << position
+    return (value & single) != 0
+
+test "is_set für U64 und Grenzwerte":
+    high U64 := 1 << 63
+    assert is_set(1, 0) == Ok(true)
+    assert is_set(2, 0) == Ok(false)
+    assert is_set(high, 63) == Ok(true)
+    assert is_set(0, -1) == Err("Bitposition außerhalb des Worts")
+    assert is_set(0, 64) == Err("Bitposition außerhalb des Worts")

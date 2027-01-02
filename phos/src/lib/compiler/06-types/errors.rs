@@ -662,6 +662,7 @@ impl<'a> Validator<'a> {
     fn infer_expr_type_raw(&self, expr: &Expr) -> Option<TypeExpr> {
         match expr {
             Expr::Int(_, s) => Some(named("int", *s)),
+            Expr::WideNumber(literal, s) => literal.ty(*s),
             Expr::Float(_, s) => Some(named("f64", *s)),
             Expr::Str(_, s) | Expr::Format(_, s) => Some(named("str", *s)),
             Expr::Cast(e, ty) => Some(named(ty, e.span())),
@@ -1147,10 +1148,12 @@ impl<'a> Validator<'a> {
                 for root in &mutated_roots {
                     self.invalidate_root(root);
                 }
+                let (first_ty, second_ty) =
+                    iter.iteration_types(self.infer_expr_type(iter), second.is_some());
                 self.push_scope();
-                self.declare_var(var, None);
+                self.declare_var(var, first_ty);
                 if let Some(second) = second {
-                    self.declare_var(second, None);
+                    self.declare_var(second, second_ty);
                 }
                 self.validate_stmts(body)?;
                 self.pop_scope();
@@ -1347,6 +1350,7 @@ impl<'a> Validator<'a> {
 
         match expr {
             Expr::Int(_, _)
+            | Expr::WideNumber(..)
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)

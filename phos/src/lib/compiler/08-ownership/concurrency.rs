@@ -224,6 +224,7 @@ fn read(file: &str, expr: &Expr, exports: &Names) -> Check {
         }
         Expr::Ident(..)
         | Expr::Int(..)
+        | Expr::WideNumber(..)
         | Expr::Float(..)
         | Expr::Bool(..)
         | Expr::Str(..)

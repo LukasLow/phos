@@ -1,0 +1,3 @@
+kind: Added
+body: Use `BigInt` for signed integers that grow beyond 4096 bits without losing precision.
+time: 2027-01-01T22:57:18.035186+01:00

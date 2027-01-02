@@ -1,0 +1,10 @@
+description = "Scalar U64 operations backed by Rust intrinsics. No specific machine instruction is guaranteed."
+
+[functions]
+popcount = "Count set bits in a U64 and return an Int in 0 through 64."
+leading_zeros = "Count zero bits from the most significant end of a U64. Zero has 64 leading zeros."
+trailing_zeros = "Count zero bits from the least significant end of a U64. Zero has 64 trailing zeros."
+reverse_bits = "Reverse all 64 bits of a U64."
+swap_bytes = "Reverse the order of the eight bytes of a U64."
+rotate_left = "Rotate a U64 left by an Int modulo 64. Negative amounts rotate right."
+rotate_right = "Rotate a U64 right by an Int modulo 64. Negative amounts rotate left."

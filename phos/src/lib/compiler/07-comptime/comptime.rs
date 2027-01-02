@@ -411,6 +411,7 @@ fn subst_expr(
 
     match expr {
         Expr::Int(_, _)
+        | Expr::WideNumber(..)
         | Expr::Float(_, _)
         | Expr::Str(_, _)
         | Expr::Bool(_, _)

@@ -101,3 +101,24 @@ fn rejects_invalid_import_forms() {
         );
     }
 }
+
+#[test]
+fn wide_decimal_keeps_digits_until_type_checking() {
+    use phos::ast::{Expr, Item, Stmt, WideLiteral};
+    let digits = "340282366920938463463374607431768211456";
+    let source = format!("def main():\n    a U256 := {digits}\n    b Int := 42\n");
+    let program = parse(lex(&source, "test.phos").unwrap(), "test.phos").unwrap();
+    let Item::Fn(f) = &program.items[0] else {
+        panic!("expected function")
+    };
+    assert!(
+        matches!(&f.body[0], Stmt::Bind { value: Expr::WideNumber(WideLiteral::Decimal(text), _), .. } if text == digits)
+    );
+    assert!(matches!(
+        &f.body[1],
+        Stmt::Bind {
+            value: Expr::Int(42, _),
+            ..
+        }
+    ));
+}
