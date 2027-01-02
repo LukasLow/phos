@@ -2386,6 +2386,112 @@ fn bigint_import_and_errors() {
 }
 
 #[test]
+fn fixed_float_all_widths() {
+    let mut source = String::from("VALUE F128 := 1.25\ndef main():\n    print(VALUE)\n");
+    for width in [128, 256, 512, 1024, 2048, 4096] {
+        source.push_str(&format!("    x{width} F{width} := 9007199254740993.25\n    y{width} := x{width} - 9007199254740992.0\n    print(y{width}, -y{width}, y{width} * 2, 5 / y{width}, y{width} > 1)\n"));
+    }
+    Project::new().both(
+        &source,
+        &format!("1.25\n{}", "1.25 -1.25 2.5 4 true\n".repeat(6)),
+    );
+}
+
+#[test]
+fn fixed_float_rounding_and_context() {
+    let p = Project::new();
+    fs::write(
+        p.dir.join("prices.phos"),
+        "VALUE F256 := 1.00000000000000000000000000000000000000001\n",
+    )
+    .unwrap();
+    p.both(
+        r#"import .prices
+def half(value F128) -> F128:
+    return value / 2
+
+def main():
+    low F128 := 10384593717069655257060992658440193
+    high F128 := 10384593717069655257060992658440195
+    print(high - low, half(3.5), prices:VALUE > 1)
+    amount F512 := 0.125
+    amount += 1
+    amount *= 8
+    amount /= 3
+    amount -= 1
+    print(amount, amount / 2 == 1, -amount < 0)
+    tiny F128 := 0.5
+    for _index in 0..14:
+        tiny *= tiny
+    print(tiny > 0, tiny * 4 > tiny, tiny * tiny == 0)
+"#,
+        "4 1.75 true\n2 true true\ntrue true true\n",
+    );
+    fs::write(
+        p.dir.join("prices.phos"),
+        "VALUE F256 := 1.00000000000000000000000000000000000000000\n",
+    )
+    .unwrap();
+    p.both(
+        "import .prices\ndef main():\n    print(prices:VALUE > 1)\n",
+        "false\n",
+    );
+}
+
+#[test]
+fn fixed_float_constant_zero_divisors() {
+    let p = Project::new();
+    for width in [128, 256, 512, 1024, 2048, 4096] {
+        for divisor in ["0.0 + 0.0", "1.0 + 2.0 - 3.0", "-(2.5 * 2) + 10 / 2"] {
+            p.rejects(
+                &format!("def main():\n    value F{width} := 1\n    print(value / ({divisor}))\n"),
+                "Division durch 0",
+            );
+        }
+    }
+    fs::write(p.dir.join("scale.phos"), "BASE F128 := 1.25\n").unwrap();
+    p.rejects("from .scale import BASE\ndef main():\n    DOUBLE F128 := BASE * 2\n    value F128 := 1\n    value /= DOUBLE - 2.5\n    print(value)\n","Division durch 0");
+    // 2^113 + 1 rounds back to 2^113 only for F128.
+    p.rejects("def main():\n    value F128 := 1\n    print(value / (10384593717069655257060992658440192 + 1 - 10384593717069655257060992658440192))\n","Division durch 0");
+    p.both("def main():\n    value F256 := 1\n    print(value / (10384593717069655257060992658440192 + 1 - 10384593717069655257060992658440192))\n    divisor F256 := 0\n    divisor = 4\n    print(value / (divisor + 0))\n","1\n0.25\n");
+}
+
+#[test]
+fn fixed_float_invalid_operations() {
+    let p = Project::new();
+    for expr in ["value // 2", "value % 2", "value & 2", "value << 1"] {
+        p.rejects(
+            &format!("def main():\n    value F256 := 1.0\n    print({expr})\n"),
+            "für F256 nicht definiert",
+        );
+    }
+    p.rejects(
+        "def main():\n    left F128 := 1\n    right F256 := 2\n    print(left + right)\n",
+        "Erwartet: F128",
+    );
+    p.rejects(
+        "def main():\n    value F256 := 1.0\n    print(value / 0.0)\n",
+        "Division durch 0",
+    );
+    for prod in [false, true] {
+        for (src, hint) in [
+            (
+                "def divide(value F128) -> F128:\n    return 3 / value\ndef main():\n    print(divide(0))\n",
+                "Division durch 0",
+            ),
+            (
+                "def main():\n    value F128 := 2\n    for _index in 0..14:\n        value *= value\n    print(value)\n",
+                "Gleitkommaüberlauf",
+            ),
+        ] {
+            let out = p.run(src, prod);
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(hint));
+        }
+    }
+}
+
+#[test]
 fn rational_exact_literals_division_and_signs() {
     Project::new().both(
         r#"PRICE Rational := 19.99

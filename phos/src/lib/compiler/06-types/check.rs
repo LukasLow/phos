@@ -6,6 +6,8 @@ use crate::span::{PhosError, Span};
 
 pub use crate::types::*;
 
+#[path = "constant_float.rs"]
+mod constant_float;
 #[path = "constant_fraction.rs"]
 mod constant_fraction;
 
@@ -501,6 +503,12 @@ pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
         "usize" => Some("Usize"),
         "f32" => Some("F32"),
         "f64" => Some("F64"),
+        "f128" => Some("F128"),
+        "f256" => Some("F256"),
+        "f512" => Some("F512"),
+        "f1024" => Some("F1024"),
+        "f2048" => Some("F2048"),
+        "f4096" => Some("F4096"),
         "list" => Some("List"),
         "map" => Some("Map"),
         _ => None,
@@ -535,7 +543,7 @@ pub fn is_builtin_copy_type_name(name: &str) -> bool {
 pub fn is_builtin_float_type_name(name: &str) -> bool {
     matches!(
         lowercase_builtin_suggestion(name).unwrap_or(name),
-        "Float" | "F32" | "F64"
+        "Float" | "F32" | "F64" | "F128" | "F256" | "F512" | "F1024" | "F2048" | "F4096"
     )
 }
 
@@ -1232,7 +1240,7 @@ struct LocalBinding {
     ty: TypeExpr,
     untyped_number: Option<UntypedNumber>,
     known_zero: bool,
-    rational: Option<WideLiteral>,
+    fractional: Option<WideLiteral>,
 }
 
 struct BodyChecker<'a> {
@@ -1308,7 +1316,7 @@ impl<'a> BodyChecker<'a> {
                     ty: t,
                     untyped_number: None,
                     known_zero: false,
-                    rational: None,
+                    fractional: None,
                 },
             );
         }
@@ -1316,8 +1324,8 @@ impl<'a> BodyChecker<'a> {
 
     fn bind_value(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
         let fixed = crate::checker::is_const_name(name);
-        let rational = if fixed {
-            constant_fraction::evaluate(value, |expr| self.rational_constant(expr))
+        let fractional = if fixed {
+            self.fractional_value(value)
         } else {
             None
         };
@@ -1327,7 +1335,7 @@ impl<'a> BodyChecker<'a> {
                 binding.untyped_number = value.number_literal();
             }
             binding.known_zero = crate::data_types_check::zero(value);
-            binding.rational = rational;
+            binding.fractional = fractional;
         }
     }
 
@@ -1526,7 +1534,7 @@ impl<'a> BodyChecker<'a> {
                     && ty
                         .as_ref()
                         .and_then(WideNumberKind::from_type)
-                        .is_some_and(|kind| kind != WideNumberKind::Rational)
+                        .is_some_and(|kind| !kind.fractional())
                 {
                     return Err(PhosError::new(
                         self.hl_file,
@@ -2964,17 +2972,18 @@ impl<'a> BodyChecker<'a> {
                     args: vec![],
                     span: sp,
                 }),
-                BinaryOp::Div
-                    if self.wide_kind(left) == Some(WideNumberKind::Rational)
-                        || self.wide_kind(right) == Some(WideNumberKind::Rational) =>
-                {
-                    Some(WideNumberKind::Rational.ty(sp))
-                }
-                BinaryOp::Div => Some(TypeExpr::Named {
-                    path: vec!["Float".to_string()],
-                    args: vec![],
-                    span: sp,
-                }),
+                BinaryOp::Div => self
+                    .wide_kind(left)
+                    .or_else(|| self.wide_kind(right))
+                    .filter(|k| k.fractional())
+                    .map(|kind| kind.ty(sp))
+                    .or_else(|| {
+                        Some(TypeExpr::Named {
+                            path: vec!["Float".to_string()],
+                            args: vec![],
+                            span: sp,
+                        })
+                    }),
                 _ => {
                     let lhs = self.infer_expr_type(left);
                     // A generic call can need the operand width before its argument

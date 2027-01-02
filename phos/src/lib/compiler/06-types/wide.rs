@@ -64,9 +64,7 @@ pub(super) fn literal(
     }
     let (digits, negative) = match constant.or_else(|| expr.number_literal()) {
         Some(UntypedNumber::Integer(value, negative)) => (value.to_string(), negative),
-        Some(UntypedNumber::Decimal(digits, negative)) if kind == WideNumberKind::Rational => {
-            (digits, negative)
-        }
+        Some(UntypedNumber::Decimal(digits, negative)) if kind.fractional() => (digits, negative),
         _ => {
             let (magnitude, negative) = match &*expr {
                 Expr::Unary {
@@ -86,7 +84,11 @@ pub(super) fn literal(
         PhosError::new(
             file,
             span,
-            format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
+            if kind.float_words().is_some() {
+                format!("Gleitkommaüberlauf für {}.", kind.name())
+            } else {
+                format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name())
+            },
         )
     })?;
     *expr = Expr::WideNumber(literal, span);
@@ -140,12 +142,18 @@ impl BodyChecker<'_> {
         info.untyped_numbers.get(member).cloned()
     }
 
-    pub(super) fn rational_constant(&self, expr: &Expr) -> Option<&WideLiteral> {
+    fn fractional_constant(&self, expr: &Expr) -> Option<&WideLiteral> {
         if let Some(binding) = self.local_constant(expr) {
-            return binding.rational.as_ref();
+            return binding.fractional.as_ref();
         }
         let (info, member) = self.imported_constant(expr)?;
-        info.rational_constants.get(member)
+        info.fractional_constants.get(member)
+    }
+
+    pub(super) fn fractional_value(&self, expr: &Expr) -> Option<WideLiteral> {
+        let lookup = |term: &Expr| self.fractional_constant(term);
+        constant_fraction::evaluate(expr, lookup)
+            .or_else(|| constant_float::evaluate(expr, &lookup))
     }
 
     pub(super) fn check_zero_divisor(&self, expr: &Expr) -> Result<(), PhosError> {
@@ -158,8 +166,12 @@ impl BodyChecker<'_> {
         {
             value = inner;
         }
-        if matches!(constant_fraction::evaluate(expr, |term| self.rational_constant(term)),
-            Some(WideLiteral::Fraction { numerator, .. }) if numerator.is_empty())
+        let fractional_zero = match self.fractional_value(expr) {
+            Some(WideLiteral::Fraction { numerator, .. }) => numerator.is_empty(),
+            Some(WideLiteral::Checked { magnitude, .. }) => magnitude.iter().all(|&w| w == 0),
+            _ => false,
+        };
+        if fractional_zero
             || self.local_constant(value).is_some_and(|b| b.known_zero)
             || self
                 .imported_constant(value)
@@ -192,9 +204,11 @@ impl BodyChecker<'_> {
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
         );
         if (same_width(op) || shift || compare || op == BinaryOp::Div)
-            && (expected.and_then(WideNumberKind::from_type) == Some(WideNumberKind::Rational)
-                || self.wide_kind(left) == Some(WideNumberKind::Rational)
-                || self.wide_kind(right) == Some(WideNumberKind::Rational))
+            && let Some(kind) = expected
+                .and_then(WideNumberKind::from_type)
+                .filter(|k| k.fractional())
+                .or_else(|| self.wide_kind(left).filter(|k| k.fractional()))
+                .or_else(|| self.wide_kind(right).filter(|k| k.fractional()))
         {
             if !compare
                 && !matches!(
@@ -205,10 +219,10 @@ impl BodyChecker<'_> {
                 return Err(PhosError::new(
                     self.hl_file,
                     left.span(),
-                    "Dieser Operator ist für Rational nicht definiert.",
+                    format!("Dieser Operator ist für {} nicht definiert.", kind.name()),
                 ));
             }
-            let ty = WideNumberKind::Rational.ty(left.span());
+            let ty = kind.ty(left.span());
             self.check_expected(left, Some(&ty), facts)?;
             self.check_expected(right, Some(&ty), facts)?;
             if op == BinaryOp::Div {

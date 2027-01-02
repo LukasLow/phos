@@ -13,6 +13,14 @@ mod bigint;
 mod fraction;
 #[path = "../phos/src/lib/backend/rust/integer_words.rs"]
 mod integer_words;
+#[path = "../phos/src/lib/backend/rust/unsigned.rs"]
+mod unsigned;
+#[path = "../phos/src/lib/backend/rust/binary_arithmetic.rs"]
+mod binary_arithmetic;
+#[path = "../phos/src/lib/backend/rust/binary_format.rs"]
+mod binary_format;
+#[path = "../phos/src/lib/backend/rust/fixed_float.rs"]
+mod fixed_float;
 use bigint::BigInt as Int;
 use fraction::{ONE, ZERO, reduce};
 use std::{hint::black_box, mem::size_of, time::Instant};

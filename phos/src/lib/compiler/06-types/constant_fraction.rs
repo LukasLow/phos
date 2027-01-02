@@ -2,9 +2,7 @@
 //! through f64. Always store zero as 0/1 so repeated operations stay small.
 use crate::ast::{BinaryOp, Expr, UnaryOp, WideLiteral};
 
-#[allow(dead_code)]
-#[path = "../../backend/rust/integer_words.rs"]
-mod words;
+use crate::integer_words as words;
 
 struct Fraction {
     negative: bool,

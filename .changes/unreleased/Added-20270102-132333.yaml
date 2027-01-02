@@ -1,0 +1,3 @@
+kind: Added
+body: Add fixed-width binary floating-point types F128 through F4096 with rounded arithmetic and direct decimal literal conversion.
+time: 2027-01-02T13:23:33.389054+01:00
