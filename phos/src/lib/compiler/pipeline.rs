@@ -26,7 +26,7 @@ use crate::ownership::check_program;
 
 use crate::span::{SourceMap, Span};
 use crate::stdlib_loader::{BuiltStdPackage, available_std_packages, build_packages};
-use crate::types_check::{ModuleTypeInfo, check_module};
+use crate::types_check::ModuleTypeInfo;
 
 #[path = "artifact_output.rs"]
 mod artifact_output;

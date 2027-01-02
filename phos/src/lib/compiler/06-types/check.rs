@@ -1,5 +1,6 @@
 use crate::mutation::{collect_mutated_roots, collect_mutated_roots_expr, root_ident};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::ast::*;
 use crate::span::{PhosError, Span};
@@ -50,6 +51,22 @@ pub fn check_module(
     dep_infos: &HashMap<String, ModuleTypeInfo>,
     std_names: &HashSet<String>,
 ) -> Result<CheckedModuleOutput, PhosError> {
+    check_module_with_deps(
+        mod_name,
+        program,
+        hl_file,
+        TypeDeps::Owned(dep_infos),
+        std_names,
+    )
+}
+
+pub(crate) fn check_module_with_deps(
+    mod_name: &str,
+    program: &Program,
+    hl_file: &str,
+    dep_infos: TypeDeps<'_>,
+    std_names: &HashSet<String>,
+) -> Result<CheckedModuleOutput, PhosError> {
     let _timing = crate::timings::span("type-analysis");
     let mut prog = program.clone();
 
@@ -83,7 +100,7 @@ pub fn check_module(
                 }
             }
             Item::Alias(name, ty) => {
-                if is_type_copy(ty, &info, dep_infos) {
+                if is_type_copy_with_deps(ty, &info, dep_infos) {
                     info.copy_types.insert(name.clone());
                 }
             }
@@ -233,7 +250,7 @@ pub fn check_module(
             if let Item::TypeNewtype(n) = item
                 && !drop_types.contains(&n.name)
                 && !info.copy_types.contains(&n.name)
-                && is_type_copy(&n.base, &info, dep_infos)
+                && is_type_copy_with_deps(&n.base, &info, dep_infos)
             {
                 info.copy_types.insert(n.name.clone());
                 added = true;
@@ -249,7 +266,7 @@ pub fn check_module(
         HashMap::new();
 
     // Inherent methods from all known dependency modules
-    for (dep_mod, dep_info) in dep_infos {
+    dep_infos.for_each(|dep_mod, dep_info| {
         for (ty_name, methods) in &dep_info.inherent_methods {
             let entry = visible_methods
                 .entry((dep_mod.clone(), ty_name.clone()))
@@ -258,7 +275,7 @@ pub fn check_module(
                 entry.insert(mname.clone(), mentry.clone());
             }
         }
-    }
+    });
 
     // Gather directly imported modules (preserving order, deduplicated)
     let mut direct_dep_mods: Vec<(String, Span)> = Vec::new();
@@ -552,9 +569,17 @@ pub fn is_type_copy(
     local: &ModuleTypeInfo,
     deps: &HashMap<String, ModuleTypeInfo>,
 ) -> bool {
+    is_type_copy_with_deps(ty, local, TypeDeps::Owned(deps))
+}
+
+pub(crate) fn is_type_copy_with_deps(
+    ty: &TypeExpr,
+    local: &ModuleTypeInfo,
+    deps: TypeDeps<'_>,
+) -> bool {
     match ty {
         TypeExpr::FnType { .. } => true,
-        TypeExpr::Optional { inner, .. } => is_type_copy(inner, local, deps),
+        TypeExpr::Optional { inner, .. } => is_type_copy_with_deps(inner, local, deps),
         TypeExpr::Named { path, args, .. } => {
             if !args.is_empty() {
                 return false;
@@ -590,20 +615,24 @@ pub fn is_type_float(
     local: &ModuleTypeInfo,
     deps: &HashMap<String, ModuleTypeInfo>,
 ) -> bool {
+    is_type_float_with_deps(ty, local, TypeDeps::Owned(deps))
+}
+
+fn is_type_float_with_deps(ty: &TypeExpr, local: &ModuleTypeInfo, deps: TypeDeps<'_>) -> bool {
     match ty {
         TypeExpr::Named { path, args, .. } if args.is_empty() && path.len() == 1 => {
             if is_builtin_float_type_name(&path[0]) {
                 return true;
             }
             if let Some(TypeKindInfo::Newtype { base, .. }) = local.defined_types.get(&path[0]) {
-                return is_type_float(base, local, deps);
+                return is_type_float_with_deps(base, local, deps);
             }
             if let Some((sm, ss)) = local.imported_symbols.get(&path[0])
                 && let Some(canon) = resolve_canonical_in_deps(sm, ss, deps)
                 && let Some(di) = deps.get(&canon.0)
                 && let Some(TypeKindInfo::Newtype { base, .. }) = di.defined_types.get(&canon.1)
             {
-                return is_type_float(base, di, deps);
+                return is_type_float_with_deps(base, di, deps);
             }
             false
         }
@@ -612,7 +641,7 @@ pub fn is_type_float(
                 && let Some(di) = deps.get(&canon.0)
                 && let Some(TypeKindInfo::Newtype { base, .. }) = di.defined_types.get(&canon.1)
             {
-                return is_type_float(base, di, deps);
+                return is_type_float_with_deps(base, di, deps);
             }
             false
         }
@@ -959,10 +988,43 @@ fn eval_any_preset(
     }
 }
 
+// Type metadata includes entire Phos function bodies. Let the module
+// driver share finalized values without changing public checker signatures
+// or monomorphizing the body checker for each metadata storage form.
+#[derive(Clone, Copy)]
+pub(crate) enum TypeDeps<'a> {
+    Owned(&'a HashMap<String, ModuleTypeInfo>),
+    Shared(&'a HashMap<String, Arc<ModuleTypeInfo>>),
+}
+
+impl<'a> TypeDeps<'a> {
+    fn get(self, name: &str) -> Option<&'a ModuleTypeInfo> {
+        match self {
+            Self::Owned(deps) => deps.get(name),
+            Self::Shared(deps) => deps.get(name).map(Arc::as_ref),
+        }
+    }
+
+    fn for_each(self, mut consume: impl FnMut(&String, &ModuleTypeInfo)) {
+        match self {
+            Self::Owned(deps) => {
+                for (name, info) in deps {
+                    consume(name, info);
+                }
+            }
+            Self::Shared(deps) => {
+                for (name, info) in deps {
+                    consume(name, info);
+                }
+            }
+        }
+    }
+}
+
 fn resolve_canonical_in_deps(
     mod_name: &str,
     sym_name: &str,
-    deps: &HashMap<String, ModuleTypeInfo>,
+    deps: TypeDeps<'_>,
 ) -> Option<CanonicalTypeId> {
     let mut cur_mod = mod_name.to_string();
     let mut cur_sym = sym_name.to_string();
@@ -987,7 +1049,7 @@ fn resolve_receiver_type(
     span: Span,
     mod_name: &str,
     local: &ModuleTypeInfo,
-    deps: &HashMap<String, ModuleTypeInfo>,
+    deps: TypeDeps<'_>,
     std_names: &HashSet<String>,
     hl_file: &str,
 ) -> Result<(CanonicalTypeId, String), PhosError> {
@@ -1247,7 +1309,7 @@ struct BodyChecker<'a> {
     mod_name: &'a str,
     hl_file: &'a str,
     info: &'a ModuleTypeInfo,
-    dep_infos: &'a HashMap<String, ModuleTypeInfo>,
+    dep_infos: TypeDeps<'a>,
     visible_methods: &'a HashMap<CanonicalTypeId, HashMap<String, MethodEntry>>,
     var_types: Vec<HashMap<String, LocalBinding>>,
     smart_casts: Vec<HashMap<crate::errors_opt::SmartCastTarget, TypeExpr>>,
@@ -3299,7 +3361,7 @@ impl<'a> BodyChecker<'a> {
             Expr::Unary { expr, .. } => self.is_float_expr(expr),
             _ => self
                 .infer_expr_type(expr)
-                .is_some_and(|t| is_type_float(&t, self.info, self.dep_infos)),
+                .is_some_and(|t| is_type_float_with_deps(&t, self.info, self.dep_infos)),
         }
     }
 
@@ -4112,5 +4174,95 @@ fn describe_if_branch_type(bty: &IfBranchType) -> String {
         IfBranchType::Void(_) => "None".to_string(),
         IfBranchType::Diverges => "!".to_string(),
         IfBranchType::Unknown => "?".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod shared_type_deps_tests {
+    use super::*;
+    use crate::codegen::{ModuleApi, ParamPass};
+
+    fn program(source: &str) -> Program {
+        let tokens = crate::lexer::lex(source, "test.phos").unwrap();
+        crate::parser::parse(tokens, "test.phos").unwrap()
+    }
+
+    #[test]
+    fn shared_type_deps_preserve_reexports_and_receiver_routes() {
+        let file = "test.phos";
+        let names = HashSet::new();
+        let base =
+            program("type Meter Float\n\ndef measure(value Float) -> Float:\n    return value\n");
+        let origin = check_module("source", &base, file, &HashMap::new(), &names)
+            .unwrap()
+            .type_info;
+        let facade = program("from .source include Meter as Distance\n");
+        let mut owned = HashMap::from([("source".into(), origin)]);
+        let reexport = check_module("facade", &facade, file, &owned, &names)
+            .unwrap()
+            .type_info;
+        owned.insert("facade".into(), reexport);
+        let shared: HashMap<_, _> = owned
+            .iter()
+            .map(|(name, info)| (name.clone(), Arc::new(info.clone())))
+            .collect();
+
+        let consumer = program(
+            "from .facade import Distance as Wrapped\n\ndef passthrough(value Wrapped) -> Wrapped:\n    return value\n",
+        );
+        let old = check_module("consumer", &consumer, file, &owned, &names).unwrap();
+        let new = check_module_with_deps(
+            "consumer",
+            &consumer,
+            file,
+            TypeDeps::Shared(&shared),
+            &names,
+        )
+        .unwrap();
+        let ty = TypeExpr::Named {
+            path: vec!["Wrapped".into()],
+            args: vec![],
+            span: Span::point(1, 1),
+        };
+        let original = TypeDeps::Owned(&owned);
+        let handles = TypeDeps::Shared(&shared);
+        for deps in [original, handles] {
+            assert_eq!(
+                resolve_canonical_in_deps("facade", "Distance", deps),
+                Some(("source".into(), "Meter".into()))
+            );
+            assert!(is_type_copy_with_deps(&ty, &new.type_info, deps));
+            assert!(is_type_float_with_deps(&ty, &new.type_info, deps));
+            assert_eq!(
+                resolve_receiver_type(
+                    &["Wrapped".into()],
+                    Span::point(1, 1),
+                    "consumer",
+                    &new.type_info,
+                    deps,
+                    &names,
+                    file,
+                )
+                .unwrap(),
+                (("source".into(), "Meter".into()), "Wrapped".into())
+            );
+            assert!(deps.get("source").unwrap().pure_fns.contains_key("measure"));
+        }
+        let visible = HashMap::new();
+        let old_api =
+            ModuleApi::from_program_with_deps(&old.program, &visible, &old.type_info, &owned);
+        let new_api = ModuleApi::from_program_with_shared_deps(
+            &new.program,
+            &visible,
+            &new.type_info,
+            handles,
+        );
+        assert_eq!(old_api.fn_params, new_api.fn_params);
+        assert_eq!(new_api.fn_params["passthrough"], vec![ParamPass::Value]);
+        assert_eq!(
+            old.type_info.imported_symbols,
+            new.type_info.imported_symbols
+        );
+        assert_eq!(old.type_info.copy_types, new.type_info.copy_types);
     }
 }

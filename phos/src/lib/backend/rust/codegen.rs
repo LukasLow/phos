@@ -5,7 +5,8 @@ use crate::ast::*;
 use crate::ownership::is_primitive_copy_type;
 use crate::span::{SourceMap, Span};
 use crate::types_check::{
-    ExtensionTraitSpec, ModuleTypeInfo, is_builtin_copy_type_name, is_type_copy, is_type_float,
+    ExtensionTraitSpec, ModuleTypeInfo, TypeDeps, is_builtin_copy_type_name, is_type_copy,
+    is_type_float,
 };
 
 use crate::errors_opt::{
@@ -5344,6 +5345,10 @@ pub fn param_pass_mode_ctx(
     local: &ModuleTypeInfo,
     deps: &HashMap<String, ModuleTypeInfo>,
 ) -> ParamPass {
+    param_pass_mode_with_deps(p, local, TypeDeps::Owned(deps))
+}
+
+fn param_pass_mode_with_deps(p: &Param, local: &ModuleTypeInfo, deps: TypeDeps<'_>) -> ParamPass {
     if let Some(TypeExpr::FnType { .. }) = &p.ty {
         return ParamPass::Value;
     }
@@ -5355,7 +5360,7 @@ pub fn param_pass_mode_ctx(
         _ => {
             if let Some(ty) = &p.ty
                 && (is_primitive_copy_type(ty)
-                    || is_type_copy(ty, local, deps)
+                    || crate::types_check::is_type_copy_with_deps(ty, local, deps)
                     || matches!(ty, TypeExpr::Named { path, args, .. } if path.len() == 1 && args.is_empty() && is_builtin_copy_type_name(&path[0])))
             {
                 ParamPass::Value
