@@ -357,20 +357,9 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                 } else {
                     let kind = match text.parse::<u128>() {
                         Ok(val) => TokenKind::Int(val),
-                        Err(_)
-                            if text.bytes().all(|b| b.is_ascii_digit())
-                                && text.trim_start_matches('0').len()
-                                    <= crate::ast::WideIntKind::MAX_DECIMAL_DIGITS =>
-                        {
-                            TokenKind::WideDecimal(text.trim_start_matches('0').to_owned())
-                        }
-                        Err(_) => {
-                            return Err(PhosError::new(
-                                file,
-                                span,
-                                "Ungültige Ganzzahl außerhalb des unterstützten 4096-Bit-Bereichs.",
-                            ));
-                        }
+                        // The scanner already guarantees decimal digits. The target
+                        // type determines whether there is an upper bound.
+                        Err(_) => TokenKind::WideDecimal(text.trim_start_matches('0').to_owned()),
                     };
                     tokens.push(Token { kind, span });
                 }
