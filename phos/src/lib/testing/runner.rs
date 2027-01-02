@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     api::Test,
-    ast::{Expr, FnDecl, Stmt},
+    ast::{Expr, FnDecl, Program, Stmt},
     embedded_stdlib::Inspection,
     test_id::{TestDescriptor, TestNameFilter, TestObserver, TestScope, describe_tests},
 };
@@ -179,11 +179,11 @@ impl Driver {
             ctx,
             path,
             mut manifest,
-            modules,
+            mut modules,
             descriptors,
         } = prepared;
-        let entry = modules.last().unwrap();
-        let tests = &entry.program.tests;
+        let entry = modules.last_mut().unwrap();
+        let tests = detach_test_cases(&mut entry.program);
         manifest.name = format!(
             "{}_tests_{}",
             manifest.name,
@@ -191,17 +191,14 @@ impl Driver {
         );
         let mut total = 0;
         let mut failed = 0;
-        for (test, descriptor) in tests.iter().zip(&descriptors) {
+        for (test, descriptor) in tests.into_iter().zip(&descriptors) {
             if filter.is_some_and(|filter| !filter.matches(descriptor)) {
                 continue;
             }
             total += 1;
             let mut graph = modules.clone();
             let module = graph.last_mut().unwrap();
-            module
-                .program
-                .items
-                .retain(|i| !matches!(i,Item::Fn(f) if f.receiver.is_none() && f.name=="main"));
+            let test_line = test.span.line;
             module
                 .program
                 .items
@@ -211,7 +208,7 @@ impl Driver {
             module
                 .fingerprint
                 .module_body_hash
-                .push_str(&format!("-{}", test.span.line));
+                .push_str(&format!("-{test_line}"));
             let built = if ctx.profile == "prod" {
                 self.build_prod(manifest.clone(), graph, true, Instant::now(), &ctx)
             } else {
@@ -276,8 +273,18 @@ impl Driver {
     }
 }
 
-fn test_main(test: &Test, timed: bool) -> FnDecl {
-    let mut body = test.body.clone();
+// Graph preparation has already resolved and expanded every test. Keep their
+// bodies outside the graph cloned for each executable, and strip the original
+// free-standing main once. Only the selected body becomes the synthetic main.
+fn detach_test_cases(program: &mut Program) -> Vec<Test> {
+    program
+        .items
+        .retain(|i| !matches!(i, Item::Fn(f) if f.receiver.is_none() && f.name == "main"));
+    std::mem::take(&mut program.tests)
+}
+
+fn test_main(test: Test, timed: bool) -> FnDecl {
+    let mut body = test.body;
     if timed {
         body.insert(
             0,
@@ -465,7 +472,8 @@ mod deadline_tests {
             body: vec![],
         };
         let mut current = crate::ast::Program::default();
-        current.items.push(Item::Fn(test_main(&test, true)));
+        let span = test.span;
+        current.items.push(Item::Fn(test_main(test, true)));
         let mut old = current.clone();
         let Item::Fn(f) = &mut old.items[0] else {
             unreachable!()
@@ -477,12 +485,69 @@ mod deadline_tests {
         else {
             unreachable!()
         };
-        **callee = Expr::Ident("#test_clock".into(), test.span);
+        **callee = Expr::Ident("#test_clock".into(), span);
         let current = compute_module_fingerprint(&current);
         let old = compute_module_fingerprint(&old);
         assert_eq!(current.module_head_hash, old.module_head_hash);
         assert_ne!(current.module_body_hash, old.module_body_hash);
     }
+    #[test]
+    fn detached_cases_keep_order_and_fingerprint_of_each_synthetic_main() {
+        let source = r#"def main():
+    print("original")
+
+def helper():
+    print("helper")
+
+test "duplicate":
+    assert true
+
+test "duplicate":
+    assert false
+"#;
+        let original =
+            crate::parser::parse(crate::lexer::lex(source, "test.phos").unwrap(), "test.phos")
+                .unwrap();
+        let descriptors = describe_tests(
+            TestScope::Standalone,
+            Path::new("test.phos"),
+            &original.tests,
+        );
+        let mut detached = original.clone();
+        let tests = detach_test_cases(&mut detached);
+        assert!(detached.tests.is_empty());
+        assert_eq!(detached.items.len(), 1);
+        assert!(matches!(&detached.items[0], Item::Fn(f) if f.name == "helper"));
+        assert_eq!(
+            describe_tests(TestScope::Standalone, Path::new("test.phos"), &tests),
+            descriptors
+        );
+        for test in tests {
+            let selected = original
+                .tests
+                .iter()
+                .find(|other| other.span.line == test.span.line)
+                .unwrap();
+            let mut previously_cloned = original.clone();
+            previously_cloned
+                .items
+                .retain(|i| !matches!(i, Item::Fn(f) if f.receiver.is_none() && f.name == "main"));
+            previously_cloned
+                .items
+                .push(Item::Fn(test_main(selected.clone(), false)));
+            let previous = compute_module_fingerprint(&previously_cloned);
+
+            let mut case = detached.clone();
+            let body_ptr = test.body.as_ptr();
+            let entry = test_main(test, false);
+            assert_eq!(entry.body.as_ptr(), body_ptr, "untimed body is moved");
+            case.items.push(Item::Fn(entry));
+            let actual = compute_module_fingerprint(&case);
+            assert_eq!(actual.module_head_hash, previous.module_head_hash);
+            assert_eq!(actual.module_body_hash, previous.module_body_hash);
+        }
+    }
+
     #[test]
     fn completion_boundary_independent_of_polling() {
         let limit = Duration::from_nanos(10);
