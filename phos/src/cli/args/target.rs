@@ -1,4 +1,5 @@
 //! Shared target, build profile and native toolchain options.
+use super::target_selection::Selection;
 use phos::comptime::{BuildContext, NativeLto};
 use phos::driver::CompileError;
 use phos::manifest::{discover_manifest, valid_name};
@@ -54,7 +55,15 @@ impl<'a> Target<'a> {
         let mut reverse = false;
         let mut json = false;
         let mut depth = None;
+        let mut selection = Selection::default();
         while let Some(arg) = args.next() {
+            if matches!(cmd, "build" | "check")
+                && selection
+                    .take(arg, &mut args)
+                    .map_err(|e| CompileError::Frontend(format!("{e}\n")))?
+            {
+                continue;
+            }
             match arg {
                 "--file"
                     if target.is_none() && matches!(cmd, "run" | "build" | "check" | "emit") =>
@@ -104,6 +113,9 @@ impl<'a> Target<'a> {
                 }
             }
         }
+        selection
+            .validate()
+            .map_err(|e| CompileError::Frontend(format!("{e}\n")))?;
         let target = match (target, cmd) {
             (Some(t), _) => t,
             (None, "build" | "graph") if Path::new("main.phos").is_file() => Path::new("main.phos"),

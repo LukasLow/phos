@@ -9,6 +9,10 @@ mod stdlib_files;
 
 fn main() {
     version::configure();
+    println!(
+        "cargo:rustc-env=PHOS_COMPILED_TARGET={}",
+        std::env::var("TARGET").unwrap()
+    );
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     vsix::build(&out);
     println!("cargo:rerun-if-env-changed=PHOS_BUNDLE_DIR");
