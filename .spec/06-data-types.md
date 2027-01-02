@@ -9,7 +9,7 @@
 | Ganze Zahlen mit dynamischer Bitbreite | `BigInt` |
 | Exakte Brüche | `Rational` |
 | Plattformabhängige Größe | `Usize` |
-| Gleitkommazahlen | `F32`, `F64` |
+| Gleitkommazahlen | `F32`, `F64`, `F128`, `F256`, `F512`, `F1024`, `F2048`, `F4096` |
 
 `Int` steht für `I64`, `Float` für `F64`. Ein nicht typisiertes Zahlenliteral in einer festen Bindung lässt sich in verschiedenen Zieltypen verwenden, solange der Wert hineinpasst. Ein bereits typisiertes Ganzzahlargument lässt sich erweitern, wenn der gesamte Quellbereich in den Zieltyp passt. So passt `U16` in `I32`. Ein kleines Exemplar von `I64` genügt dafür nicht. Die Erweiterung gilt weder für eine veränderbare Ausleihe noch automatisch für jedes Element eines Containers.
 
@@ -68,6 +68,42 @@ Ein Shift verwendet einen ganzzahligen Abstand bis einschließlich `U128` oder
 `I128` sowie `Usize`. Ungültige literale Abstände meldet der Compiler, dynamische
 prüft die Laufzeit. Links herausgeschobene Bits entfallen. Rechts rückt bei
 negativen Zahlen das Vorzeichen nach.
+
+### Breite binäre Gleitkommazahlen
+
+Ab `F128` bezeichnet die Breite den gesamten Wert einschließlich
+Vorzeichen und Exponent. Die Feldgrößen folgen IEEE 754-2019, Tabelle 3.5.
+
+| Typ | Exponentenbits | Signifikante Bits bei normalen Werten |
+|---|---:|---:|
+| F128 | 15 | 113 |
+| F256 | 19 | 237 |
+| F512 | 23 | 489 |
+| F1024 | 27 | 997 |
+| F2048 | 31 | 2017 |
+| F4096 | 35 | 4061 |
+
+```phos
+def main():
+    before F256 := 9007199254740992.25
+    after F256 := 9007199254740993.25
+    print(after - before)
+```
+
+Die Ausgabe ist `1`. Ziffern aus dem Quelltext werden direkt auf das
+Zielformat gerundet. Bei `+`, `-`, `*` und `/` wird jeder Schritt auf den
+nächsten darstellbaren Wert gerundet, bei Gleichstand zur geraden letzten
+Binärstelle. Ein typisierter Operand bestimmt die Breite für untypisierte
+Literale. Bereits typisierte Operanden müssen dieselbe Breite haben.
+Vergleiche, Negation, Ausleihen und `!copy` sind unterstützt. Eine
+Modulkonstante benötigt ein typisiertes Zahlenliteral.
+
+Die breiten Typen enthalten endliche Werte einschließlich subnormaler
+Zahlen und einer gemeinsamen Null. Überlauf und Division durch null sind
+Fehler. Es gibt weder Unendlichkeiten noch NaN. Die Ausgabe zeigt den
+gespeicherten Wert exakt. Übersteigt der Betrag des binären Exponenten
+der ganzzahligen Mantisse 16384, erscheint der Wert als Mantisse mal
+Zweierpotenz. Für exakte Dezimalbrüche eignet sich `Rational`.
 
 ### BigInt
 
