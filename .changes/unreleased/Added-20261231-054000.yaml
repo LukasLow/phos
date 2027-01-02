@@ -1,0 +1,3 @@
+kind: Added
+body: Check literal shifts in explicit scalar arguments of proven ordinary local free functions.
+time: 2026-12-31T05:40:00Z

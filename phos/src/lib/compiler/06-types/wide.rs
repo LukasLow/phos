@@ -290,7 +290,12 @@ impl BodyChecker<'_> {
                     ));
                 }
             }
-            return self.check_expr(right, facts);
+            self.check_expr(right, facts)?;
+            // Native literal validation must not override the resolved wide width.
+            if kind.is_none() {
+                self.check_shift_distance(left, right, None)?;
+            }
+            return Ok(());
         }
         self.check_expected(right, kind.map(|k| k.ty(right.span())).as_ref(), facts)
     }

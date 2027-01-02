@@ -1,0 +1,2 @@
+kind: Fixed
+body: Detect invalid literal shift distances in explicitly typed native List and Map literal entries.

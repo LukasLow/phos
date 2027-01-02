@@ -1,0 +1,3 @@
+kind: Fixed
+body: Diagnose invalid literal shift distances during compilation when the native integer width is known, while retaining checked dynamic shifts.
+time: 2026-12-31T03:48:00Z

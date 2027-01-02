@@ -416,6 +416,33 @@ pub fn check_module(
         )
         .collect();
 
+    // Keep an independent, unique signature proof for ordinary local free
+    // functions. The general lookup also serves constructors, methods and
+    // imported symbols and does not establish a lexical call identity.
+    let mut direct_shift_signatures = HashMap::new();
+    for item in &prog.items {
+        if let Item::Fn(f) = item
+            && f.receiver.is_none()
+        {
+            let signature = (f.foreign.is_none() && f.generics.is_empty()).then(|| {
+                f.params
+                    .iter()
+                    .map(|p| {
+                        if p.is_self || p.attach.is_some() {
+                            None
+                        } else {
+                            p.ty.as_ref().and_then(DirectShiftParameter::from_type)
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
+            direct_shift_signatures
+                .entry(f.name.clone())
+                .and_modify(|previous| *previous = None)
+                .or_insert(signature);
+        }
+    }
+
     // 5. Flow-sensitive checking & prefix-free variant rewriting on all function/method bodies.
     let mut checker = BodyChecker {
         mod_name,
@@ -424,6 +451,10 @@ pub fn check_module(
         dep_infos,
         visible_methods: &visible_methods,
         var_types: Vec::new(),
+        declared_shift_widths: Vec::new(),
+        direct_shift_signatures: &direct_shift_signatures,
+        in_object_entries: false,
+        in_with_entries: false,
         smart_casts: Vec::new(),
         current_ret: None,
     };
@@ -1236,6 +1267,38 @@ enum IfBranchType {
     Unknown,
 }
 
+fn explicit_native_collection(ty: &TypeExpr) -> bool {
+    matches!(ty, TypeExpr::Named { path, args, .. }
+        if matches!(path.as_slice(), [name]
+            if (matches!(name.as_str(), "List" | "list") && args.len() == 1)
+            || (matches!(name.as_str(), "Map" | "map") && args.len() == 2)))
+}
+
+enum DirectShiftParameter {
+    Scalar(u32),
+    Collection(TypeExpr),
+}
+
+impl DirectShiftParameter {
+    fn from_type(ty: &TypeExpr) -> Option<Self> {
+        if let Some(width) = crate::data_types_check::declared_integer_width(ty) {
+            Some(Self::Scalar(width))
+        } else if explicit_native_collection(ty) {
+            Some(Self::Collection(ty.clone()))
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Default)]
+struct DeclaredShiftBinding {
+    scalar_width: Option<u32>,
+    // Only explicit mutable locals already initialized by owned matching
+    // collection literals obtain this proof. Never inferred or a parameter.
+    owned_collection: Option<TypeExpr>,
+}
+
 struct LocalBinding {
     ty: TypeExpr,
     untyped_number: Option<UntypedNumber>,
@@ -1250,6 +1313,14 @@ struct BodyChecker<'a> {
     dep_infos: &'a HashMap<String, ModuleTypeInfo>,
     visible_methods: &'a HashMap<CanonicalTypeId, HashMap<String, MethodEntry>>,
     var_types: Vec<HashMap<String, LocalBinding>>,
+    // Inferred literals can receive a different Rust type from context.
+    // Track explicit integer declarations separately, including unknown
+    // shadowing bindings that must hide outer widths.
+    declared_shift_widths: Vec<HashMap<String, DeclaredShiftBinding>>,
+    direct_shift_signatures: &'a HashMap<String, Option<Vec<Option<DirectShiftParameter>>>>,
+    // Object-field assignment targets are not lexical identifiers.
+    in_object_entries: bool,
+    in_with_entries: bool,
     smart_casts: Vec<HashMap<crate::errors_opt::SmartCastTarget, TypeExpr>>,
     current_ret: Option<TypeExpr>,
 }
@@ -1257,11 +1328,13 @@ struct BodyChecker<'a> {
 impl<'a> BodyChecker<'a> {
     fn push_scope(&mut self) {
         self.var_types.push(HashMap::new());
+        self.declared_shift_widths.push(HashMap::new());
         self.smart_casts.push(HashMap::new());
     }
 
     fn pop_scope(&mut self) {
         self.var_types.pop();
+        self.declared_shift_widths.pop();
         self.smart_casts.pop();
     }
 
@@ -1307,6 +1380,9 @@ impl<'a> BodyChecker<'a> {
     }
 
     fn bind_var(&mut self, name: &str, ty: Option<TypeExpr>) {
+        if let Some(scope) = self.declared_shift_widths.last_mut() {
+            scope.insert(name.to_string(), DeclaredShiftBinding::default());
+        }
         if let Some(t) = ty
             && let Some(scope) = self.var_types.last_mut()
         {
@@ -1337,6 +1413,206 @@ impl<'a> BodyChecker<'a> {
             binding.known_zero = crate::data_types_check::zero(value);
             binding.fractional = fractional;
         }
+    }
+
+    fn record_declared_shift_width(&mut self, name: &str, ty: Option<&TypeExpr>) {
+        if let Some(scope) = self.declared_shift_widths.last_mut()
+            && let Some(binding) = scope.get_mut(name)
+        {
+            binding.scalar_width = ty.and_then(crate::data_types_check::declared_integer_width);
+        }
+    }
+
+    fn record_owned_collection_binding(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
+        if self.in_object_entries || self.in_with_entries || !crate::checker::is_lower_name(name) {
+            return;
+        }
+        let Some(ty @ TypeExpr::Named { path, .. }) = ty else {
+            return;
+        };
+        if !explicit_native_collection(ty)
+            || !matches!((value,path.as_slice()),
+                (Expr::List(..), [name]) if matches!(name.as_str(), "List" | "list"))
+                && !matches!((value,path.as_slice()),
+                (Expr::Map(..), [name]) if matches!(name.as_str(), "Map" | "map"))
+        {
+            return;
+        }
+        if let Some(scope) = self.declared_shift_widths.last_mut()
+            && let Some(binding) = scope.get_mut(name)
+        {
+            binding.owned_collection = Some(ty.clone());
+        }
+    }
+
+    fn known_owned_collection(&self, name: &str) -> Option<&TypeExpr> {
+        self.declared_shift_widths
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .and_then(|binding| binding.owned_collection.as_ref())
+    }
+
+    fn known_shift_width(&self, expr: &Expr) -> Option<u32> {
+        match expr {
+            Expr::Ident(name, _) => self
+                .declared_shift_widths
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .and_then(|binding| binding.scalar_width),
+            Expr::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                left,
+                ..
+            }
+            | Expr::Unary {
+                op: UnaryOp::Neg,
+                expr: left,
+                ..
+            } => self.known_shift_width(left),
+            Expr::Binary {
+                op, left, right, ..
+            } if crate::data_types_check::preserves_integer_type(*op) => {
+                let w = self.known_shift_width(left)?;
+                (self.known_shift_width(right) == Some(w)).then_some(w)
+            }
+            _ => None,
+        }
+    }
+
+    fn check_shift_distance(
+        &self,
+        left: &Expr,
+        distance: &Expr,
+        context: Option<u32>,
+    ) -> Result<(), PhosError> {
+        let width = self.known_shift_width(left).or_else(|| {
+            // Only a native scalar literal tree can take this width from
+            // an explicit scalar result context. Opaque/callable/foreign
+            // expressions retain the conversion bound and runtime guard.
+            crate::data_types_check::integer_literal_tree(left).then_some(context.unwrap_or(128))
+        });
+        if crate::data_types_check::invalid_literal_shift(distance, width) {
+            return Err(PhosError::new(
+                self.hl_file,
+                distance.span(),
+                "Ungültiger Shift-Abstand in konstantem Ausdruck.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_shift_context(&self, value: &Expr, width: u32) -> Result<(), PhosError> {
+        match value {
+            Expr::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                left,
+                right,
+                ..
+            } => {
+                self.check_shift_distance(left, right, Some(width))?;
+                // The distance has its own independent integer type.
+                self.check_shift_context(left, width)
+            }
+            Expr::Binary {
+                op, left, right, ..
+            } if crate::data_types_check::preserves_integer_type(*op)
+                && crate::data_types_check::integer_literal_tree(value) =>
+            {
+                self.check_shift_context(left, width)?;
+                self.check_shift_context(right, width)
+            }
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                expr,
+                ..
+            } => self.check_shift_context(expr, width),
+            _ => Ok(()),
+        }
+    }
+
+    // Only the explicit type and matching literal shape establish a leaf
+    // width. Never infer a width from an opaque element, sibling, or alias.
+    fn check_explicit_collection_literal_shift_context(
+        &self,
+        value: &Expr,
+        expected_ty: &TypeExpr,
+    ) -> Result<(), PhosError> {
+        if let Some(width) = crate::data_types_check::declared_integer_width(expected_ty) {
+            if crate::data_types_check::integer_literal_tree(value) {
+                self.check_shift_context(value, width)?;
+            }
+            return Ok(());
+        }
+        let TypeExpr::Named { path, args, .. } = expected_ty else {
+            return Ok(());
+        };
+        match (value, path.as_slice(), args.as_slice()) {
+            (Expr::List(items, _), [name], [element])
+                if matches!(name.as_str(), "List" | "list") =>
+            {
+                for item in items {
+                    self.check_explicit_collection_literal_shift_context(item, element)?;
+                }
+            }
+            (Expr::Map(pairs, _), [name], [key, element])
+                if matches!(name.as_str(), "Map" | "map") =>
+            {
+                for (k, v) in pairs {
+                    self.check_explicit_collection_literal_shift_context(k, key)?;
+                    self.check_explicit_collection_literal_shift_context(v, element)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn check_direct_shift_arguments(
+        &self,
+        callee: &Expr,
+        args: &[CallArg],
+    ) -> Result<(), PhosError> {
+        let Expr::Ident(name, _) = callee else {
+            return Ok(());
+        };
+        if self.in_object_entries
+            || self.in_with_entries
+            || !crate::checker::is_lower_name(name)
+            || name == "print"
+            || (name == "len" && args.len() == 1)
+            || self.info.imported_symbols.contains_key(name)
+            || self.resolve_constructor_type(callee).is_some()
+            || self
+                .declared_shift_widths
+                .iter()
+                .any(|scope| scope.contains_key(name))
+        {
+            return Ok(());
+        }
+        let Some(Some(parameters)) = self.direct_shift_signatures.get(name) else {
+            return Ok(());
+        };
+        // Ordinary free-function lowering supports only positional arguments;
+        // named constructor fields, unknown arity and callbacks are excluded.
+        if parameters.len() != args.len() || args.iter().any(|arg| arg.name.is_some()) {
+            return Ok(());
+        }
+        for (arg, parameter) in args.iter().zip(parameters) {
+            match parameter {
+                Some(DirectShiftParameter::Scalar(width))
+                    if crate::data_types_check::integer_literal_tree(&arg.value) =>
+                {
+                    self.check_shift_context(&arg.value, *width)?;
+                }
+                Some(DirectShiftParameter::Collection(ty)) => {
+                    self.check_explicit_collection_literal_shift_context(&arg.value, ty)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn lookup_var_type(&self, name: &str) -> Option<TypeExpr> {
@@ -1450,13 +1726,30 @@ impl<'a> BodyChecker<'a> {
         for p in &f.params {
             if !p.is_self {
                 self.bind_var(&p.name, p.ty.clone());
+                self.record_declared_shift_width(&p.name, p.ty.as_ref());
             }
         }
 
         let prev_ret = self.current_ret.clone();
         self.current_ret = f.ret.as_ref().map(|r| r.ty.clone());
 
-        self.check_stmts(&mut f.body, &mut facts)?;
+        // Only a direct statement in an ordinary owned free-function body
+        // inherits an explicit collection return context. Do not pass this
+        // through nested value blocks, tasks, borrowed or generic signatures.
+        let collection_return = f
+            .ret
+            .as_ref()
+            .filter(|ret| {
+                f.receiver.is_none()
+                    && f.foreign.is_none()
+                    && f.generics.is_empty()
+                    && ret.attach.is_none()
+                    && explicit_native_collection(&ret.ty)
+            })
+            .map(|ret| &ret.ty);
+        for stmt in &mut f.body {
+            self.check_stmt_with_collection_return(stmt, &mut facts, collection_return)?;
+        }
 
         self.current_ret = prev_ret;
         self.pop_scope();
@@ -1471,14 +1764,26 @@ impl<'a> BodyChecker<'a> {
     }
 
     fn check_stmt(&mut self, stmt: &mut Stmt, facts: &mut FactEnv) -> Result<(), PhosError> {
+        self.check_stmt_with_collection_return(stmt, facts, None)
+    }
+
+    fn check_stmt_with_collection_return(
+        &mut self,
+        stmt: &mut Stmt,
+        facts: &mut FactEnv,
+        collection_return: Option<&TypeExpr>,
+    ) -> Result<(), PhosError> {
         match stmt {
             Stmt::With { name, body, .. } => {
                 facts.invalidate(name);
                 let mut inner = facts.clone();
                 self.push_scope();
+                let previous = self.in_with_entries;
+                self.in_with_entries = true;
                 for stmt in body {
                     self.check_stmt(stmt, &mut inner)?;
                 }
+                self.in_with_entries = previous;
                 self.pop_scope();
                 Ok(())
             }
@@ -1488,9 +1793,29 @@ impl<'a> BodyChecker<'a> {
             } => {
                 if let Some(expected_ty) = ty.as_ref() {
                     self.rewrite_prefix_free_variant(value, expected_ty);
+                    if let Some(width) =
+                        crate::data_types_check::declared_integer_width(expected_ty)
+                    {
+                        self.check_shift_context(value, width)?;
+                    } else if !self.in_object_entries && !self.in_with_entries {
+                        // An implicit Some from a literal-only expression has the
+                        // declared native payload width. The optional itself is
+                        // not a scalar, and explicit constructors remain separate.
+                        if crate::checker::is_lower_name(name)
+                            && let TypeExpr::Optional { inner, .. } = expected_ty
+                            && let Some(width) =
+                                crate::data_types_check::declared_integer_width(inner)
+                            && crate::data_types_check::integer_literal_tree(value)
+                        {
+                            self.check_shift_context(value, width)?;
+                        }
+                        self.check_explicit_collection_literal_shift_context(value, expected_ty)?;
+                    }
                 }
                 self.check_expected(value, ty.as_ref(), facts)?;
                 self.bind_value(name, ty.as_ref(), value);
+                self.record_declared_shift_width(name, ty.as_ref());
+                self.record_owned_collection_binding(name, ty.as_ref(), value);
                 if let Some(cv) = self.eval_const(value, facts) {
                     facts.set_const(name, cv);
                 } else {
@@ -1505,6 +1830,22 @@ impl<'a> BodyChecker<'a> {
                 let target_ty = ty.clone().or_else(|| self.infer_expr_type(target));
                 if let Some(expected_ty) = target_ty.as_ref() {
                     self.rewrite_prefix_free_variant(value, expected_ty);
+                }
+                if !self.in_object_entries
+                    && !self.in_with_entries
+                    && matches!(target, Expr::Ident(..))
+                    && let Some(width) = self.known_shift_width(target)
+                {
+                    self.check_shift_context(value, width)?;
+                }
+                if !self.in_object_entries
+                    && !self.in_with_entries
+                    && ty.is_none()
+                    && let Expr::Ident(name, _) = target
+                    && crate::checker::is_lower_name(name)
+                    && let Some(expected) = self.known_owned_collection(name)
+                {
+                    self.check_explicit_collection_literal_shift_context(value, expected)?;
                 }
                 self.check_expected(value, target_ty.as_ref(), facts)?;
                 if let Expr::Ident(name, _) = target {
@@ -1565,6 +1906,14 @@ impl<'a> BodyChecker<'a> {
             Stmt::Return { value, wrapped, .. } => {
                 if let Some(v) = value {
                     if let Some(ret_ty) = self.current_ret.clone() {
+                        if let Some(width) =
+                            crate::data_types_check::declared_integer_width(&ret_ty)
+                        {
+                            self.check_shift_context(v, width)?;
+                        }
+                        if let Some(collection) = collection_return {
+                            self.check_explicit_collection_literal_shift_context(v, collection)?;
+                        }
                         // A legacy return may construct a success variant named Ok or Err.
                         // Synthetic wrappers on split exits always belong to Result itself.
                         if !*wrapped
@@ -1834,9 +2183,12 @@ impl<'a> BodyChecker<'a> {
                 self.check_expr(head, facts)?;
                 let mut inner = facts.clone();
                 self.push_scope();
+                let previous = self.in_object_entries;
+                self.in_object_entries = true;
                 for st in body {
                     self.check_stmt(st, &mut inner)?;
                 }
+                self.in_object_entries = previous;
                 self.pop_scope();
                 Ok(())
             }
@@ -2016,6 +2368,7 @@ impl<'a> BodyChecker<'a> {
             }
             Expr::Call { callee, args, span } => {
                 let call_span = *span;
+                self.check_direct_shift_arguments(callee, args)?;
                 let param_types = self.lookup_callee_param_types(callee);
                 self.check_expr(callee, facts)?;
                 for (idx, arg) in args.iter_mut().enumerate() {
@@ -3496,6 +3849,17 @@ impl<'a> BodyChecker<'a> {
         scrutinee_ty: Option<&TypeExpr>,
         shorthand: bool,
     ) {
+        // Every syntactic binder shadows an outer function or width even
+        // when a variant's field type cannot be recovered here.
+        let mut names = HashSet::new();
+        crate::concurrency_check::pattern_names(pat, &mut names);
+        if let Some(scope) = self.declared_shift_widths.last_mut() {
+            scope.extend(
+                names
+                    .into_iter()
+                    .map(|name| (name, DeclaredShiftBinding::default())),
+            );
+        }
         let Some(sc_ty) = scrutinee_ty else { return };
         match pat {
             Pattern::Ident(n, _) => {

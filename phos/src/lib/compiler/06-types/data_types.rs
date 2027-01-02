@@ -30,6 +30,72 @@ fn numeric(t: &TypeExpr) -> Option<String> {
 fn bits(t: &str) -> u32 {
     t[1..].parse().unwrap_or(usize::BITS)
 }
+/// The width of a directly declared native integer, not an inferred type.
+pub(crate) fn declared_integer_width(ty: &TypeExpr) -> Option<u32> {
+    if !matches!(ty, TypeExpr::Named { path, args, .. } if path.len() == 1 && args.is_empty()) {
+        return None;
+    }
+    numeric(ty)
+        .filter(|t| !t.starts_with('f'))
+        .map(|t| bits(&t))
+}
+
+/// A tree of integer literals can only acquire one of the current native
+/// integer types. Shift distances do not determine the type of the value.
+pub(crate) fn integer_literal_tree(value: &Expr) -> bool {
+    match value {
+        Expr::Int(..) => true,
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => integer_literal_tree(expr),
+        Expr::Binary {
+            op: BinaryOp::Shl | BinaryOp::Shr,
+            left,
+            ..
+        } => integer_literal_tree(left),
+        Expr::Binary {
+            op, left, right, ..
+        } if preserves_integer_type(*op) => {
+            integer_literal_tree(left) && integer_literal_tree(right)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn preserves_integer_type(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::FloorDiv
+            | BinaryOp::Rem
+            | BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+    )
+}
+
+/// A shift always converts its distance to u32 in the backend. A known
+/// integer width gives a stricter bound. Retain the full u128 literal
+/// magnitude, and do not treat arithmetic expressions as signed literals.
+pub(crate) fn invalid_literal_shift(distance: &Expr, width: Option<u32>) -> bool {
+    let limit = width.map_or(u128::from(u32::MAX) + 1, u128::from);
+    match distance {
+        Expr::Int(n, _) => *n >= limit,
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => {
+            matches!(expr.as_ref(), Expr::Int(n, _) if *n != 0)
+        }
+        _ => false,
+    }
+}
+
 fn widens(src: &str, dst: &str) -> bool {
     if src.starts_with('i') && dst.starts_with('u') {
         return false;
@@ -609,6 +675,12 @@ impl State<'_> {
             Expr::Binary {
                 op: BinaryOp::Div, ..
             } => Some("f64".into()),
+            // The distance's type must never supply the value's width.
+            Expr::Binary {
+                op: BinaryOp::Shl | BinaryOp::Shr,
+                left,
+                ..
+            } => self.expr_type(left),
             Expr::Binary { left, right, .. } => {
                 self.expr_type(left).or_else(|| self.expr_type(right))
             }
@@ -715,7 +787,19 @@ impl State<'_> {
                     BinaryOp::Div | BinaryOp::Shr | BinaryOp::Shl | BinaryOp::In => None,
                     _ => context.or(l.as_deref()),
                 };
+                let distance_span = right.span();
                 self.expr(right, rhs_context)?;
+                // Constant names may have been replaced with a literal here.
+                // Keep the original use span and avoid guessing an inferred
+                // width from the numeric state or a name-based call lookup.
+                if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
+                    && invalid_literal_shift(right, integer_literal_tree(left).then_some(128))
+                {
+                    return Err(self.error(
+                        distance_span,
+                        "Ungültiger Shift-Abstand in konstantem Ausdruck.",
+                    ));
+                }
                 if matches!(op, BinaryOp::Div | BinaryOp::FloorDiv | BinaryOp::Rem) && zero(right) {
                     return Err(self.error(span, "Division durch 0 ist nicht erlaubt."));
                 }
