@@ -8,6 +8,11 @@ pub(super) fn collect(add: &mut impl FnMut(Hit)) {
             "BigInt",
             "Ganze Zahl mit Vorzeichen und dynamischer Bitbreite. Division mit //, Rest mit %.",
         ),
+        (
+            "type",
+            "Rational",
+            "Exakter Bruch aus zwei BigInt-Werten. Division mit /, Dezimalliterale ohne Rundung.",
+        ),
         ("type", "Int", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
         ("type", "I32", "Vorzeichenbehaftete Ganzzahl mit 32 Bit."),
         ("type", "I64", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),

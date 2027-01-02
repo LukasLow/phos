@@ -18,6 +18,9 @@ Hier liefert `doppelt` ein `Int`. Du kannst das mit
 `ergebnis Int := doppelt(21)` auch ausdrücklich festlegen.
 Speichere das Beispiel als `main.phos`. `phos run ./main.phos` gibt 42 aus.
 
+Für einen exakten Bruch gib den Typ an. Bei `teil Rational := 1 / 3`
+ergibt `teil * 3` genau `1`. Ohne Typangabe ergibt `1 / 3` eine Gleitkommazahl.
+
 ## Welche Form passt zu meinen Daten?
 
 - `phos skill types all` zeigt ein Rechteck, das Breite und Höhe zusammen besitzt.

@@ -41,6 +41,27 @@ impl BigInt {
         }
     }
 
+    pub(crate) fn from_magnitude(negative: bool, value: u128) -> Self {
+        Self::new(negative, vec![value as u64, (value >> 64) as u64])
+    }
+    pub(crate) fn is_negative(&self) -> bool {
+        self.negative
+    }
+    pub(crate) fn is_zero(&self) -> bool {
+        self.magnitude.is_empty()
+    }
+    pub(crate) fn word_count(&self) -> usize {
+        self.magnitude.len()
+    }
+    pub(crate) fn small_magnitude(&self) -> Option<u128> {
+        match self.magnitude.as_ref() {
+            [] => Some(0),
+            [word] => Some(u128::from(*word)),
+            [lo, hi] => Some((u128::from(*hi) << 64) | u128::from(*lo)),
+            _ => None,
+        }
+    }
+
     pub fn compare(&self, rhs: &Self) -> Ordering {
         match (self.negative, rhs.negative) {
             (true, false) => Ordering::Less,
@@ -106,7 +127,7 @@ impl BigInt {
         Self::new(self.negative ^ rhs.negative, out)
     }
 
-    fn div_rem(&self, rhs: &Self) -> (Self, Self) {
+    pub(crate) fn div_rem(&self, rhs: &Self) -> (Self, Self) {
         let divisor = rhs.magnitude.as_ref();
         if divisor.is_empty() {
             fail("Division durch 0");
