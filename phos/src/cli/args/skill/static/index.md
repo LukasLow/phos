@@ -28,6 +28,37 @@ def main():
 Vier Leerzeichen rücken den Funktionskörper ein. Mit `:=` bindest du einen
 Wert an einen Namen. `print` schreibt eine Zeile auf die Konsole.
 
+### Funktionen und Schleifen
+
+Dieses vollständige Beispiel summiert die positiven Elemente einer Liste.
+
+```phos
+def sum_positive(items List[Int]) -> Int:
+    total := 0
+    for item in items:
+        if item > 0:
+            total += item
+    return total
+
+def main():
+    values := [-2, 3, 0, 4]
+    print(sum_positive(values))
+
+test "positive Werte":
+    empty List[Int] := []
+    assert sum_positive(empty) == 0
+    assert sum_positive([-2, 3, 0, 4]) == 7
+```
+
+Der Listenparameter wird standardmäßig lesend ausgeliehen; der Aufrufer
+behält den Wert. `total += item` ist eine Zuweisung an die bestehende
+Bindung, wie `total = total + item`. `List[Int]` bezeichnet eine Liste von
+64-Bit-Ganzzahlen mit Vorzeichen.
+
+Speichere das Beispiel als `main.phos`. `phos check ./main.phos` prüft es,
+`phos run ./main.phos` gibt `7` aus. Führe die Tests mit
+`phos test ./main.phos -p dev` und `phos test ./main.phos -p prod` aus.
+
 ## Ein vorhandenes Projekt verstehen
 
 - `phos mod list` zeigt die direkten Abhängigkeiten. Mit `phos mod graph`
