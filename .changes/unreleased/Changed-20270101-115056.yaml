@@ -1,0 +1,3 @@
+kind: Changed
+body: Avoid redundant string allocation when printing a single value without changing line output.
+time: 2027-01-01T11:50:56.353639055+01:00

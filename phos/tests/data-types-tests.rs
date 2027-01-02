@@ -2716,3 +2716,42 @@ def main():
         "Some(1/10) Some(1/5) 1/3 1/10 1/4 7/10\n",
     );
 }
+
+#[test]
+fn single_print_preserves_dynamic_dispatch_and_line_output() {
+    let p = Project::new();
+    let source = r#"def borrowed(word Str):
+    print(word)
+
+def main():
+    word := "Mira"
+    print(word)
+    borrowed(word)
+    print("static-only {braces}")
+    print("Grüße\n世界")
+    print("")
+    print(42)
+    print(true)
+    found := "a" in ["a", "b"]
+    missing := "z" not in ["a", "b"]
+    print(found)
+    print(missing)
+    print()
+    items := [1, 2]
+    print(items)
+    for item in items:
+        print(item)
+    print(word, 42)
+"#;
+    p.both(
+        source,
+        "Mira\nMira\nstatic-only {braces}\nGrüße\n世界\n\n42\ntrue\ntrue\ntrue\n\n[1, 2]\n1\n2\nMira 42\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("print_line(&[(&word).phos_show()])"));
+        assert!(rust.contains("print_text(\"static-only {braces}\")"));
+        assert!(!rust.contains("String::from(\"static-only {braces}\")"));
+        assert!(rust.contains("print_line(&[(&word).phos_show(), (&42).phos_show()])"));
+    }
+}

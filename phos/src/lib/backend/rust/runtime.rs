@@ -464,8 +464,15 @@ pub mod prelude {
     debug_show!(Result<T,E>,T,E);
     debug_show!(HashMap<K,V>,K,V);
     debug_show!(BTreeMap<K,V>,K,V);
+    pub fn print_text(text: &str) {
+        println!("{text}");
+    }
     pub fn print_line(parts: &[String]) {
-        println!("{}", parts.join(" "));
+        if let [text] = parts {
+            print_text(text);
+        } else {
+            println!("{}", parts.join(" "));
+        }
     }
     pub fn str_eq(a: impl AsRef<str>, b: impl AsRef<str>) -> bool {
         a.as_ref() == b.as_ref()
