@@ -7,10 +7,12 @@ use phos::{
 use std::collections::HashSet;
 use std::{fs, io::IsTerminal, path::Path, time::Duration};
 
+#[path = "test_since.rs"]
+mod since;
 #[path = "test_times.rs"]
 mod times;
 
-pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
+pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--since REF|auto] [--explain] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
 
 Führt benannte Tests auf Dateiebene und in aktiven API-Blöcken aus. Der
 Standardpfad ist der aktuelle Ordner. Ein Datei- oder Ordnerpfad grenzt
@@ -25,6 +27,7 @@ nur die Tests in diesem Verzeichnisbaum aus.
     phos test --list
     phos test main.phos -f "positive Zahl" --exact
     phos test . --timeout 1000 --slowest 5 --timings
+    phos test --since HEAD --explain
 
 --list liefert je Fall drei tabgetrennte Felder mit stabiler ID, Testname
 und Quelle samt Zeile. Die ID enthält Paket oder absoluten Skriptpfad,
@@ -37,6 +40,44 @@ müssen lokal vorliegen.
 Großschreibung. --exact verlangt den ganzen Namen. Beginnt er mit einem
 Bindestrich, verwende --filter=NAME. Ein Filter ohne Treffer liefert
 Exit-Code 1, auch zusammen mit --list.
+
+--since REF prüft betroffene Tests seit dem gemeinsamen Git-Vorfahren
+mit REF, einschließlich lokaler Änderungen. Nur eindeutig bestimmbare,
+kleine lokale Quellgraphen werden eingeschränkt. Öffentliche Reexporte
+mit include fallen zunächst auf den vollen gewählten Testumfang zurück,
+auch wenn eine geänderte Datei ein solches Include nur in Basis, HEAD oder
+Index besaß.
+Eine einzelne neu
+versionierte gewöhnliche Testdatei auf Projektebene kann bei unveränderten
+übrigen Dateien und eindeutig isolierten importfreien Graphen allein gewählt
+werden. Eine einzelne entfernte gewöhnliche Testdatei auf Projektebene
+führt im vollständigen Projektumfang zu null betroffenen verbleibenden
+Tests, wenn alle früheren und aktuellen Quellen isoliert und die
+verbleibenden Dateien unverändert sind. Eine einzelne identisch
+umbenannte isolierte Testdatei wird nur mit ihrer neuen Test-ID
+ausgewählt. Eine identische versionierte Umbenennung auf Projektebene
+mit genau einer ebenfalls versionierten direkten relativen Importänderung
+von altem zu neuem Namen nutzt die nachgewiesenen alten und neuen
+Importkanten; andere Kanten und Dateien bleiben unverändert. Bei genau
+einer entfernten gewöhnlichen Quelle und einer
+veränderten verbleibenden Quelle auf Projektebene bleiben möglicherweise
+frühere Import-Abhängigkeiten konservativ ausgewählt. Nur nachweislich
+unveränderte importfreie unabhängige Testdateien oder vollständig
+nachweisbar unveränderte einfache relative Abhängigkeitsgraphen werden
+übersprungen; das rekonstruiert den früheren Graphen nicht vollständig.
+Bei Unsicherheit bleibt der gesamte gewählte Testumfang erhalten. Das gilt
+stets auf Nicht-Unix-Systemen (z. B. Windows) und bei nicht versionierten
+oder ignorierten Dateien im Projekt, auch erzeugten Ausgaben.
+--since auto verwendet lokal den vorhandenen symbolischen origin/HEAD,
+nicht einen geratenen Branch. In
+GitHub Actions kann die Basis aus einem vertrauenswürdigen lokalen
+pull_request-/pull_request_target-Ereignis mit überprüften Basis- und
+Head-Commits und passendem Checkout stammen. Andere CI-Umgebungen,
+fehlende oder uneindeutige Basisdaten bewahren den vollständigen Umfang.
+Es gibt keinen Fetch. --explain verlangt --since und nennt den aufgelösten
+Commit, gemeinsamen Vorfahren, die Zahl geänderter Pfade und ausgewählter
+Tests sowie die Auswahlentscheidung auf stderr, auch bei der Testausführung.
+Mit --list bleibt stdout die ID-Liste, sonst die normale Testausgabe.
 
 Jeder Test läuft als separates natives Programm mit deinen Rechten.
 Verwende nur vertrauenswürdige Projekte. --timeout MS begrenzt die Laufzeit
@@ -64,7 +105,10 @@ fn has_tests(root: &Path, path: &Path) -> Result<bool, String> {
 
 /// The global timings scanner must not consume an option's value.
 pub(crate) fn takes_filter_value(arg: &str) -> bool {
-    matches!(arg, "-p" | "--filter" | "-f" | "--slowest" | "--timeout")
+    matches!(
+        arg,
+        "-p" | "--filter" | "-f" | "--slowest" | "--timeout" | "--since"
+    )
 }
 
 fn parse_timeout(value: &str) -> Result<Duration, String> {
@@ -124,7 +168,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut name = None;
     let mut target = None;
     let mut profile = None;
-    const EXPECTED: &str = "Erwartet Datei oder Ordner, optional -p dev|prod, --list und --filter NAME (-f NAME) [--exact] [--slowest N] [--timeout MS]";
+    let mut revision = None;
+    let mut explain = false;
+    const EXPECTED: &str = "Erwartet Datei oder Ordner, optional -p dev|prod, --list, --since REF, --explain und --filter NAME (-f NAME) [--exact] [--slowest N] [--timeout MS]";
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -137,6 +183,21 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             }
             "--list" if !list => list = true,
             "--exact" if !exact => exact = true,
+            "--explain" if !explain => explain = true,
+            "--since" if revision.is_none() => {
+                let value = args.next().ok_or(EXPECTED)?.as_str();
+                if value.is_empty() || value.starts_with('-') {
+                    return Err(EXPECTED.into());
+                }
+                revision = Some(value);
+            }
+            value if revision.is_none() && value.starts_with("--since=") => {
+                let value = value.strip_prefix("--since=").unwrap();
+                if value.is_empty() || value.starts_with('-') {
+                    return Err(EXPECTED.into());
+                }
+                revision = Some(value);
+            }
             "--timeout" if timeout.is_none() => {
                 timeout = Some(parse_timeout(args.next().ok_or(EXPECTED)?)?);
             }
@@ -175,13 +236,72 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             _ => return Err(EXPECTED.into()),
         }
     }
-    if (exact && name.is_none()) || (list && (slowest.is_some() || timeout.is_some())) {
+    if (exact && name.is_none())
+        || (list && (slowest.is_some() || timeout.is_some()))
+        || (explain && revision.is_none())
+    {
         return Err(EXPECTED.into());
     }
     let ctx = profile.unwrap_or_else(BuildContext::dev);
     let name_filter = name.map(|name| TestNameFilter { name, exact });
     let root = target.unwrap_or(Path::new("."));
-    let paths = phos::timings::measure("filesystem-discovery", || test_files(root))?;
+    let mut paths = phos::timings::measure("filesystem-discovery", || test_files(root))?;
+    let selection = if let Some(revision) = revision {
+        match since::select(root, &paths, revision, &ctx, name_filter.as_ref(), list) {
+            Ok(selection) => {
+                if name_filter.is_some() && !selection.filter_matched {
+                    return Err("Keine Tests entsprechen dem Namensfilter im gewählten Ziel".into());
+                }
+                if explain {
+                    eprintln!(
+                        "--since: Basis {}{}; gemeinsamer Vorfahr {}; {} geänderte Pfade; {} von {} Tests ausgewählt.",
+                        selection.basis_label,
+                        selection.requested,
+                        selection.base,
+                        selection.changed_paths,
+                        selection.selected_tests,
+                        selection.scoped_tests,
+                    );
+                    for (path, selected) in &selection.decisions {
+                        eprintln!(
+                            "{}: {}",
+                            path.display(),
+                            if *selected {
+                                "ausgewählt"
+                            } else {
+                                "nicht betroffen oder ausgefiltert"
+                            }
+                        );
+                    }
+                }
+                Some(selection)
+            }
+            Err(reason) => {
+                eprintln!(
+                    "--since: {reason}; alle Tests im gewählten Umfang werden berücksichtigt."
+                );
+                paths = phos::timings::measure("filesystem-discovery", || test_files(root))?;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if list && let Some(selection) = &selection {
+        for (_, prepared) in &selection.graphs {
+            for test in prepared
+                .descriptors()
+                .iter()
+                .filter(|test| name_filter.as_ref().is_none_or(|f| f.matches(test)))
+            {
+                println!(
+                    "{}\t{:?}\t{:?}:{}",
+                    test.id, test.id.name, test.id.source, test.line
+                );
+            }
+        }
+        return Ok(true);
+    }
     if list {
         let discovery = TestDiscovery::open().map_err(|e| e.render())?;
         let mut tests = Vec::new();
@@ -220,23 +340,33 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let driver = Driver::new().map_err(|e| e.render())?;
     let mut plan = Vec::new();
     let mut ids = HashSet::new();
-    for path in paths {
-        if preflight {
-            if !has_tests(root, &path)? {
-                continue;
+    let precise = selection.is_some();
+    if let Some(selection) = selection {
+        plan.extend(
+            selection
+                .graphs
+                .into_iter()
+                .map(|(path, prepared)| (path, Some(prepared))),
+        );
+    } else {
+        for path in paths {
+            if preflight {
+                if !has_tests(root, &path)? {
+                    continue;
+                }
+                let prepared = driver
+                    .prepare_test_file_with_context(&path, &ctx)
+                    .map_err(|e| e.render())?;
+                if let Some(prepared) =
+                    retain_selected_graph(prepared, name_filter.as_ref(), &mut ids)?
+                {
+                    plan.push((path, Some(prepared)));
+                }
+            } else {
+                plan.push((path, None));
             }
-            let prepared = driver
-                .prepare_test_file_with_context(&path, &ctx)
-                .map_err(|e| e.render())?;
-            if let Some(prepared) = retain_selected_graph(prepared, name_filter.as_ref(), &mut ids)?
-            {
-                plan.push((path, Some(prepared)));
-            }
-        } else {
-            plan.push((path, None));
         }
     }
-
     let mut total = 0;
     let mut failed = 0;
     let mut rows = Vec::new();
@@ -262,7 +392,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         total += count;
         failed += failures;
     }
-    if total == 0 && name_filter.is_some() {
+    if total == 0 && name_filter.is_some() && !precise {
         return Err("Keine Tests entsprechen dem Namensfilter im gewählten Ziel".into());
     }
     println!("{total} Tests, {failed} fehlgeschlagen");
