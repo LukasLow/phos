@@ -20,6 +20,291 @@ fn build(p: &Project, args: &[&str], warm: bool) -> PathBuf {
     path
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn native_assembly_view_uses_real_dev_and_prod_output_without_regular_cache_changes() {
+    use std::collections::BTreeMap;
+    fn snapshot(root: &std::path::Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        fn walk(
+            root: &std::path::Path,
+            base: &std::path::Path,
+            entries: &mut BTreeMap<PathBuf, Option<Vec<u8>>>,
+        ) {
+            for item in std::fs::read_dir(root).unwrap() {
+                let item = item.unwrap();
+                let path = item.path();
+                let relative = path.strip_prefix(base).unwrap().to_owned();
+                if item.file_type().unwrap().is_dir() {
+                    entries.insert(relative, None);
+                    walk(&path, base, entries);
+                } else if item.file_type().unwrap().is_file() {
+                    entries.insert(relative, Some(std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        let mut entries = BTreeMap::new();
+        walk(root, root, &mut entries);
+        entries
+    }
+    let p = Project::new("assembly-local");
+    p.write(
+        "phos.toml",
+        "[package]\nname = \"meinproj\"\nversion = \"1.2.3\"\nphos = \"987.65.43\"\ndefault_profile = \"prod\"\n",
+    );
+    p.write(
+        "alpha.phos",
+        "def value(input Int) -> Int:\n    return input + 17\n",
+    );
+    p.write(
+        "beta.phos",
+        "def value(input Int) -> Int:\n    return input + 29\n",
+    );
+    p.write(
+        "devonly.phos",
+        "def chosen(input Int) -> Int:\n    return input + 41\n",
+    );
+    p.write(
+        "main.phos",
+        r#"import .alpha
+import .beta
+import build
+
+comptime if build:PROFILE == "dev":
+    import .devonly
+
+def fib(value Int) -> Int:
+    if value < 2:
+        return value
+    return fib(value - 1) + fib(value - 2)
+
+def main():
+    print(alpha:value(7), beta:value(7), fib(7))
+"#,
+    );
+    let scratch = p.0.join("private-tmp");
+    std::fs::create_dir(&scratch).unwrap();
+    // Created before taking the snapshot; all assembly scratch must be removed.
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(&p.0)
+            .env("PHOS_HOME", &p.0)
+            .env("TMPDIR", &scratch)
+            .args(["asm"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let before = snapshot(&p.0);
+    let first = invoke(&["main.phos", "--fn", "alpha::value", "-p", "dev"]);
+    assert!(first.status.success(), "{first:?}");
+    let alpha = String::from_utf8(first.stdout).unwrap();
+    assert!(
+        alpha.lines().next().unwrap().contains("5alpha5value:"),
+        "{alpha}"
+    );
+    assert!(
+        alpha.contains(".size") && !alpha.contains("4beta5value:"),
+        "{alpha}"
+    );
+    let second = invoke(&["meinproj:main", "--fn", "beta::value", "-p", "dev"]);
+    assert!(second.status.success(), "{second:?}");
+    let beta = String::from_utf8(second.stdout).unwrap();
+    assert!(
+        beta.lines().next().unwrap().contains("4beta5value:") && !beta.contains("5alpha5value:"),
+        "{beta}"
+    );
+    assert_ne!(alpha, beta);
+    let active = invoke(&[
+        "--file",
+        "main.phos",
+        "--fn",
+        "devonly::chosen",
+        "-p",
+        "dev",
+    ]);
+    assert!(active.status.success(), "{active:?}");
+    assert!(
+        String::from_utf8_lossy(&active.stdout)
+            .lines()
+            .next()
+            .unwrap()
+            .contains("7devonly6chosen:")
+    );
+    let prod = invoke(&["main.phos", "--fn", "main::fib"]);
+    assert!(prod.status.success(), "{prod:?}");
+    let prod = String::from_utf8(prod.stdout).unwrap();
+    assert!(
+        prod.lines().next().unwrap().contains("8meinproj3fib:") && prod.contains(".size"),
+        "{prod}"
+    );
+    assert_eq!(snapshot(&p.0), before);
+
+    // Warm regular build cache, then compare every regular file and directory
+    // before/after both supported and rejected assembly requests.
+    let artifact = build(&p, &["main.phos", "-p", "dev"], false);
+    let before = snapshot(&p.0);
+    let again = invoke(&["main.phos", "--fn", "alpha::value", "-p", "dev"]);
+    assert!(again.status.success(), "{again:?}");
+    for args in [
+        &["main.phos", "--fn", "main::missing"][..],
+        &["main.phos", "--fn", "main::main"],
+        &["main.phos", "--fn", "devonly::chosen", "-p", "prod"],
+        &["main.phos", "--fn", "alpha::value", "-p", "staging"],
+        &["main.phos", "--fn", "alpha::value", "--wasm"],
+        &["main.phos", "--fn", "alpha::value", "--opt=s"],
+        &["main.phos", "--fn", "alpha::value", "--lto=off"],
+        &["main.phos", "--fn", "alpha::value", "--fn", "beta::value"],
+        // Small functions disappear under the real default ThinLTO. Do not
+        // replace them with a different build or emit the wrong symbol.
+        &["main.phos", "--fn", "alpha::value", "-p", "prod"],
+    ] {
+        let out = invoke(args);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{args:?}: {out:?}"
+        );
+        assert!(!out.stderr.is_empty(), "{args:?}");
+    }
+    assert_eq!(snapshot(&p.0), before);
+    assert_eq!(build(&p, &["main.phos", "-p", "dev"], true), artifact);
+    let run = Command::new(artifact).current_dir(&p.0).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"24 36 13\n");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[test]
+fn assembly_view_rejects_aliased_roots_and_unbounded_manifests_before_toolchain() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let p = Project::new("assembly-path-guard");
+    let sibling = Project::new("assembly-path-sibling");
+    let tools = Project::new("assembly-path-tools");
+    let src =
+        "def value(input Int) -> Int:\n    return input + 5\n\ndef main():\n    print(value(2))\n";
+    p.write("main.phos", src);
+    sibling.write("main.phos", src);
+    // A fake compiler is only a tripwire: unsupported input must not invoke it.
+    let rustc = tools.0.join("rustc");
+    std::fs::write(
+        &rustc,
+        "#!/bin/sh\nprintf called > \"$RUSTC_MARKER\"\nexit 19\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&rustc, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let marker = tools.0.join("called");
+    let search = std::env::join_paths(
+        std::iter::once(tools.0.clone())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let scratch = p.0.join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let reject = |target: &[&str], expected: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_phos"))
+            .current_dir(&p.0)
+            .env("PHOS_HOME", &p.0)
+            .env("TMPDIR", &scratch)
+            .env("PATH", &search)
+            .env("RUSTC_MARKER", &marker)
+            .arg("asm")
+            .args(target)
+            .args(["--fn", "main::value", "-p", "dev"])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{target:?}: {out:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{target:?}: {out:?}"
+        );
+        assert!(!marker.exists() && !p.0.join("cache").exists());
+        assert!(std::fs::read_dir(&scratch).unwrap().next().is_none());
+    };
+    let entry = p.0.join("main.phos");
+    std::fs::remove_file(&entry).unwrap();
+    symlink(sibling.0.join("main.phos"), &entry).unwrap();
+    for args in [
+        &["meinproj:main"][..],
+        &["main.phos"],
+        &["--file", "main.phos"],
+    ] {
+        reject(args, "Symlink");
+    }
+    std::fs::remove_file(&entry).unwrap();
+    p.write("main.phos", src);
+    let nested = p.0.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    p.write("nested/main.phos", src);
+    reject(
+        &["nested/main.phos"],
+        "Manifest muss im gewählten Quellordner",
+    );
+    let manifest = p.0.join("phos.toml");
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::create_dir(&manifest).unwrap();
+    for args in [
+        &["meinproj:main"][..],
+        &["main.phos"],
+        &["--file", "main.phos"],
+    ] {
+        reject(args, "Manifest muss eine reguläre lokale Datei");
+    }
+    std::fs::remove_dir(&manifest).unwrap();
+    symlink(sibling.0.join("phos.toml"), &manifest).unwrap();
+    for args in [&["meinproj:main"][..], &["main.phos"]] {
+        reject(args, "Manifest muss eine reguläre lokale Datei");
+    }
+    std::fs::remove_file(&manifest).unwrap();
+    p.write(
+        "phos.toml",
+        &format!("name = \"meinproj\"\n#{}\n", "x".repeat(65_536)),
+    );
+    for args in [&["meinproj:main"][..], &["main.phos"]] {
+        reject(args, "Manifest zu groß");
+    }
+    p.write(
+        "phos.toml",
+        "[package]\nname = 'meinproj'\nversion = '1.2.3'\nphos = '987.65.43'\n[deps]\nother = { path = '../other' }\n",
+    );
+    for args in [&["meinproj:main"][..], &["main.phos"]] {
+        reject(args, "ohne Paketabhängigkeiten");
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")))]
+#[test]
+fn assembly_view_rejects_unsupported_host_without_stdout() {
+    let p = Project::new("assembly-unsupported-host");
+    p.write(
+        "main.phos",
+        "def value(input Int) -> Int:\n    return input + 1\n",
+    );
+    let out = p.invoke("asm", &["main.phos", "--fn", "main::value"]);
+    assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Linux-x86_64-GNU"));
+}
+
+#[test]
+fn assembly_view_rejects_malformed_arguments_without_stdout() {
+    let p = Project::new("assembly-invalid");
+    p.write("main.phos", "def main():\n    print(1)\n");
+    for args in [
+        &["--fn", "main::value"][..],
+        &["main.phos"],
+        &["main.phos", "--fn"],
+        &["main.phos", "--fn", "main::value", "--target=wasm32-wasip1"],
+    ] {
+        let out = p.invoke("asm", args);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{args:?}: {out:?}"
+        );
+    }
+    assert!(!p.0.join("cache").exists());
+}
+
 #[test]
 fn executable_is_built_without_running_and_reused() {
     let p = Project::new("build-bin");

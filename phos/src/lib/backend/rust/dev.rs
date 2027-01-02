@@ -4,10 +4,22 @@ impl Driver {
     pub(super) fn build_dev(
         &self,
         manifest: PackageManifest,
+        modules: Vec<ParsedModule>,
+        executable: bool,
+        t0: Instant,
+        ctx: &BuildContext,
+    ) -> Result<(Artifact, BuildStats), CompileError> {
+        self.build_dev_with_assembly(manifest, modules, executable, t0, ctx, None)
+    }
+
+    pub(super) fn build_dev_with_assembly(
+        &self,
+        manifest: PackageManifest,
         mut modules: Vec<ParsedModule>,
         executable: bool,
         t0: Instant,
         ctx: &BuildContext,
+        assembly: Option<&AssemblyEmission>,
     ) -> Result<(Artifact, BuildStats), CompileError> {
         let mut cache = Session::start(&self.cache_dir, true)?;
         let std = self.load_required_std(&modules, ctx, &mut cache)?;
@@ -171,6 +183,10 @@ impl Driver {
                 cmd.arg("-L").arg(format!("dependency={}", dir.display()));
             }
             cmd.arg("-o").arg(&artifact_path).arg(&rs_path);
+            let emission = assembly.filter(|request| request.module == m.name);
+            if let Some(request) = emission {
+                request.configure(&mut cmd, &artifact_path)?;
+            }
 
             let output = crate::timings::rustc_output(&mut cmd, !is_lib)
                 .map_err(|e| CompileError::Io(format!("`rustc` Aufruf fehlgeschlagen: {e}")))?;
@@ -186,6 +202,9 @@ impl Driver {
                 });
             }
 
+            if let Some(request) = emission {
+                request.capture(&artifact_path)?;
+            }
             cache.publish(&[&artifact_path, &rs_path])?;
             if m.is_entry {
                 final_artifact = artifact_path;
