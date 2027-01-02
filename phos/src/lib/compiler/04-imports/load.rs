@@ -54,8 +54,10 @@ impl Driver {
             graph.root.prefix,
             canonical_module_id(&entry_path, &manifest.root_dir, &manifest.name, true)
         );
-        if self.external.is_some() {
-            manifest.name = graph.root.prefix.clone();
+        // A pre-resolved local --bin graph has no Git identity. Keep its
+        // manifest name just as for an ordinary local source file.
+        if let Some(identity) = graph.root.logical_git_context() {
+            manifest.name = identity.to_owned();
         }
         let std_names = available_std_packages(&self.stdlib_dir);
 

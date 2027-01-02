@@ -36,7 +36,9 @@ Im Entwicklungsprofil lassen sich Bibliotheken einzelner Module
 wiederverwenden. Für `prod` fasst das Backend lokale Module in einer
 Rust-Übersetzungseinheit zusammen und optimiert den erzeugten Code.
 Lokale Programmziele von `build` und `run` nutzen in `prod` standardmäßig
-ThinLTO. `--lto off` schaltet es für den jeweiligen Aufruf aus.
+ThinLTO, auch bei `phos run . --bin cmd:server`. `--lto off` schaltet es
+für den jeweiligen Aufruf aus. Ein explizites `--lto` ist für Git-Quellen
+nicht verfügbar.
 
 Der Compiler berechnet für Funktionen getrennte Fingerprints für Signatur
 und Körper. Marker im Cache zeigen, welche Teile sich geändert haben. Die kleinste
