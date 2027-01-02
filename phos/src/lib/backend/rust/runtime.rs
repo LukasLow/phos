@@ -1,6 +1,7 @@
 //! ABI used by generated Rust. This crate has no dependency on Phos modules.
 pub mod prelude {
     pub use crate::bigint::BigInt;
+    pub use crate::rational::Rational;
     use crate::integer_words;
     use std::{
         collections::{BTreeMap, HashMap},

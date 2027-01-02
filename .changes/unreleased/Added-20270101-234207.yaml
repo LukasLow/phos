@@ -1,0 +1,3 @@
+kind: Added
+body: Add the built-in Rational type for exact fractions, decimal literals, arithmetic, and comparisons.
+time: 2027-01-01T23:42:07.898566+01:00
