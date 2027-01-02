@@ -1,0 +1,3 @@
+kind: Added
+body: Report relative import dependencies between open language-server buffers within explicit logical workspace roots, without reading project files.
+time: 2026-12-31T05:32:21.222443Z

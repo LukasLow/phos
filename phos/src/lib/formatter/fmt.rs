@@ -89,13 +89,36 @@ enum ClauseKind {
 /// - Preserves line endings (`\n` / `\r\n`) and trailing newline state.
 /// - Protects strings, comments, FFI blocks, tabs, and malformed/ambiguous regions.
 pub fn format_source(source: &str) -> String {
+    format_source_bounded(source, usize::MAX).unwrap_or_else(|| source.to_owned())
+}
+
+/// The same formatter, with a byte limit on both input and output.
+/// Compute the exact planned output length before allocating replacement text.
+pub fn format_source_bounded(source: &str, max_bytes: usize) -> Option<String> {
+    if source.len() > max_bytes {
+        return None;
+    }
     let Some(lines) = scan_lines(source) else {
-        return source.to_string();
+        return Some(source.to_owned());
     };
     let mut target_indents: Vec<usize> = lines.iter().map(|l| l.indent).collect();
     let _ = format_region(&lines, 0, lines.len(), 0, None, &mut target_indents);
 
-    let mut out = String::with_capacity(source.len() + 64);
+    let mut length = 0_usize;
+    for (line, &indent) in lines.iter().zip(&target_indents) {
+        let raw_len = line
+            .raw
+            .len()
+            .checked_sub(line.indent)?
+            .checked_add(indent)?;
+        length = length
+            .checked_add(raw_len)?
+            .checked_add(line.ending.len())?;
+        if length > max_bytes {
+            return None;
+        }
+    }
+    let mut out = String::with_capacity(length);
     for (line, &new_indent) in lines.iter().zip(target_indents.iter()) {
         if new_indent == line.indent {
             out.push_str(line.raw);
@@ -107,7 +130,7 @@ pub fn format_source(source: &str) -> String {
         }
         out.push_str(line.ending);
     }
-    out
+    Some(out)
 }
 
 fn split_lines_preserving_endings(source: &str) -> Vec<(&str, &str)> {

@@ -49,6 +49,8 @@ mod imported_copy;
 mod init_docs_tests;
 #[path = "lint-tests.rs"]
 mod lint_tests;
+#[path = "lsp-tests.rs"]
+mod lsp_tests;
 #[path = "macro-project.rs"]
 mod macro_project;
 #[path = "macros-tests.rs"]

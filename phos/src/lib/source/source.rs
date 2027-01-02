@@ -68,6 +68,24 @@ pub(crate) fn named(dir: &Path, stem: &str) -> Result<Option<PathBuf>, String> {
     })
 }
 
+/// Pure choice shared by filesystem-backed and supplied-buffer module lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleCandidate {
+    File,
+    Package,
+    Missing,
+    Ambiguous,
+}
+
+pub fn choose_module_candidate(file: bool, package: bool) -> ModuleCandidate {
+    match (file, package) {
+        (true, false) => ModuleCandidate::File,
+        (false, true) => ModuleCandidate::Package,
+        (false, false) => ModuleCandidate::Missing,
+        (true, true) => ModuleCandidate::Ambiguous,
+    }
+}
+
 /// Look at every candidate before choosing. An explicit file path bypasses this
 /// lookup, so a developer can still address either file during a migration.
 pub fn select(
@@ -77,16 +95,16 @@ pub fn select(
 ) -> Result<Option<PathBuf>, String> {
     let file = stem.with_extension(EXTENSION);
     let entry = stem.join(INIT_FILE);
-    match (file.is_file(), include_package && entry.is_file()) {
-        (true, true) => Err(format!(
+    match choose_module_candidate(file.is_file(), include_package && entry.is_file()) {
+        ModuleCandidate::Ambiguous => Err(format!(
             "{} — sowohl `{}` als auch `{}` existieren.\n",
             ambiguity(),
             file.display(),
             entry.display()
         )),
-        (true, false) => Ok(Some(file)),
-        (false, true) => Ok(Some(entry)),
-        (false, false) => Ok(None),
+        ModuleCandidate::File => Ok(Some(file)),
+        ModuleCandidate::Package => Ok(Some(entry)),
+        ModuleCandidate::Missing => Ok(None),
     }
 }
 

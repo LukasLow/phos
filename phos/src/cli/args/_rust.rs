@@ -11,6 +11,8 @@ pub mod emit;
 pub mod fmt;
 pub mod init;
 pub mod lint;
+#[path = "lsp/_rust.rs"]
+pub mod lsp;
 #[path = "mod/_rust.rs"]
 pub mod module;
 pub mod prod;
