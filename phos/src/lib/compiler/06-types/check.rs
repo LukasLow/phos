@@ -501,6 +501,12 @@ pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
         "usize" => Some("Usize"),
         "f32" => Some("F32"),
         "f64" => Some("F64"),
+        "f128" => Some("F128"),
+        "f256" => Some("F256"),
+        "f512" => Some("F512"),
+        "f1024" => Some("F1024"),
+        "f2048" => Some("F2048"),
+        "f4096" => Some("F4096"),
         "list" => Some("List"),
         "map" => Some("Map"),
         _ => None,
@@ -535,7 +541,7 @@ pub fn is_builtin_copy_type_name(name: &str) -> bool {
 pub fn is_builtin_float_type_name(name: &str) -> bool {
     matches!(
         lowercase_builtin_suggestion(name).unwrap_or(name),
-        "Float" | "F32" | "F64"
+        "Float" | "F32" | "F64" | "F128" | "F256" | "F512" | "F1024" | "F2048" | "F4096"
     )
 }
 
@@ -1526,7 +1532,7 @@ impl<'a> BodyChecker<'a> {
                     && ty
                         .as_ref()
                         .and_then(WideNumberKind::from_type)
-                        .is_some_and(|kind| kind != WideNumberKind::Rational)
+                        .is_some_and(|kind| !kind.fractional())
                 {
                     return Err(PhosError::new(
                         self.hl_file,
@@ -2964,17 +2970,18 @@ impl<'a> BodyChecker<'a> {
                     args: vec![],
                     span: sp,
                 }),
-                BinaryOp::Div
-                    if self.wide_kind(left) == Some(WideNumberKind::Rational)
-                        || self.wide_kind(right) == Some(WideNumberKind::Rational) =>
-                {
-                    Some(WideNumberKind::Rational.ty(sp))
-                }
-                BinaryOp::Div => Some(TypeExpr::Named {
-                    path: vec!["Float".to_string()],
-                    args: vec![],
-                    span: sp,
-                }),
+                BinaryOp::Div => self
+                    .wide_kind(left)
+                    .or_else(|| self.wide_kind(right))
+                    .filter(|k| k.fractional())
+                    .map(|kind| kind.ty(sp))
+                    .or_else(|| {
+                        Some(TypeExpr::Named {
+                            path: vec!["Float".to_string()],
+                            args: vec![],
+                            span: sp,
+                        })
+                    }),
                 _ => {
                     let lhs = self.infer_expr_type(left);
                     // A generic call can need the operand width before its argument

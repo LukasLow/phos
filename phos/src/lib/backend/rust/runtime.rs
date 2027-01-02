@@ -1,6 +1,12 @@
 //! ABI used by generated Rust. This crate has no dependency on Phos modules.
 pub mod prelude {
     pub use crate::bigint::BigInt;
+    pub type F128 = crate::fixed_float::Float<2>;
+    pub type F256 = crate::fixed_float::Float<4>;
+    pub type F512 = crate::fixed_float::Float<8>;
+    pub type F1024 = crate::fixed_float::Float<16>;
+    pub type F2048 = crate::fixed_float::Float<32>;
+    pub type F4096 = crate::fixed_float::Float<64>;
     pub use crate::rational::Rational;
     use crate::integer_words;
     use std::{

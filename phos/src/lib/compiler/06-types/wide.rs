@@ -64,9 +64,7 @@ pub(super) fn literal(
     }
     let (digits, negative) = match constant.or_else(|| expr.number_literal()) {
         Some(UntypedNumber::Integer(value, negative)) => (value.to_string(), negative),
-        Some(UntypedNumber::Decimal(digits, negative)) if kind == WideNumberKind::Rational => {
-            (digits, negative)
-        }
+        Some(UntypedNumber::Decimal(digits, negative)) if kind.fractional() => (digits, negative),
         _ => {
             let (magnitude, negative) = match &*expr {
                 Expr::Unary {
@@ -86,7 +84,11 @@ pub(super) fn literal(
         PhosError::new(
             file,
             span,
-            format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
+            if kind.float_words().is_some() {
+                format!("Gleitkommaüberlauf für {}.", kind.name())
+            } else {
+                format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name())
+            },
         )
     })?;
     *expr = Expr::WideNumber(literal, span);
@@ -192,9 +194,11 @@ impl BodyChecker<'_> {
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
         );
         if (same_width(op) || shift || compare || op == BinaryOp::Div)
-            && (expected.and_then(WideNumberKind::from_type) == Some(WideNumberKind::Rational)
-                || self.wide_kind(left) == Some(WideNumberKind::Rational)
-                || self.wide_kind(right) == Some(WideNumberKind::Rational))
+            && let Some(kind) = expected
+                .and_then(WideNumberKind::from_type)
+                .filter(|k| k.fractional())
+                .or_else(|| self.wide_kind(left).filter(|k| k.fractional()))
+                .or_else(|| self.wide_kind(right).filter(|k| k.fractional()))
         {
             if !compare
                 && !matches!(
@@ -205,10 +209,10 @@ impl BodyChecker<'_> {
                 return Err(PhosError::new(
                     self.hl_file,
                     left.span(),
-                    "Dieser Operator ist für Rational nicht definiert.",
+                    format!("Dieser Operator ist für {} nicht definiert.", kind.name()),
                 ));
             }
-            let ty = WideNumberKind::Rational.ty(left.span());
+            let ty = kind.ty(left.span());
             self.check_expected(left, Some(&ty), facts)?;
             self.check_expected(right, Some(&ty), facts)?;
             if op == BinaryOp::Div {

@@ -12,10 +12,13 @@ macro_rules! evaluate_integer {
                     WideLiteral::Checked {
                         magnitude,
                         negative,
-                        ..
+                        kind,
                     },
                     _,
                 ) => {
+                    if kind.float_words().is_some() {
+                        return None;
+                    }
                     // Evaluate small constants only when the conversion is lossless.
                     if magnitude.iter().skip(2).any(|&word| word != 0) {
                         return None;

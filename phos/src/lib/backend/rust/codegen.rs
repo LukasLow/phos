@@ -2330,7 +2330,7 @@ impl Codegen {
                     .infer_expr_type(target)
                     .as_ref()
                     .and_then(WideNumberKind::from_type)
-                    && (*op != CompoundOp::Div || kind == WideNumberKind::Rational)
+                    && (*op != CompoundOp::Div || kind.fractional())
                 {
                     let method = match op {
                         CompoundOp::Add => "add_checked",
@@ -4007,7 +4007,7 @@ impl Codegen {
                         BinaryOp::Add => Some("add_checked"),
                         BinaryOp::Sub => Some("sub_checked"),
                         BinaryOp::Mul => Some("mul_checked"),
-                        BinaryOp::Div if kind == WideNumberKind::Rational => Some("divide_checked"),
+                        BinaryOp::Div if kind.fractional() => Some("divide_checked"),
                         BinaryOp::FloorDiv => Some("quotient_checked"),
                         BinaryOp::Rem => Some("remainder_checked"),
                         BinaryOp::BitAnd => Some("bit_and"),
