@@ -47,6 +47,8 @@ mod if_expressions;
 mod imported_copy;
 #[path = "init-docs-tests.rs"]
 mod init_docs_tests;
+#[path = "linker-diagnostics-tests.rs"]
+mod linker_diagnostics_tests;
 #[path = "lint-tests.rs"]
 mod lint_tests;
 #[path = "macro-project.rs"]

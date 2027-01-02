@@ -179,7 +179,13 @@ impl Driver {
 
             if !output.status.success() {
                 let raw_stderr = String::from_utf8_lossy(&output.stderr).to_string();
-                let diagnostics = map_rustc_stderr(&raw_stderr, &cg.source_map);
+                let diagnostics = if !is_lib {
+                    crate::diagnostics::native_linker_diagnostic(&raw_stderr)
+                        .map(|diagnostic| vec![diagnostic])
+                        .unwrap_or_else(|| map_rustc_stderr(&raw_stderr, &cg.source_map))
+                } else {
+                    map_rustc_stderr(&raw_stderr, &cg.source_map)
+                };
                 return Err(CompileError::Backend {
                     diagnostics,
                     raw_stderr,
