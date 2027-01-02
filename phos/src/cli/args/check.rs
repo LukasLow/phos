@@ -19,6 +19,10 @@ Cacheentscheidungen auf stderr. Für vollständige Messwerte berechnet Phos
 Fingerprints und erzeugt den Rust-Code dabei seriell. Inklusive Phasenzeiten enthalten die Laufzeit
 ihrer Unterphasen. Addiere sie daher nicht. Die rustc-Zähler unterscheiden
 Versionsabfragen, Übersetzungen ohne Programm-Link und Übersetzungen mit Link.
+Ohne --timings kann check bis zu zwei unabhängige Blattmodule parallel prüfen.
+Erfolgreiche unabhängige Prüfungen bleiben auch bei einem anderen Fehler im Cache;
+gemeldet wird der erste Fehler in Modulreihenfolge. Die angezeigte rustc-Zeit
+summiert die Aufrufe, deren Laufzeiten sich überschneiden können.
 Eine eigene Linkzeit wird nicht geschätzt. Für die Laufzeit des fertigen
 Programms nutze phos skill bench."##;
 
