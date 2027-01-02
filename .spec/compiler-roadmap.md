@@ -146,3 +146,44 @@ Daten mit der Zahl der Durchläufe wächst.
   profilabhängige Zweige prüfen wir mit ihren jeweiligen Erwartungen.
 - Entscheidend ist der gemeinsame Testlauf nach der Integration. Dazu
   gehören die betroffenen Pakete und die unterstützten Zielplattformen.
+
+## Weitere Entwicklungsziele
+
+Die folgenden Punkte sind offene Arbeitspakete, keine bereits verfügbaren Funktionen. Die Reihenfolge der bestehenden Roadmap bleibt bestehen: Erst eine verlässliche Frontend-Analyse, dann darauf aufbauende Werkzeuge und weitere Backends. Jedes Arbeitspaket braucht nachvollziehbare Akzeptanztests. Bibliotheken werden außerhalb des Compiler-Repositories entwickelt; diese Roadmap beschreibt die Compiler- und Werkzeugseite.
+
+### Inkrementelles Frontend und lokale Werkzeuge
+
+- [ ] Eine versionierte Eingabeübersicht für unveränderte Projekte untersuchen: Quelldateien, Manifest, Abhängigkeiten, Provider, Profile, Compiler-/Toolchain-Version sowie tatsächlich gelesene Template- und Asset-Eingaben. Ein schneller Vorabpfad darf nur bei nachweislich unveränderten relevanten Eingaben wiederverwenden. Bei unklarem Zustand läuft die normale Analyse.
+- [ ] Aufwand und Korrektheit von Bibliotheksauflösung und Validierung messen. Nicht importierte Bibliotheken sollen keinen unnötigen Analyseaufwand verursachen. Die bestehenden getrennten Kopf- und Rumpf-Fingerprints durch präzisere Abhängigkeitsbeziehungen ergänzen, nicht durch eine zweite parallele Cache-Architektur ersetzen.
+- [ ] Stabile, Gültigkeitsbereich und Projekt berücksichtigende Symbol-Identitäten sowie explizite Abhängigkeitskanten entwickeln. Namensgleichheit allein genügt nicht. Seit den expliziten Modulbindungen unterscheiden wir lokale `import`-Bindungen von öffentlichen `include`-Bindungen; ein gemeinsam gespeicherter Git-Stand ersetzt keine logische Paketidentität. Tests sollen private Änderungen, öffentliche Signaturänderungen, Aliase sowie noch nicht gespeicherte Editor-Inhalte abdecken.
+- [ ] Ein versioniertes Diagnoseformat für lokale Werkzeuge definieren: Ursprung, Quelldatei, Spanne, Schweregrad und Unterscheidung zwischen Frontend- und Backend-Diagnosen. Ein Tool-Aufruf soll dieselbe relevante Diagnose liefern wie eine vollständige Analyse.
+- [ ] Inkrementelle und parallele Backend-Arbeit kontrolliert vergleichen; gleiche Ergebnisse und Diagnosen, reproduzierbare Toolchain sowie CPU-, Speicher- und Zeitaufwand sind Teil der Entscheidung. Keine Beschleunigung versprechen, bevor sie gemessen wurde.
+- [ ] Betroffene Tests und zuvor fehlgeschlagene Tests gezielt auswählen können. Bei unvollständiger Abhängigkeitsinformation muss die vollständige Testausführung möglich bleiben; eine Teilmenge ersetzt keine vorgeschriebenen Prüfungen.
+
+**Offene Designentscheidung:** Ob ein optionaler lokaler Frontend-Dienst einen messbaren Vorteil bietet. Vor einer Umsetzung sind Projektidentität, Isolation offener Projekte, Lebensdauer, Abbruch, Speicher-/Ressourcengrenzen und das Verhalten ohne Dienst zu klären. Der normale CLI-Pfad muss ohne laufenden Dienst funktionieren.
+
+### Zielartefakte und Interoperabilität
+
+Die Auswahl eines nativen Zielsystems ist nicht mit der Erzeugung eines lauffähigen Artefakts für ein fremdes Ziel gleichzusetzen. Die bestehenden Beschreibungen zu [Backends und Werkzeugen](13-backends-tooling.md), [Interop](12-interop.md) und [API](15-api.md) bilden die Grundlage.
+
+- [ ] Reproduzierbare WASI- und Browser-Artefakte getrennt erfassen und jeweils in einem passenden Host tatsächlich ausführen. Fehler bei nicht unterstützten Ziel-/Toolchain-Kombinationen sollen eindeutig sein.
+- [ ] Ein explizites, versioniertes Import-/Export- und Speicherlayout für WebAssembly festlegen. Numerische Layouts, Ausrichtung, Byte-Reihenfolge und Bereichsgrenzen müssen durch Host-Tests belegt werden. Geborgte Speicheransichten sind auf den vereinbarten Aufruf begrenzt. Allokation, Freigabe und ungültige oder bereits freigegebene Bereiche brauchen klare Verträge. Host-Funktionen werden ausdrücklich deklariert, nicht implizit vorausgesetzt.
+- [ ] Native statische und dynamische Bibliotheksartefakte mit definiertem öffentlichem ABI untersuchen. Rust-interne Artefakte und Rust-Quelltext-Export sind davon zu unterscheiden. Erst nach Wahl des ABI: deterministische C-Header für öffentliche Exporte, Typ-/Layout- und Lebensdauerverträge sowie echte Verbraucher-Tests.
+- [ ] Erst nach verifizierter Browser-/WASI-Ausführung eine nachvollziehbare Offline-Anleitung anbieten. Danach Größe und Laufzeitkosten messen: Transfer, Übersetzung, Instanziierung, Initialisierung und erster Aufruf getrennt betrachten; Korrektheit bleibt Voraussetzung.
+
+**Offene Designentscheidungen:** ABI-Versionierung und Eigentumsmodell für Host-Speicher; Paket- und Abhängigkeitsregeln für FFI-Freigaben; Fehlergrenzen für Host-Aufrufe. Deklarative Berechtigungen sind keine Laufzeit-Sandbox. Insbesondere nativer Fremdcode darf nicht als durch den Compiler isoliert beschrieben werden.
+
+### Test- und Diagnosewerkzeuge
+
+- [ ] Stabile Test-Deskriptoren um explizite Testgruppen ergänzen. Gruppenzugehörigkeit, Kombination mit Filtern und das Verhalten einer leeren Auswahl sollen eindeutig und reproduzierbar sein.
+- [ ] Begrenzte lokale Tests mit generierten synthetischen Eingaben untersuchen. Anzahl, Laufzeit und Eingabeumfang begrenzen; Seed und tatsächlich getesteten Fall erfassen. Wiederholung desselben Falls darf nicht vom Zeitpunkt oder der Prozessreihenfolge abhängen.
+- [ ] Lokale Wiederholung eines gespeicherten Testfehlers ermöglichen, einschließlich Testidentität, Seed/Eingabe, Compiler und Profil. Eine optionale begrenzte Verkleinerung des Gegenbeispiels muss die relevante Fehlerart erhalten und den wirklich ausgeführten Fall berichten.
+- [ ] Auf dem stabilen Symbol- und Abhängigkeitsgraphen Aufrufer-/Aufrufziele sowie möglicherweise unerreichbare interne Deklarationen bestimmen. Öffentliche Exporte, Profile, dynamische und unaufgelöste Kanten berücksichtigen. Unerreichbarkeit ist eine Diagnose, kein automatisches Löschen.
+- [ ] Die bestehenden Zeit-, Speicher- und Größenmessungen durch kontrollierte Zuordnung von Allokationen und Kopien zu Phasen oder Funktionen ergänzen. Anzahl, Bytes und Spitzenwert unterscheiden. Einen geborgten und einen ausdrücklich kopierten Datenpuffer bei gleicher Semantik und Ressourcenfreigabe vergleichen; Messaufwand und nicht zuordenbare Fremdaufrufe transparent machen.
+
+### Rust-Export und externe Pakete
+
+- [ ] Einen begrenzten lokalen Rust-Quelltext-Export mit unabhängigem Cargo-Verbraucher prüfen, bevor Export über Projekt- oder Paketgrenzen erweitert wird. Abhängigkeiten, native Quellen und zusätzliche Dateien benötigen eigene, ausdrückliche Verträge.
+- [ ] Separat versionierte externe Bibliotheksquellen und explizite Abhängigkeits-/Feature-Auswahl untersuchen. Keine vollständige Bibliothekssammlung in das Compiler-Repository übernehmen. Versions- und Freigabeverträge sowie reproduzierbare Verbraucher-Tests zuerst klären.
+
+**Offene Designentscheidungen:** Wie Rust-Aufrufer künftig mit wiederherstellbaren Fehlern und fatalen Laufzeitprüfungen umgehen; die CLI-Fehlersemantik darf sich dabei nicht stillschweigend ändern. Ob und in welcher begrenzten Form gemischte lokale Quellprojekte oder explizit gesperrte Cargo-Abhängigkeiten integriert werden, bleibt ebenso offen. Diese Roadmap verspricht kein automatisches Auflösen, Herunterladen oder Aktivieren externer Abhängigkeiten.
