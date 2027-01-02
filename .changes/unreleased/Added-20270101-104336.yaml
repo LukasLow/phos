@@ -1,0 +1,3 @@
+kind: Added
+body: Add local synchronous typed publish/subscribe with !pub and !sub for ordinary functions.
+time: 2027-01-01T10:43:36.681290387+01:00

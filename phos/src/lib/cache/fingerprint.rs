@@ -84,6 +84,14 @@ pub(crate) fn with_workers(program: &Program, workers: usize) -> ModuleFingerpri
         &mut items,
     );
 
+    // Dispatch order influences generated calls even when the evaluated
+    // declaration list is unchanged by moving a comptime block.
+    for (topic, handler) in program.event_subscribers() {
+        let entry = format!("subscriber:{topic}:{handler}\n");
+        head_acc.push_str(&entry);
+        body_acc.push_str(&entry);
+    }
+
     ModuleFingerprint {
         module_head_hash: hash_hex(&[head_acc.as_bytes()]),
         module_body_hash: hash_hex(&[body_acc.as_bytes()]),

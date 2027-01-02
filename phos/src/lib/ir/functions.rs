@@ -50,6 +50,10 @@ pub enum AttachKind {
     Take,
     Copy,
     Drop,
+    // Source-only event markers. Sub is an input borrowing mode; Pub is
+    // valid only as an explicit standalone event statement.
+    Sub,
+    Pub,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

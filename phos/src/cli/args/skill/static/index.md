@@ -67,6 +67,14 @@ einen Ersatzwert ein. Mit `|| match failure:` kannst du den Fehler im
 Arm als `failure` verwenden. Bei `|| match:` entfällt diese Bindung.
 Die bisherige Signatur `-> Result[Int, Str]` mit `return Err(...)` bleibt gültig.
 
+## Lokale Ereignisse
+
+Ein eigener nicht-generischer Typ der gleichen Quelldatei ist das Thema.
+`def handler(event Event!sub):` ist ein synchroner lesender Empfänger.
+Die eigene Variable `event!pub` wird verschoben (Copy-Typen bleiben
+lesbar); alle Empfänger werden in Quellreihenfolge aufgerufen. Keine Actor-, Netzwerk- oder
+modulübergreifende Zustellung. Publizieren braucht eine eigene Anweisung.
+
 ## Änderungen prüfen
 
 1. Prüfe die erste Diagnose an der genannten Quellzeile. Bei Importproblemen

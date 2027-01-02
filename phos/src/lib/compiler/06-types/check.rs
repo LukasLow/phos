@@ -2543,6 +2543,10 @@ impl<'a> BodyChecker<'a> {
                 }
                 Some(ConstVal::List(out))
             }
+            Expr::Attach {
+                kind: AttachKind::Pub,
+                ..
+            } => None,
             Expr::Attach { expr, .. } => self.eval_const_inner(expr, env, steps),
             Expr::Field { object, field, .. } => {
                 // `Permissions.Write` or `mod:Permissions.Write`
@@ -2859,6 +2863,15 @@ impl<'a> BodyChecker<'a> {
             Expr::Index { object, index, .. } => {
                 self.infer_expr_type(object)?.sequence_index_type(index, sp)
             }
+            Expr::Attach {
+                kind: AttachKind::Pub,
+                span,
+                ..
+            } => Some(TypeExpr::Named {
+                path: vec!["None".into()],
+                args: vec![],
+                span: *span,
+            }),
             Expr::Attach { expr, .. } => self.infer_expr_type(expr),
             Expr::ForeignBlock { ret, .. } => ret.clone(),
             Expr::Field {

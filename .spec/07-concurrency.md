@@ -67,3 +67,47 @@ def main():
 Ein weitergereichter Fehler beendet den erfolgreichen Ablauf der Gruppe. Die Laufzeit signalisiert den anderen Aufgaben den Abbruch und wartet auf ihre Beendigung. Das Beispiel liefert über den [Ersatzwert](03-errors.md) `-1`. Auch bei einer vorzeitigen Rückgabe bleiben die Aufräumregeln für lokale Werte erhalten.
 
 Der Abbruch ist kooperativ. Ein blockierender Fremdaufruf kann weiterhin Zeit benötigen. Das aktuelle Rust-Backend verwendet Threads mit begrenzter Lebensdauer. Die Sprache garantiert weder eine bestimmte Anzahl gleichzeitig laufender Threads noch das sofortige Unterbrechen beliebiger Arbeit.
+
+
+## Lokale typisierte Ereignisse (erste Ausbaustufe)
+
+Ein Ereignis ist ein eigener, nicht-generischer Typ der gleichen Quelldatei.
+Freie Phos-Funktionen mit genau einem Parameter `Ereignis!sub` und ohne
+Rückgabewert sind Empfänger. `!pub` veröffentlicht eine eigene benannte
+Ereignisvariable und übernimmt ihren Besitz. Alle Empfänger lesen denselben
+Wert synchron in Deklarationsreihenfolge.
+Nicht-Copy-Werte werden ohne Kopie verschoben; die Variable ist danach
+verbraucht. Ein Copy-Ereignis (etwa ein leerer Signaltyp oder ein
+Newtype über Int) kopiert den kleinen Wert wie bei gewöhnlichen
+Copy-Übergaben; die ursprüngliche Bindung bleibt gültig. Ohne Empfänger
+wird der veröffentlichte Wert direkt freigegeben.
+
+```phos
+type Article all:
+    title Str
+
+def show_title(article Article!sub):
+    print(article.title)
+
+def log_title(article Article!sub):
+    print("article", article.title)
+
+def main():
+    message := Article(title="News")
+    message!pub
+    print("done")
+```
+
+Die Ausgabe ist `News`, `article News`, `done` in dieser Reihenfolge.
+Normale Aufrufe der Empfänger bleiben möglich; eine verschachtelte
+Veröffentlichung verhält sich wie ein weiterer synchroner Funktionsaufruf.
+Ein Abbruch oder eine Panic unterbricht die gewöhnliche Aufrufkette.
+Andere Typen, auch eigene Newtypes mit derselben Repräsentation, sind keine
+Empfänger. `!sub` ist kein ausleihbarer Rückgabetyp; der Empfänger darf den
+Wert weder verändern noch übernehmen. Publizieren innerhalb einer
+`start`- oder `wait`-Aufgabenzeile ist ausgeschlossen.
+
+Diese erste Stufe verwaltet keine Mailboxen, Actor-Instanzen oder
+Registrierung zur Laufzeit. Keine asynchrone oder modulübergreifende
+Zustellung, kein Cluster, keine generischen Ereignisse, keine Ausdrücke
+mit `!pub` als Wert. Erzeuge erst eine eigene Variable zum Veröffentlichen.

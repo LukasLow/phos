@@ -27,6 +27,34 @@ pub struct Program {
 }
 
 impl Program {
+    /// The local static subscriber order is part of the module's semantics.
+    /// Comptime-selected declarations are appended after evaluation, so retain
+    /// the original source order without hashing source line numbers.
+    pub(crate) fn event_subscribers(&self) -> Vec<(&str, &str)> {
+        let mut events = Vec::new();
+        for item in &self.items {
+            if let Item::Fn(f) = item
+                && f.params.len() == 1
+                && f.params[0].attach == Some(AttachKind::Sub)
+                && let Some(TypeExpr::Named { path, args, .. }) = &f.params[0].ty
+                && path.len() == 1
+                && args.is_empty()
+            {
+                events.push((
+                    f.name_span.line,
+                    f.name_span.col_start,
+                    path[0].as_str(),
+                    f.name.as_str(),
+                ));
+            }
+        }
+        events.sort();
+        events
+            .into_iter()
+            .map(|(_, _, topic, handler)| (topic, handler))
+            .collect()
+    }
+
     pub(crate) fn symbol_module<'a>(&'a self, import: &'a FromImportDecl) -> &'a str {
         if !self.symbol_origins.is_empty()
             && let Some(origin) = self.symbol_origins.get(&import.path.display_str())

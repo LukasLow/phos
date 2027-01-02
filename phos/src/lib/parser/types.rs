@@ -1,6 +1,24 @@
 use super::*;
 
 impl Parser<'_> {
+    // Pub/sub markers are intentionally recognized only by the caller that
+    // knows the syntactic context, not by generic ownership attachments.
+    pub(super) fn try_parse_event_attach(
+        &mut self,
+        word: &str,
+        kind: AttachKind,
+    ) -> Option<(AttachKind, Span)> {
+        if self.check(&TokenKind::Bang)
+            && matches!(&self.peek_n(1).kind, TokenKind::Ident(name) if name == word)
+        {
+            let bang = self.bump().span;
+            let name = self.bump().span;
+            Some((kind, bang.merge(name)))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn try_parse_attach(&mut self) -> Result<Option<(AttachKind, Span)>, PhosError> {
         if !self.check(&TokenKind::Bang) {
             return Ok(None);

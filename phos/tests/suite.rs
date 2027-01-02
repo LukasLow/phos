@@ -95,3 +95,6 @@ mod types_tests;
 mod units_tests;
 #[path = "vecdeque-copy.rs"]
 mod vecdeque_copy;
+
+#[path = "pubsub-tests.rs"]
+mod pubsub_tests;

@@ -61,7 +61,10 @@ impl Parser<'_> {
             } else {
                 let (pname, pspan) = self.expect_ident("Parametername")?;
                 let ty = self.parse_type()?;
-                let attach_opt = self.try_parse_attach()?;
+                let attach_opt = match self.try_parse_event_attach("sub", AttachKind::Sub) {
+                    Some(attach) => Some(attach),
+                    None => self.try_parse_attach()?,
+                };
                 let end = attach_opt.map(|(_, s)| s).unwrap_or_else(|| ty.span());
                 params.push(Param {
                     name: pname,
@@ -101,6 +104,20 @@ impl Parser<'_> {
         } else {
             None
         };
+        if params.iter().any(|p| p.attach == Some(AttachKind::Sub))
+            && (signature_only
+                || receiver.is_some()
+                || foreign.is_some()
+                || !generics.is_empty()
+                || params.len() != 1
+                || ret.is_some())
+        {
+            return Err(PhosError::new(
+                self.file,
+                start,
+                "`!sub` verlangt genau einen Parameter in einer freien, nicht-generischen Phos-Funktion ohne Rückgabewert.",
+            ));
+        }
         if signature_only {
             self.expect(&TokenKind::Newline, "Zeilenende nach Methodensignatur")?;
             return Ok(FnDecl {

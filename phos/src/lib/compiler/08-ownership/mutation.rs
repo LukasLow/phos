@@ -122,8 +122,10 @@ pub(crate) fn collect_mutated_roots_expr(
 ) {
     match expr {
         Expr::Attach { expr, kind, .. } => {
-            if matches!(kind, AttachKind::Mut | AttachKind::Take | AttachKind::Drop)
-                && let Some(t) = root_ident(expr)
+            if matches!(
+                kind,
+                AttachKind::Mut | AttachKind::Take | AttachKind::Drop | AttachKind::Pub
+            ) && let Some(t) = root_ident(expr)
             {
                 out.insert(t);
             }

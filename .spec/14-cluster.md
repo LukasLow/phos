@@ -45,4 +45,5 @@ Eine Wiederholung darf keine zweite Bestellung verursachen.
 
 Die frühere Skizze zu Actor-Schlüsselwörtern und Zusätzen für
 Veröffentlichung, Abonnement und Leerlauf bleibt ein Entwurf. Die
-konkrete Syntax hängt von diesen Entscheidungen ab.
+konkrete Actor-Syntax hängt von diesen Entscheidungen ab. Lokale,
+synchrone Ereignisse mit freien Funktionen sind in [Kapitel 07](07-concurrency.md) beschrieben.

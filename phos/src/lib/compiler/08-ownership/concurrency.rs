@@ -167,7 +167,7 @@ fn read(file: &str, expr: &Expr, exports: &Names) -> Check {
             ));
         }
         Expr::Attach {
-            kind: AttachKind::Mut | AttachKind::Take | AttachKind::Drop,
+            kind: AttachKind::Mut | AttachKind::Take | AttachKind::Drop | AttachKind::Pub,
             span,
             ..
         } => return Err(write_error(file, *span)),

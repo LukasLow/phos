@@ -213,6 +213,7 @@ pub fn generate_with_context(
     }
     let mut cg = Codegen {
         any_types: Default::default(),
+        event_handlers: Default::default(),
         newtypes: Default::default(),
         readonly_newtypes: Default::default(),
         type_info: all_apis
@@ -305,6 +306,7 @@ struct BindingType {
 
 struct Codegen {
     any_types: HashSet<String>,
+    event_handlers: HashMap<String, Vec<String>>,
     newtypes: HashSet<String>,
     readonly_newtypes: HashSet<String>,
     type_info: ModuleTypeInfo,
@@ -400,6 +402,12 @@ impl Codegen {
         program: &Program,
         all_apis: &HashMap<ResolvedTarget, ModuleApi>,
     ) {
+        for (topic, handler) in program.event_subscribers() {
+            self.event_handlers
+                .entry(topic.to_owned())
+                .or_default()
+                .push(handler.to_owned());
+        }
         for imp in &self.resolved_imports.modules {
             if let Some(api) = all_apis.get(&imp.target) {
                 self.external_apis
@@ -931,7 +939,16 @@ impl Codegen {
             }),
             Expr::Ident(n, _) => self
                 .lookup_var_type(n)
-                .or_else(|| self.type_info.const_types.get(n).cloned()),
+                .or_else(|| self.type_info.const_types.get(n).cloned())
+                .or_else(|| {
+                    (!self.is_declared(n) && self.empty_structs.contains(n)).then(|| {
+                        TypeExpr::Named {
+                            path: vec![n.clone()],
+                            args: vec![],
+                            span: sp,
+                        }
+                    })
+                }),
             Expr::ModuleAccess { module, member, .. } => self
                 .external_apis
                 .get(module)
@@ -975,6 +992,15 @@ impl Codegen {
                 self.infer_expr_type(object)?.sequence_index_type(index, sp)
             }
             Expr::Object { head, .. } => self.constructor_type(head),
+            Expr::Attach {
+                kind: AttachKind::Pub,
+                span,
+                ..
+            } => Some(TypeExpr::Named {
+                path: vec!["None".into()],
+                args: vec![],
+                span: *span,
+            }),
             Expr::Attach { expr, .. } => self.infer_expr_type(expr),
             Expr::Unary { op, expr, .. } => match op {
                 UnaryOp::Not => Some(TypeExpr::Named {
@@ -1049,7 +1075,7 @@ impl Codegen {
                             span: sp,
                         });
                     }
-                    if self.structs.contains(name) || self.readonly_newtypes.contains(name) {
+                    if self.structs.contains(name) || self.newtypes.contains(name) {
                         return Some(TypeExpr::Named {
                             path: vec![name.clone()],
                             args: vec![],
@@ -4280,7 +4306,36 @@ impl Codegen {
                 }
                 format!("({e})?")
             }
-            Expr::Attach { expr, kind, .. } => {
+            Expr::Attach { expr, kind, span } => {
+                if *kind == AttachKind::Pub {
+                    let Some(TypeExpr::Named { path, args, .. }) = self.infer_expr_type(expr)
+                    else {
+                        self.error = Some(PhosError::new(
+                            &self.hl_file,
+                            *span,
+                            "Ereignistyp für `!pub` nicht bestimmt.",
+                        ));
+                        return "()".into();
+                    };
+                    if path.len() != 1 || !args.is_empty() {
+                        self.error = Some(PhosError::new(
+                            &self.hl_file,
+                            *span,
+                            "Unerwarteter Ereignistyp für `!pub`.",
+                        ));
+                        return "()".into();
+                    }
+                    let payload = self.lower_expr(expr);
+                    let event = format!("{}event", self.internal_prefix);
+                    let handlers = self.event_handlers.get(&path[0]);
+                    let calls = handlers
+                        .into_iter()
+                        .flatten()
+                        .map(|name| format!("self::{name}(&{event});"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    return format!("{{ let {event} = {payload}; {calls} }}");
+                }
                 if expr.is_slice_range() {
                     match kind {
                         AttachKind::Mut => return format!("&mut {}", self.lower_lvalue(expr)),
@@ -4296,6 +4351,7 @@ impl Codegen {
                         AttachKind::Take => format!("({raw}).unwrap()"),
                         AttachKind::Mut => format!("({raw}).as_mut().unwrap()"),
                         AttachKind::Drop => format!("drop({raw})"),
+                        AttachKind::Sub | AttachKind::Pub => unreachable!("checked event marker"),
                     };
                 }
                 let ident_name = match expr.as_ref() {
@@ -4345,6 +4401,7 @@ impl Codegen {
                         _ => format!("({raw_or_ident}).clone()"),
                     },
                     AttachKind::Drop => format!("std::mem::drop({raw_or_ident})"),
+                    AttachKind::Sub | AttachKind::Pub => unreachable!("checked event marker"),
                 }
             }
             Expr::Match {
@@ -5351,7 +5408,7 @@ pub fn param_pass_mode_ctx(
         Some(AttachKind::Mut) => ParamPass::BorrowMut,
         Some(AttachKind::Take) => ParamPass::OwnedMove,
         Some(AttachKind::Copy) => ParamPass::Value,
-        Some(AttachKind::Read) => ParamPass::BorrowRead,
+        Some(AttachKind::Read | AttachKind::Sub) => ParamPass::BorrowRead,
         _ => {
             if let Some(ty) = &p.ty
                 && (is_primitive_copy_type(ty)
