@@ -15,6 +15,7 @@ pub mod lint;
 pub mod module;
 pub mod prod;
 pub mod run;
+pub mod rustify;
 pub mod skill;
 pub mod target;
 pub mod test;

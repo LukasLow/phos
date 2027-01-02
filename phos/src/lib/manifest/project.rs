@@ -109,6 +109,11 @@ pub fn parse_manifest(path: &Path) -> Result<PackageManifest, String> {
     let content = fs::read_to_string(path)
         .map_err(|e| format!("Fehler: Konnte `{}` nicht lesen: {e}\n", path.display()))?;
 
+    parse_manifest_text(path, &content)
+}
+
+/// Parse an already bounded, caller-owned manifest snapshot.
+pub(crate) fn parse_manifest_text(path: &Path, content: &str) -> Result<PackageManifest, String> {
     let mut name = None;
     let mut namespace = None;
 

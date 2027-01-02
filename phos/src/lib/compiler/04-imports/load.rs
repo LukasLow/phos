@@ -19,6 +19,25 @@ impl Driver {
         offline: bool,
         allow_standalone_file: bool,
     ) -> Result<(PackageManifest, Vec<ParsedModule>), CompileError> {
+        self.load_module_graph_with_source_policy(
+            target,
+            ctx,
+            include_tests,
+            offline,
+            allow_standalone_file,
+            None,
+        )
+    }
+
+    pub(super) fn load_module_graph_with_source_policy(
+        &self,
+        target: &Path,
+        ctx: &BuildContext,
+        include_tests: bool,
+        offline: bool,
+        allow_standalone_file: bool,
+        export_root: Option<&Path>,
+    ) -> Result<(PackageManifest, Vec<ParsedModule>), CompileError> {
         let _timing = crate::timings::span("module-graph");
         let entry_path = resolve_entry_path(target)?;
         let local;
@@ -79,20 +98,66 @@ impl Driver {
             &mut ordered,
             &registry,
             &mut readers,
+            export_root,
         )?;
 
         registry.freeze();
         for module in &mut ordered {
             if readers.contains(&module.name) {
-                module.program = crate::templ::expand_module(
+                let mut program = crate::templ::expand_module_with_policy(
                     Path::new(&module.hl_display),
                     &module.hl_source,
                     &registry,
                     include_tests && module.is_entry,
+                    if export_root.is_some() {
+                        Some(
+                            &graph
+                                .export_owner(Path::new(&module.hl_display))
+                                .ok_or_else(|| {
+                                    CompileError::Frontend("Export-Paket fehlt.".into())
+                                })?
+                                .manifest
+                                .root_dir,
+                        )
+                    } else {
+                        None
+                    },
+                    export_root.is_some()
+                        && graph
+                            .export_owner(Path::new(&module.hl_display))
+                            .is_some_and(|p| !p.prefix.is_empty()),
                 )
                 .map_err(CompileError::Frontend)?;
-                evaluate_program(&mut module.program, ctx, &module.hl_display)
+                evaluate_program(&mut program, ctx, &module.hl_display)
                     .map_err(|e| CompileError::Frontend(e.render(&module.hl_source)))?;
+                if export_root.is_some() {
+                    let file = Path::new(&module.hl_display);
+                    let owner = graph
+                        .export_owner(file)
+                        .ok_or_else(|| CompileError::Frontend("Export-Paket fehlt.".into()))?;
+                    crate::source::expand_reexports_with_policy(
+                        &mut program,
+                        file,
+                        &owner.manifest.root_dir,
+                        &owner.manifest.name,
+                        |name| {
+                            let package = if name == owner.manifest.name {
+                                owner
+                            } else {
+                                graph.dependency(owner, name)?
+                            };
+                            Some(package.manifest.root_dir.clone())
+                        },
+                        true,
+                    )
+                    .map_err(CompileError::Frontend)?;
+                    if !same_export_bindings(&module.program, &program) {
+                        return Err(CompileError::Frontend(
+                            "Importbindungen nach Registry-Expansion beim Export geändert.".into(),
+                        ));
+                    }
+                }
+                module.program = program;
             }
         }
         // Only the final expansion may enter the cache. Work across modules
@@ -129,9 +194,37 @@ impl Driver {
         ordered: &mut Vec<ParsedModule>,
         registry: &crate::registry::Registry,
         readers: &mut HashSet<String>,
+        export_root: Option<&Path>,
     ) -> Result<(), CompileError> {
+        // A direct local export dependency owns its own disjoint source root.
+        let export_root = export_root.map(|_| owner.manifest.root_dir.as_path());
+        let canonical;
+        let hl_path = if let Some(root) = export_root {
+            canonical = crate::templ::require_export_source(hl_path, root)
+                .map_err(CompileError::Frontend)?;
+            canonical.as_path()
+        } else {
+            hl_path
+        };
         if visited.contains(mod_id) {
+            if export_root.is_some()
+                && !ordered
+                    .iter()
+                    .any(|m| m.name == mod_id && Path::new(&m.hl_display) == hl_path)
+            {
+                return Err(CompileError::Frontend(
+                    "Mehrdeutige Export-Modul-ID.".into(),
+                ));
+            }
             return Ok(());
+        }
+        if export_root.is_some() && ordered.iter().any(|m| Path::new(&m.hl_display) == hl_path) {
+            return Err(CompileError::Frontend(
+                "Mehrere IDs für dieselbe Exportquelle.".into(),
+            ));
+        }
+        if export_root.is_some() && visited.len() + visiting.len() >= 256 {
+            return Err(CompileError::Frontend("Zu viele Exportmodule.".into()));
         }
         if !visiting.insert(mod_id.to_string()) {
             return Err(CompileError::Frontend(format!(
@@ -140,16 +233,27 @@ impl Driver {
         }
 
         let hl_display = hl_path.display().to_string();
-        let hl_source = fs::read_to_string(hl_path)
-            .map_err(|e| CompileError::Io(format!("Konnte `{hl_display}` nicht lesen: {e}")))?;
-        let mut program = crate::templ::expand_module(hl_path, &hl_source, registry, include_tests)
-            .map_err(CompileError::Frontend)?;
+        let hl_source = if let Some(root) = export_root {
+            crate::templ::read_export_text(hl_path, root).map_err(CompileError::Frontend)?
+        } else {
+            fs::read_to_string(hl_path)
+                .map_err(|e| CompileError::Io(format!("Konnte `{hl_display}` nicht lesen: {e}")))?
+        };
+        let mut program = crate::templ::expand_module_with_policy(
+            hl_path,
+            &hl_source,
+            registry,
+            include_tests,
+            export_root,
+            export_root.is_some() && !owner.prefix.is_empty(),
+        )
+        .map_err(CompileError::Frontend)?;
         if registry.take_query() {
             readers.insert(mod_id.to_owned());
         }
         evaluate_program(&mut program, ctx, &hl_display)
             .map_err(|e| CompileError::Frontend(e.render(&hl_source)))?;
-        crate::source::expand_reexports(
+        crate::source::expand_reexports_with_policy(
             &mut program,
             hl_path,
             &owner.manifest.root_dir,
@@ -162,6 +266,7 @@ impl Driver {
                 };
                 Some(package.manifest.root_dir.clone())
             },
+            export_root.is_some(),
         )
         .map_err(CompileError::Frontend)?;
         let mut local_deps = Vec::new();
@@ -179,6 +284,7 @@ impl Driver {
                 &hl_display,
                 imp.span,
                 std_names,
+                export_root.is_some(),
             )?;
             let target = match resolved {
                 ResolvedPathResult::Core => ResolvedTarget::Core,
@@ -196,8 +302,20 @@ impl Driver {
                         local_deps.push(dep_id.clone());
                     }
                     self.visit_module(
-                        ctx, &dep_id, &file_path, false, false, graph, child, std_names, visited,
-                        visiting, ordered, registry, readers,
+                        ctx,
+                        &dep_id,
+                        &file_path,
+                        false,
+                        false,
+                        graph,
+                        child,
+                        std_names,
+                        visited,
+                        visiting,
+                        ordered,
+                        registry,
+                        readers,
+                        export_root,
                     )?;
                     ResolvedTarget::Local(dep_id)
                 }
@@ -226,6 +344,7 @@ impl Driver {
                 &hl_display,
                 fimp.span,
                 std_names,
+                export_root.is_some(),
             )?;
             let target = match resolved {
                 ResolvedPathResult::Core => ResolvedTarget::Core,
@@ -243,8 +362,20 @@ impl Driver {
                         local_deps.push(dep_id.clone());
                     }
                     self.visit_module(
-                        ctx, &dep_id, &file_path, false, false, graph, child, std_names, visited,
-                        visiting, ordered, registry, readers,
+                        ctx,
+                        &dep_id,
+                        &file_path,
+                        false,
+                        false,
+                        graph,
+                        child,
+                        std_names,
+                        visited,
+                        visiting,
+                        ordered,
+                        registry,
+                        readers,
+                        export_root,
                     )?;
                     ResolvedTarget::Local(dep_id)
                 }
@@ -274,4 +405,29 @@ impl Driver {
         });
         Ok(())
     }
+}
+
+// The first discovery pass resolved a fixed graph. An export must not
+// silently keep stale links if the final registry pass changes bindings.
+fn same_export_bindings(old: &Program, new: &Program) -> bool {
+    old.imports.len() == new.imports.len()
+        && old
+            .imports
+            .iter()
+            .zip(&new.imports)
+            .all(|(a, b)| a.path == b.path && a.alias == b.alias && a.exported == b.exported)
+        && old.from_imports.len() == new.from_imports.len()
+        && old
+            .from_imports
+            .iter()
+            .zip(&new.from_imports)
+            .all(|(a, b)| {
+                a.path == b.path
+                    && a.exported == b.exported
+                    && a.symbols.len() == b.symbols.len()
+                    && a.symbols
+                        .iter()
+                        .zip(&b.symbols)
+                        .all(|(a, b)| a.name == b.name && a.alias == b.alias)
+            })
 }

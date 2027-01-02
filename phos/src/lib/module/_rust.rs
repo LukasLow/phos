@@ -1,5 +1,6 @@
 //! Package-scoped dependency resolution shared by get, compiler and external tools.
 mod git;
+mod local_export;
 mod lock;
 mod manifest;
 mod request;
@@ -386,6 +387,21 @@ impl<'a> Resolver<'a> {
         Err("Versionsauswahl konvergiert nicht".into())
     }
 }
+pub(crate) use local_export::local_export_graph;
+
+impl Graph {
+    /// Resolve an already admitted, disjoint export owner from the source path.
+    pub(crate) fn export_owner(&self, path: &Path) -> Option<&Package> {
+        if path.starts_with(&self.root.manifest.root_dir) {
+            Some(&self.root)
+        } else {
+            self.edges
+                .values()
+                .find(|p| path.starts_with(&p.manifest.root_dir))
+        }
+    }
+}
+
 pub(crate) fn local(manifest: PackageManifest, cache: &Path, offline: bool) -> Result<Graph> {
     let text = fs::read_to_string(&manifest.manifest_path)?;
     let mut resolver = Resolver::new(cache, Lock::read(&manifest.root_dir)?);

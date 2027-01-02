@@ -79,6 +79,8 @@ mod registry_tests;
 mod resource_copyability_tests;
 #[path = "run-tests.rs"]
 mod run_tests;
+#[path = "rustify-tests.rs"]
+mod rustify_tests;
 #[path = "stdlib-imports.rs"]
 mod stdlib_imports;
 #[path = "structural-generics.rs"]

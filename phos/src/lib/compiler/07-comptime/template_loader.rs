@@ -31,12 +31,31 @@ fn insert(scope: &mut Scope, key: String, def: Rc<Definition>) -> Result<(), Str
 #[derive(Default)]
 pub(super) struct Loader {
     active: HashSet<PathBuf>,
+    pub(super) ordinary_export: bool,
     pub(super) modules: HashMap<PathBuf, Module>,
 }
 impl Loader {
-    pub(super) fn load(&mut self, path: &Path, source: &str) -> Result<(), String> {
+    pub(super) fn load(
+        &mut self,
+        path: &Path,
+        source: &str,
+        export_root: Option<&Path>,
+    ) -> Result<(), String> {
+        if self.ordinary_export
+            && (source.contains('@')
+                || source
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|word| matches!(word, "templ" | "comptime")))
+        {
+            return Err(
+                "Templates und Comptime in externen Exportpaketen noch nicht unterstützt.".into(),
+            );
+        }
         if self.modules.contains_key(path) {
             return Ok(());
+        }
+        if export_root.is_some() && self.active.len() + self.modules.len() >= 128 {
+            return Err("Zu viele Template-Quellen beim Export.".into());
         }
         if self.active.len() >= 128 {
             return Err("Zu tief verschachtelte Template-Importe".into());
@@ -88,16 +107,25 @@ impl Loader {
                 && let Some(name) = module.strip_prefix('.').filter(|n| ident(n))
             {
                 let parent = path.parent().unwrap();
-                let dep = crate::source::module_file(parent, &[name.to_owned()], || {
-                    format!("Mehrdeutiger Modul-Import {name}")
-                })?
+                let dep = crate::source::module_file_with_policy(
+                    parent,
+                    &[name.to_owned()],
+                    || format!("Mehrdeutiger Modul-Import {name}"),
+                    export_root,
+                )?
                 .ok_or_else(|| {
                     format!("{}:{}: Modul {name} nicht gefunden", path.display(), i + 1)
                 })?;
-                let dep = dep.canonicalize().map_err(|e| e.to_string())?;
+                let dep = match export_root {
+                    Some(root) => super::require_export_source(&dep, root)?,
+                    None => dep.canonicalize().map_err(|e| e.to_string())?,
+                };
                 if !self.modules.contains_key(&dep) {
-                    let src = fs::read_to_string(&dep).map_err(|e| e.to_string())?;
-                    self.load(&dep, &src)?;
+                    let src = match export_root {
+                        Some(root) => super::read_export_text(&dep, root)?,
+                        None => fs::read_to_string(&dep).map_err(|e| e.to_string())?,
+                    };
+                    self.load(&dep, &src, export_root)?;
                 }
                 let other = &self.modules[&dep];
                 let template_only = !other.scope.is_empty()

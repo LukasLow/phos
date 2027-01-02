@@ -1,9 +1,17 @@
 use std::path::{Path, PathBuf};
 
-use super::{CompileError, local_module_file};
-use crate::manifest::parse_manifest;
+use super::{CompileError, local_module_file_with_policy};
+use crate::manifest::{PackageManifest, parse_manifest};
 
 pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileError> {
+    resolve_with_export_manifest(target, command, None)
+}
+
+pub(super) fn resolve_with_export_manifest(
+    target: &Path,
+    command: &str,
+    export_manifest: Option<&PackageManifest>,
+) -> Result<PathBuf, CompileError> {
     if crate::source::is_source(target) {
         if target.is_file() {
             return Ok(target.to_path_buf());
@@ -38,16 +46,25 @@ pub(super) fn resolve(target: &Path, command: &str) -> Result<PathBuf, CompileEr
             "Fehler: Ungültiges {command}-Ziel `{name}`. Erwartet: {expected}.\n"
         )));
     }
-    let manifest = parse_manifest(Path::new("phos.toml")).map_err(CompileError::Frontend)?;
+    let parsed;
+    let manifest = if let Some(manifest) = export_manifest {
+        manifest
+    } else {
+        parsed = parse_manifest(Path::new("phos.toml")).map_err(CompileError::Frontend)?;
+        &parsed
+    };
     if project != manifest.name {
         return Err(CompileError::Frontend(format!(
             "Fehler: Modul `{name}` gehört nicht zum Projekt `{}`.\n",
             manifest.name
         )));
     }
-    local_module_file(&manifest.root_dir, &segments, || {
-        format!("Fehler: Mehrdeutiges {command}-Ziel `{name}`")
-    })?
+    local_module_file_with_policy(
+        &manifest.root_dir,
+        &segments,
+        || format!("Fehler: Mehrdeutiges {command}-Ziel `{name}`"),
+        export_manifest.map(|m| m.root_dir.as_path()),
+    )?
     .filter(|file| file.is_file())
     .ok_or_else(|| {
         CompileError::Frontend(format!(
