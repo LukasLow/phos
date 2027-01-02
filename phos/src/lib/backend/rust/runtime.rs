@@ -31,6 +31,7 @@ pub mod prelude {
     fn checked<T>(value: Option<T>) -> T {
         value.unwrap_or_else(|| fail("Ganzzahl-Überlauf (overflow)"))
     }
+    #[inline]
     pub fn divide(x: f64, y: f64) -> f64 {
         if y == 0.0 {
             fail("Division durch 0")
@@ -51,20 +52,27 @@ pub mod prelude {
     macro_rules! integral {
         ($($ty:ty),+) => {$(
             impl Arithmetic for $ty {
+                #[inline]
                 fn add(self, x:Self)->Self { checked(self.checked_add(x)) }
+                #[inline]
                 fn sub(self, x:Self)->Self { checked(self.checked_sub(x)) }
+                #[inline]
                 fn mul(self, x:Self)->Self { checked(self.checked_mul(x)) }
+                #[inline]
                 fn neg(self)->Self { checked(self.checked_neg()) }
             }
             impl Integer for $ty {
+                #[inline]
                 fn quotient(self, x:Self)->Self {
                     if x==0 { fail("Division durch 0") }
                     checked(self.checked_div(x))
                 }
+                #[inline]
                 fn remainder(self, x:Self)->Self {
                     if x==0 { fail("Division durch 0") }
                     checked(self.checked_rem(x))
                 }
+                #[inline]
                 fn shift(self, n:u32, left:bool)->Self {
                     if n>=Self::BITS { fail("Ungültiger Shift-Abstand") }
                     if left {self << n} else {self >> n}
@@ -78,9 +86,13 @@ pub mod prelude {
     macro_rules! floating {
         ($($ty:ty),+) => {$(
             impl Arithmetic for $ty {
+                #[inline]
                 fn add(self,x:Self)->Self { self+x }
+                #[inline]
                 fn sub(self,x:Self)->Self { self-x }
+                #[inline]
                 fn mul(self,x:Self)->Self { self*x }
+                #[inline]
                 fn neg(self)->Self { -self }
             }
         )+};

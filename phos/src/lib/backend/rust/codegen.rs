@@ -4201,8 +4201,19 @@ impl Codegen {
                     BinaryOp::FloorDiv => return format!("{prelude}::Integer::quotient({l},{r})"),
                     BinaryOp::Rem => return format!("{prelude}::Integer::remainder({l},{r})"),
                     BinaryOp::Shl | BinaryOp::Shr => {
+                        // The unsigned AST literal can use a typed distance directly.
+                        // Integer::shift still checks the shifted value's width.
+                        let distance = match right.as_ref() {
+                            Expr::Int(value, _) => match u32::try_from(*value) {
+                                Ok(n) => format!("{n}u32"),
+                                Err(_) => format!("{prelude}::fail(\"Ungültiger Shift-Abstand\")"),
+                            },
+                            _ => format!(
+                                "u32::try_from({r}).unwrap_or_else(|_|{prelude}::fail(\"Ungültiger Shift-Abstand\"))"
+                            ),
+                        };
                         return format!(
-                            "{prelude}::Integer::shift({l},u32::try_from({r}).unwrap_or_else(|_|{prelude}::fail(\"Ungültiger Shift-Abstand\")),{})",
+                            "{prelude}::Integer::shift({l},{distance},{})",
                             *op == BinaryOp::Shl
                         );
                     }

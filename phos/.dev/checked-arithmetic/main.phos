@@ -1,0 +1,9 @@
+def step(value Int, index_i Int) -> Int:
+    next_value := value * 3 + index_i
+    return (next_value << 1) % 1000003
+
+def main():
+    value Int := 1
+    for index_i in 0..20000000:
+        value = step(value, index_i)
+    print(value)
