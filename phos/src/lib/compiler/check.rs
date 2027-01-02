@@ -24,8 +24,6 @@ impl Driver {
         )?;
         let mut cache = Session::start(&self.cache_dir, true)?;
         let std = self.load_required_std(&modules, ctx, &mut cache)?;
-        let pkg_root = ensure_package_layout(&self.cache_dir, &manifest.name)
-            .map_err(|e| CompileError::Io(e.to_string()))?;
         let all_apis = build_all_apis(&mut modules, &std)?;
         let transpile_ms = t0.elapsed().as_millis();
 
@@ -40,10 +38,8 @@ impl Driver {
                 || !m.program.items.iter().any(
                     |item| matches!(item, Item::Fn(f) if f.name == "main" && f.receiver.is_none()),
                 );
-            let mod_dir = pkg_root.join(ctx.cache_dir_name()).join(&m.name);
-            fs::create_dir_all(&mod_dir).map_err(|e| CompileError::Io(e.to_string()))?;
-            sync_markers(&mod_dir.join("fns"), &m.fingerprint, Some(&mut cache))
-                .map_err(|e| CompileError::Io(e.to_string()))?;
+            let file = m.cache_folder(&self.cache_dir, ctx, &mut cache)?;
+            let mod_dir = mirror::folder(&mirror::folder(&file, "module")?, &m.name)?;
 
             let mut key_parts: Vec<String> = vec![
                 self.rustc_version.clone(),
@@ -116,7 +112,7 @@ impl Driver {
                     .unwrap_or(&manifest.root_dir);
                 check_c_unit_with_cache(
                     &cg.c_unit,
-                    &mod_dir.join("c"),
+                    &mirror::folder(&mod_dir, "c")?,
                     &m.name,
                     Some(c_base),
                     Some(&mut cache),

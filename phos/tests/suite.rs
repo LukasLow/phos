@@ -7,6 +7,16 @@ fn fixture_root() -> std::path::PathBuf {
         .to_owned()
 }
 
+fn cache_tree(profile: &std::path::Path) -> std::path::PathBuf {
+    let trees: Vec<_> = std::fs::read_dir(profile)
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("tree-"))
+        .collect();
+    assert_eq!(trees.len(), 1, "{profile:?}");
+    trees[0].path()
+}
+
 #[path = "api-tests.rs"]
 mod api_tests;
 #[path = "bench-tests.rs"]

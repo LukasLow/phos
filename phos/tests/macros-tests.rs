@@ -175,7 +175,11 @@ fn embed_cache() {
                 ))
             } else {
                 let (name, _) = stem.rsplit_once('-').unwrap();
-                dir.parent().unwrap().join(name).join(format!("{stem}.rs"))
+                dir.parent()
+                    .unwrap()
+                    .join("module")
+                    .join(name)
+                    .join(format!("{stem}.rs"))
             };
             let rs = fs::read_to_string(source).unwrap();
             assert!(

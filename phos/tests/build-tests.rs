@@ -70,7 +70,13 @@ fn package_libraries_are_compiled_and_cached() {
                 .args(["--edition=2024", "consumer.rs", "--extern"])
                 .arg(format!("built={}", path.display()))
                 .args(["-L", "dependency=cache/std/runtime"])
-                .args(["-L", "dependency=cache/caches/meinproj/dev/server"])
+                .arg("-L")
+                .arg(format!(
+                    "dependency={}",
+                    crate::cache_tree(&p.0.join("cache/caches/meinproj/dev"))
+                        .join("server/__init__.phos/module/server")
+                        .display()
+                ))
                 .output()
                 .unwrap();
             assert!(consumer.status.success(), "{args:?}: {consumer:?}");

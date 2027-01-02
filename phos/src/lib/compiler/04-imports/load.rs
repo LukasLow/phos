@@ -84,7 +84,7 @@ impl Driver {
         registry.freeze();
         for module in &mut ordered {
             if readers.contains(&module.name) {
-                module.program = crate::templ::expand_module(
+                (module.program, module.templates) = crate::templ::expand_module(
                     Path::new(&module.hl_display),
                     &module.hl_source,
                     &registry,
@@ -142,8 +142,9 @@ impl Driver {
         let hl_display = hl_path.display().to_string();
         let hl_source = fs::read_to_string(hl_path)
             .map_err(|e| CompileError::Io(format!("Konnte `{hl_display}` nicht lesen: {e}")))?;
-        let mut program = crate::templ::expand_module(hl_path, &hl_source, registry, include_tests)
-            .map_err(CompileError::Frontend)?;
+        let (mut program, templates) =
+            crate::templ::expand_module(hl_path, &hl_source, registry, include_tests)
+                .map_err(CompileError::Frontend)?;
         if registry.take_query() {
             readers.insert(mod_id.to_owned());
         }
@@ -260,6 +261,9 @@ impl Driver {
         visiting.remove(mod_id);
         visited.insert(mod_id.to_string());
         ordered.push(ParsedModule {
+            cache_project: mirror::Project::new(&owner.manifest, hl_path),
+            test_case: None,
+            templates,
             name: mod_id.to_string(),
             is_entry,
             hl_display,

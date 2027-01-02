@@ -329,20 +329,26 @@ impl Expander<'_> {
 
 pub fn compile(path: &Path, src: &str) -> Result<Program, String> {
     let mut registry = crate::registry::Registry::default();
-    let program = expand_module(path, src, &registry, false)?;
+    let (program, _) = expand_module(path, src, &registry, false)?;
     if registry.take_query() {
         registry.freeze();
-        return expand_module(path, src, &registry, false);
+        return expand_module(path, src, &registry, false).map(|(program, _)| program);
     }
     Ok(program)
 }
 
+#[derive(Clone)]
+pub(crate) struct TemplateSource {
+    pub file: std::path::PathBuf,
+    pub fingerprints: Vec<(String, String)>,
+}
+type Expanded = (Program, Vec<TemplateSource>);
 pub(crate) fn expand_module(
     path: &Path,
     src: &str,
     registry: &crate::registry::Registry,
     include_tests: bool,
-) -> Result<Program, String> {
+) -> Result<Expanded, String> {
     let _timing = crate::timings::span("source-expansion");
     let file = path.display().to_string();
     let root = path.canonicalize().map_err(|e| e.to_string())?;
@@ -432,7 +438,16 @@ pub(crate) fn expand_module(
         }
     }
     program.origins = notes;
-    Ok(program)
+    let templates = loader
+        .modules
+        .into_iter()
+        .filter(|(_, module)| !module.fingerprints.is_empty())
+        .map(|(file, module)| TemplateSource {
+            file,
+            fingerprints: module.fingerprints,
+        })
+        .collect();
+    Ok((program, templates))
 }
 
 // Preserve line numbers when excluding examples containing template invocations.

@@ -11,8 +11,6 @@ impl Driver {
     ) -> Result<(Artifact, BuildStats), CompileError> {
         let mut cache = Session::start(&self.cache_dir, true)?;
         let std = self.load_required_std(&modules, ctx, &mut cache)?;
-        let pkg_root = ensure_package_layout(&self.cache_dir, &manifest.name)
-            .map_err(|e| CompileError::Io(e.to_string()))?;
         let all_apis = build_all_apis(&mut modules, &std)?;
 
         let entry = modules.last().unwrap();
@@ -37,7 +35,11 @@ impl Driver {
         let key_bytes: Vec<&[u8]> = key_parts.iter().map(|s| s.as_bytes()).collect();
         let prod_key = hash_hex(&key_bytes);
 
-        let prod_dir = pkg_root.join("prod");
+        for module in &modules[..modules.len() - 1] {
+            module.cache_folder(&self.cache_dir, ctx, &mut cache)?;
+        }
+        let file = entry.cache_folder(&self.cache_dir, ctx, &mut cache)?;
+        let prod_dir = mirror::folder(&file, "bundle")?;
         // Manually written manifests may include punctuation, e.g. demo.tools.
         // Keep the original in the hash so demo_tools cannot share this result.
         let cache_name = crate::cache::sanitize_namespace(&manifest.name);
@@ -99,7 +101,7 @@ impl Driver {
         let prod_clib = if !c_unit.is_empty() {
             compile_c_unit(
                 &c_unit,
-                &prod_dir.join("c"),
+                &mirror::folder(&prod_dir, "c")?,
                 &manifest.name,
                 Some(&manifest.root_dir),
             )

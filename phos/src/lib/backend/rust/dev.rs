@@ -11,8 +11,6 @@ impl Driver {
     ) -> Result<(Artifact, BuildStats), CompileError> {
         let mut cache = Session::start(&self.cache_dir, true)?;
         let std = self.load_required_std(&modules, ctx, &mut cache)?;
-        let pkg_root = ensure_package_layout(&self.cache_dir, &manifest.name)
-            .map_err(|e| CompileError::Io(e.to_string()))?;
         let all_apis = build_all_apis(&mut modules, &std)?;
         let transpile_ms = t0.elapsed().as_millis();
 
@@ -28,16 +26,12 @@ impl Driver {
             }
         }
 
-        fs::create_dir_all(pkg_root.join(ctx.cache_dir_name()).join("bin"))
-            .map_err(|e| CompileError::Io(e.to_string()))?;
         let mut final_artifact = PathBuf::new();
         let mut bin_cached = false;
 
         for m in &modules {
-            let mod_dir = pkg_root.join(ctx.cache_dir_name()).join(&m.name);
-            fs::create_dir_all(&mod_dir).map_err(|e| CompileError::Io(e.to_string()))?;
-            sync_markers(&mod_dir.join("fns"), &m.fingerprint, Some(&mut cache))
-                .map_err(|e| CompileError::Io(e.to_string()))?;
+            let file = m.cache_folder(&self.cache_dir, ctx, &mut cache)?;
+            let mod_dir = mirror::folder(&mirror::folder(&file, "module")?, &m.name)?;
 
             let mut key_parts: Vec<String> = vec![
                 self.rustc_version.clone(),
@@ -59,10 +53,7 @@ impl Driver {
 
             let is_lib = !m.is_entry || !executable;
             let artifact_path = if !is_lib {
-                pkg_root
-                    .join(ctx.cache_dir_name())
-                    .join("bin")
-                    .join(format!("{}-{build_key}", m.name))
+                mirror::folder(&file, "bin")?.join(format!("{}-{build_key}", m.name))
             } else {
                 mod_dir.join(format!("lib{}-{build_key}.rlib", m.name))
             };
@@ -86,7 +77,7 @@ impl Driver {
                     .unwrap_or(&manifest.root_dir);
                 compile_c_unit_for_package(
                     &cg.c_unit,
-                    &mod_dir.join("c"),
+                    &mirror::folder(&mod_dir, "c")?,
                     &m.name,
                     Some(c_base),
                     &manifest.name,

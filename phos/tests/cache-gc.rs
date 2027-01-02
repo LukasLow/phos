@@ -82,7 +82,9 @@ fn wipe_clears_prod_binaries_and_libraries_with_dotted_package_names() {
         }
         let wipe = p.invoke("cache clean", &["--all"]);
         assert!(wipe.status.success(), "{wipe:?}");
-        let dir = p.0.join("cache/caches/demo_tools/prod");
+        let dir = crate::cache_tree(&p.0.join("cache/caches/demo_tools/prod"))
+            .join(file)
+            .join("bundle");
         assert!(
             fs::read_dir(dir)
                 .unwrap()
@@ -187,10 +189,14 @@ def main():
         assert!(out.status.success(), "{out:?}");
         assert_eq!(String::from_utf8_lossy(&out.stdout), format!("{value}\n"));
     }
-    let dir = p.0.join("cache/caches/demo_tools/prod/c");
+    let dirs: Vec<_> = fs::read_dir(p.0.join("cache/caches/demo_tools/prod"))
+        .unwrap()
+        .map(|e| e.unwrap().path().join("main.phos/bundle/c"))
+        .collect();
+    assert_eq!(dirs.len(), 2);
     assert_eq!(
-        fs::read_dir(&dir)
-            .unwrap()
+        dirs.iter()
+            .flat_map(|d| fs::read_dir(d).unwrap())
             .filter(|e| e
                 .as_ref()
                 .unwrap()
@@ -202,7 +208,9 @@ def main():
     );
     let wipe = p.invoke("cache clean", &["--all"]);
     assert!(wipe.status.success(), "{wipe:?}");
-    assert!(fs::read_dir(dir).unwrap().next().is_none());
+    for dir in dirs {
+        assert!(fs::read_dir(dir).unwrap().next().is_none());
+    }
 }
 
 #[test]
@@ -251,9 +259,9 @@ fn driver_tracks_cold_and_warm_builds() {
         .join("\n");
     for name in [
         "std/runtime/",
-        "/dev/main/check-",
-        "/dev/bin/",
-        "/prod/interop-",
+        "/main.phos/module/main/check-",
+        "/main.phos/bin/",
+        "/main.phos/bundle/interop-",
         ".a ",
     ] {
         assert!(entries.contains(name), "{name} missing in {entries}");
@@ -263,7 +271,11 @@ fn driver_tracks_cold_and_warm_builds() {
     let slot = fs::read_dir(&index)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .find(|path| fs::read_to_string(path).unwrap().contains("/dev/bin/"))
+        .find(|path| {
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("/main.phos/bin/")
+        })
         .unwrap();
     let data = fs::read_to_string(&slot).unwrap();
     let fields: Vec<_> = data.split(' ').collect();
@@ -348,25 +360,21 @@ fn all_clears_a_warm_cache_even_when_automatic_gc_is_disabled() {
         assert!(!c.cli().args(args).output().unwrap().status.success());
         assert_eq!(count(), before);
     }
-    let note = c.0.join("cache").join("caches/interop/dev/main/keep.txt");
+    let original = crate::cache_tree(&c.0.join("cache/caches/interop/dev")).join("main.phos");
+    let note = original.join("keep.txt");
     fs::write(&note, "mine").unwrap();
     // A copy may have the exact layout, names and contents of a real module.
     let mut copies = Vec::new();
-    let original = c.0.join("cache").join("caches/interop/dev/main");
-    for folder in ["fns", "c"] {
+    for folder in ["functions/main", "module/main/c"] {
         let old_len = copies.len();
         for entry in fs::read_dir(original.join(folder)).unwrap().flatten() {
             let name = entry.file_name();
-            if folder == "c" && !name.to_string_lossy().starts_with("main-") {
+            if folder.ends_with("/c") && !name.to_string_lossy().starts_with("main-") {
                 continue;
             }
             let bytes = fs::read(entry.path()).unwrap();
-            for dest in [
-                "interop/dev/main_backup",
-                "interop-backup/dev/main",
-                "interop/profile-ABCDEF0123456789/main",
-            ] {
-                let dir = c.0.join("cache").join("caches").join(dest).join(folder);
+            for dest in ["backup.phos", "nested/main.phos", "unrelated"] {
+                let dir = original.parent().unwrap().join(dest).join(folder);
                 fs::create_dir_all(&dir).unwrap();
                 let file = dir.join(&name);
                 fs::write(&file, &bytes).unwrap();
