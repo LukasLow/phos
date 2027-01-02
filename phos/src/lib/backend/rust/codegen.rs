@@ -4750,7 +4750,24 @@ impl Codegen {
                     .as_ref()
                     .and_then(|types| types.get(idx))
                     .and_then(Option::as_ref);
-                if let Some(adapter) =
+                if let Expr::List(items, _) = &arg.value
+                    && (1..=8).contains(&items.len())
+                    && pass == Some(ParamPass::BorrowRead)
+                    && expected_ty.is_some_and(is_i64_sequence)
+                    && !is_pointer
+                    && matches!(callee, Expr::Ident(n, _) if !self.is_declared(n))
+                    && self.lookup_fn_generics(callee).is_some_and(|g| g.is_empty())
+                    // An owned Int return cannot expose a borrowed temporary.
+                    && self
+                        .lookup_call_return(callee)
+                        .is_some_and(|r| r.attach.is_none() && is_i64_type(&r.ty))
+                {
+                    // The declared read parameter's Rust ABI is &[i64].
+                    // Preserve eager left-to-right lowering, without a Vec.
+                    let elems: Vec<String> =
+                        items.iter().map(|item| self.lower_expr(item)).collect();
+                    format!("&[{}]", elems.join(", "))
+                } else if let Some(adapter) =
                     self.borrowed_list_callback_arg(&arg.value, expected_ty, &generics)
                 {
                     adapter
@@ -5302,6 +5319,18 @@ fn alias_pass(p: &Param, aliases: &HashMap<String, TypeExpr>) -> ParamPass {
     } else {
         param_pass_mode(p)
     }
+}
+
+fn is_i64_type(ty: &TypeExpr) -> bool {
+    matches!(ty, TypeExpr::Named { path, args, .. }
+        if matches!(path.as_slice(), [name] if name == "Int" || name == "I64")
+            && args.is_empty())
+}
+
+fn is_i64_sequence(ty: &TypeExpr) -> bool {
+    matches!(ty, TypeExpr::Named { path, args, .. }
+        if matches!(path.as_slice(), [name] if matches!(name.as_str(), "List" | "list" | "Slice"))
+            && matches!(args.as_slice(), [element] if is_i64_type(element)))
 }
 
 fn is_str_type(ty: &TypeExpr) -> bool {
