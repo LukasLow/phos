@@ -1,0 +1,3 @@
+kind: Changed
+body: Borrow static fragments in formatted strings while preserving dynamic evaluation order.
+time: 2027-01-01T11:28:43.973882345+01:00

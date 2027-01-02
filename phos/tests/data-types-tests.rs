@@ -2716,3 +2716,46 @@ def main():
         "Some(1/10) Some(1/5) 1/3 1/10 1/4 7/10\n",
     );
 }
+
+#[test]
+fn format_literals_borrow_static_fragments_and_snapshot_dynamic_values() {
+    let p = Project::new();
+    let source = r#"def change(number Int!mut) -> Int:
+    number += 1
+    return number
+
+def first() -> Str:
+    print("first")
+    return "a"
+
+def second() -> Str:
+    print("second")
+    return "b"
+
+def main():
+    word := "Mira"
+    number := 4
+    items := [1, 2]
+    print(f"prefix[{word}] suffix")
+    print(f"Grüße\n{number}")
+    print(f"{number}:{change(number!mut)}:{number}")
+    print(f"{first()}-{second()}")
+    print(f"{items} {true}")
+    print(f"literal-only")
+    print(f"")
+    ordinary := "ordinary-only"
+    print(ordinary)
+"#;
+    p.both(
+        source,
+        "prefix[Mira] suffix\nGrüße\n4\n4:5:5\nfirst\nsecond\na-b\n[1, 2] true\nliteral-only\n\nordinary-only\n",
+    );
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("[\"prefix[\",(&word).phos_show().as_str(),\"] suffix\"].concat()"));
+        assert!(!rust.contains("String::from(\"prefix[\")"));
+        assert!(!rust.contains("String::from(\"] suffix\")"));
+        assert!(rust.contains("[\"literal-only\"].concat()"));
+        assert!(rust.contains("String::from(\"ordinary-only\")"));
+    }
+}

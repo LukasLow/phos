@@ -3929,7 +3929,14 @@ impl Codegen {
             Expr::Format(p, _) => {
                 let parts = p
                     .iter()
-                    .map(|v| format!("(&{}).phos_show()", self.lower_expr(v)))
+                    .map(|v| match v {
+                        // Literal fragments already have the desired text.
+                        // Borrow them instead of allocating two owned Strings.
+                        Expr::Str(text, _) => format!("{text:?}"),
+                        // Snapshot each dynamic value at its original evaluation
+                        // point. Do not retain references to mutable operands.
+                        _ => format!("(&{}).phos_show().as_str()", self.lower_expr(v)),
+                    })
                     .collect::<Vec<_>>();
                 format!("[{}].concat()", parts.join(","))
             }
