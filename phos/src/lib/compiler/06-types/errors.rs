@@ -960,6 +960,20 @@ impl<'a> Validator<'a> {
                     ),
                 )
                 .with_hint("Füge am Funktionsende `return None` hinzu (kein stilles `Ok(())`).")
+            } else if let Some((ok, err)) = is_result_type(&ret.ty) {
+                PhosError::new(
+                    self.file,
+                    f.span,
+                    format!(
+                        "Nicht alle Pfade in `{}` liefern einen Wert oder einen Fehler.",
+                        f.name
+                    ),
+                )
+                .with_hint(format!(
+                    "Nutze bei `-> {} || {}` auf jedem Pfad `return` oder `fail`.",
+                    format_type_phos(ok),
+                    format_type_phos(err)
+                ))
             } else {
                 PhosError::new(
                     self.file,
@@ -1231,6 +1245,18 @@ impl<'a> Validator<'a> {
             ));
         }
 
+        if self.current_outer_kind == OuterReturnKind::Result
+            && matches!(v, Expr::Call { .. })
+            && !is_explicit_ok(v)
+            && !is_explicit_err(v)
+            && let Some(actual) = self.infer_expr_type(v)
+            && type_key(&actual) == type_key(ret_ty)
+        {
+            return Err(PhosError::new(self.file, span,
+                "`return` erwartet den Erfolgswert. Der Aufruf liefert selbst ein Ergebnis mit Fehlerfall.")
+                .with_hint("Mit `return aufruf()?` reichst du den Fehler weiter. Mit `||` kannst du ihn hier behandeln."));
+        }
+
         // Nested `T??` requires explicit `Some(...)` or `None` (unless expr is already `T??`)
         if is_nested_optional(ret_ty)
             && !is_explicit_some(v)
@@ -1481,7 +1507,9 @@ impl<'a> Validator<'a> {
                 }
                 for arm in arms {
                     self.push_scope();
-                    self.declare_var(err_name, err_ty.clone());
+                    if let Some(err_name) = err_name {
+                        self.declare_var(err_name, err_ty.clone());
+                    }
                     self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), true);
                     match &arm.body {
                         MatchBody::Expr(e) => self.validate_expr(e)?,

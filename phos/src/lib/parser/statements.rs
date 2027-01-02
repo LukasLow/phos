@@ -37,7 +37,7 @@ impl Parser<'_> {
                 span: self.bump().span,
             }),
             TokenKind::Extern => self.parse_local_extern(),
-            TokenKind::Return => self.parse_return(),
+            TokenKind::Return => self.parse_return(false),
             TokenKind::Comptime => self.parse_comptime_if_stmt(),
             TokenKind::If => self.parse_if(),
             TokenKind::While => self.parse_while(),
@@ -154,12 +154,19 @@ impl Parser<'_> {
         })
     }
 
-    pub(super) fn parse_return(&mut self) -> Result<Stmt, PhosError> {
+    pub(super) fn parse_return(&mut self, failure: bool) -> Result<Stmt, PhosError> {
         let start = self.bump().span;
         if self.eat(&TokenKind::Newline)
             || self.check(&TokenKind::Dedent)
             || self.check(&TokenKind::Eof)
         {
+            if failure {
+                return Err(PhosError::new(
+                    self.file,
+                    start,
+                    "Nach `fail` fehlt der Fehlerwert.",
+                ));
+            }
             return Ok(Stmt::Return {
                 value: None,
                 span: start,
@@ -167,6 +174,43 @@ impl Parser<'_> {
         }
         let value = self.parse_stmt_expr()?;
         let end = value.span();
+        // Lower before type checking so both exits use the existing Result rules
+        // for ownership, propagation and conversions.
+        let wrapper = match (self.returns, failure) {
+            (ReturnStyle::Plain, true) => {
+                return Err(PhosError::new(
+                    self.file,
+                    start,
+                    "`fail` benötigt eine Funktion mit `-> Wert || Fehler`.",
+                ));
+            }
+            (_, true) => Some("Err"),
+            (ReturnStyle::SplitWithResultValue, false) => Some("Ok"),
+            (ReturnStyle::Split, false)
+                if crate::errors_opt::is_explicit_err(&value)
+                    || crate::errors_opt::is_explicit_ok(&value) =>
+            {
+                return Err(PhosError::new(
+                    self.file,
+                    start.merge(end),
+                    "Verwende bei `-> Wert || Fehler` direkt `return wert` oder `fail fehler`.",
+                ));
+            }
+            _ => None,
+        };
+        let value = if let Some(name) = wrapper {
+            Expr::Call {
+                callee: Box::new(Expr::Ident(name.into(), start)),
+                args: vec![CallArg {
+                    name: None,
+                    span: value.span(),
+                    value,
+                }],
+                span: start.merge(end),
+            }
+        } else {
+            value
+        };
         let _ = self.eat(&TokenKind::Newline);
         Ok(Stmt::Return {
             value: Some(value),

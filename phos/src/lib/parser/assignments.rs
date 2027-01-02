@@ -51,6 +51,25 @@ impl Parser<'_> {
             self.dotted_paths.truncate(saved_dots);
         }
 
+        // Contextual keyword: keep `fail()`, typed bindings and assignments legal.
+        if self.word("fail")
+            && (matches!(
+                self.peek_n(1).kind,
+                TokenKind::Newline | TokenKind::Eof | TokenKind::Dedent
+            ) || self.peek().span.col_end < self.peek_n(1).span.col_start)
+            && !matches!(
+                self.peek_n(1).kind,
+                TokenKind::Eq
+                    | TokenKind::ColonEq
+                    | TokenKind::PlusEq
+                    | TokenKind::MinusEq
+                    | TokenKind::StarEq
+                    | TokenKind::SlashEq
+            )
+        {
+            return self.parse_return(true);
+        }
+
         let lhs = self.parse_expr_base()?;
         let start = lhs.span();
 

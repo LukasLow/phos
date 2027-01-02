@@ -341,7 +341,7 @@ pub enum Expr {
     },
     OrMatch {
         expr: Box<Expr>,
-        err_name: String,
+        err_name: Option<String>,
         arms: Vec<MatchArm>,
         span: Span,
     },

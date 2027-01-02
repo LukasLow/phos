@@ -8,12 +8,20 @@ struct IfParts {
     span: Span,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReturnStyle {
+    Plain,
+    Split,
+    SplitWithResultValue,
+}
+
 pub struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     file: &'a str,
     current_foreign: Option<ForeignLang>,
     in_test: bool,
+    returns: ReturnStyle,
     dotted_paths: Vec<ModuleDot>,
 }
 
@@ -38,6 +46,7 @@ pub(crate) fn parse_for_lint(
         file,
         current_foreign: None,
         in_test: false,
+        returns: ReturnStyle::Plain,
         dotted_paths: Vec::new(),
     };
     let program = p.parse_program()?;
@@ -363,6 +372,7 @@ pub(crate) fn constant_expr(source: &str) -> Result<Expr, String> {
         file: "templ",
         current_foreign: None,
         in_test: false,
+        returns: ReturnStyle::Plain,
         dotted_paths: Vec::new(),
     };
     let expr = parser.parse_expr().map_err(|e| e.message)?;

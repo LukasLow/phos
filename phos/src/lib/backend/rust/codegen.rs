@@ -2214,7 +2214,14 @@ impl Codegen {
                         Some(t) => format!("let {name}: {} = ", self.lower_type(t)),
                         None => format!("let {name} = "),
                     };
-                    self.emit_or_match_stmt(expr, err_name, arms, *om_span, &prefix, ";");
+                    self.emit_or_match_stmt(
+                        expr,
+                        err_name.as_deref(),
+                        arms,
+                        *om_span,
+                        &prefix,
+                        ";",
+                    );
                     self.declare_binding(name, inferred, value, VarMode::Owned);
                     if rhs_borrowed {
                         self.mark_borrowed(name);
@@ -2398,7 +2405,7 @@ impl Codegen {
                     let inferred = self.infer_expr_type(value.as_ref().unwrap());
                     self.emit_or_match_stmt(
                         expr,
-                        err_name,
+                        err_name.as_deref(),
                         arms,
                         *om_span,
                         "let __phos_or_match = ",
@@ -2632,7 +2639,7 @@ impl Codegen {
                     span: om_span,
                 } = expr
                 {
-                    self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", ";");
+                    self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", ";");
                     return;
                 }
                 if let Expr::OrElse {
@@ -2785,7 +2792,7 @@ impl Codegen {
     fn emit_or_match_stmt(
         &mut self,
         expr: &Expr,
-        err_name: &str,
+        err_name: Option<&str>,
         arms: &[MatchArm],
         span: Span,
         prefix: &str,
@@ -2798,16 +2805,15 @@ impl Codegen {
         self.emit_line(span, &format!("{prefix}match {e} {{"));
         self.indent += 1;
         self.emit_line(span, "Ok(__phos_ok) => __phos_ok,");
-        self.emit_line(span, &format!("Err({err_name}) => match {err_name} {{"));
-        self.indent += 1;
+        if let Some(name) = err_name {
+            self.emit_line(span, &format!("Err({name}) => match {name} {{"));
+            self.indent += 1;
+        }
         for arm in arms {
-            let (pat, _) =
-                self.lower_pattern_for_mode(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
+            self.push_scope();
+            let pat = self.error_pattern(&arm.pattern, err_name, err_ty.as_ref());
             match &arm.body {
                 MatchBody::Expr(arm_expr) => {
-                    self.push_scope();
-                    self.declare(err_name, err_ty.clone(), VarMode::Owned);
-                    self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
                     let val = self.lower_expr(arm_expr);
                     self.pop_scope();
                     self.emit_line(arm.span, &format!("{pat} => {val},"));
@@ -2815,9 +2821,6 @@ impl Codegen {
                 MatchBody::Block(stmts) => {
                     self.emit_line(arm.span, &format!("{pat} => {{"));
                     self.indent += 1;
-                    self.push_scope();
-                    self.declare(err_name, err_ty.clone(), VarMode::Owned);
-                    self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
                     self.emit_block_as_expr_stmts(stmts);
                     self.pop_scope();
                     self.indent -= 1;
@@ -2825,8 +2828,10 @@ impl Codegen {
                 }
             }
         }
-        self.indent -= 1;
-        self.emit_line(span, "}");
+        if err_name.is_some() {
+            self.indent -= 1;
+            self.emit_line(span, "}");
+        }
         self.indent -= 1;
         self.emit_line(span, &format!("}}{suffix}"));
     }
@@ -2848,7 +2853,7 @@ impl Codegen {
                     span: om_span,
                 } = expr
                 {
-                    self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", "");
+                    self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", "");
                 } else {
                     let e = self.lower_expr(expr);
                     self.emit_line(*span, &e);
@@ -3379,7 +3384,7 @@ impl Codegen {
                         span: om_span,
                     } = expr
                     {
-                        self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", "");
+                        self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", "");
                     } else {
                         let e = self.lower_match_arm_expr(expr, result_mode);
                         self.emit_line(*span, &e);
@@ -3677,16 +3682,46 @@ impl Codegen {
             prefix.into()
         }
     }
+    fn error_pattern(
+        &mut self,
+        pattern: &Pattern,
+        name: Option<&str>,
+        ty: Option<&TypeExpr>,
+    ) -> String {
+        // Anonymous arms match Err(pattern) directly, without shadowing a user variable.
+        let (pat, _) = self.lower_pattern(pattern, ty, MatchMode::Take, name.is_none());
+        if let Some(name) = name {
+            self.declare(name, ty.cloned(), VarMode::Owned);
+        }
+        self.declare_pattern_bindings(pattern, ty, MatchMode::Take);
+        pat
+    }
+
     fn lower_pattern_for_mode(
         &self,
         pat: &Pattern,
         scrut_ty: Option<&TypeExpr>,
         mode: MatchMode,
     ) -> (String, Vec<(String, bool)>) {
+        self.lower_pattern(pat, scrut_ty, mode, false)
+    }
+
+    fn lower_pattern(
+        &self,
+        pat: &Pattern,
+        scrut_ty: Option<&TypeExpr>,
+        mode: MatchMode,
+        wrap_error: bool,
+    ) -> (String, Vec<(String, bool)>) {
         let mut guards = Vec::new();
         let mut copy_derefs = Vec::new();
         let pat_str =
             self.lower_pattern_inner(pat, scrut_ty, true, mode, &mut guards, &mut copy_derefs);
+        let pat_str = if wrap_error {
+            format!("Err({pat_str})")
+        } else {
+            pat_str
+        };
         if guards.is_empty() {
             (pat_str, copy_derefs)
         } else {
@@ -4178,11 +4213,9 @@ impl Codegen {
                 let e = self.lower_expr(expr);
                 let mut parts = Vec::new();
                 for arm in arms {
-                    let (pat, _) =
-                        self.lower_pattern_for_mode(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
                     self.push_scope();
-                    self.declare(err_name, err_ty.clone(), VarMode::Owned);
-                    self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
+                    let pat =
+                        self.error_pattern(&arm.pattern, err_name.as_deref(), err_ty.as_ref());
                     let rhs = match &arm.body {
                         MatchBody::Expr(ex) => self.lower_expr(ex),
                         MatchBody::Block(stmts) => self.lower_inline_block_expr(stmts),
@@ -4190,10 +4223,11 @@ impl Codegen {
                     self.pop_scope();
                     parts.push(format!("{pat} => {rhs}"));
                 }
-                format!(
-                    "match {e} {{ Ok(__phos_ok) => __phos_ok, Err({err_name}) => match {err_name} {{ {} }} }}",
-                    parts.join(", ")
-                )
+                let mut cases = parts.join(", ");
+                if let Some(name) = err_name {
+                    cases = format!("Err({name}) => match {name} {{ {cases} }}");
+                }
+                format!("match {e} {{ Ok(__phos_ok) => __phos_ok, {cases} }}")
             }
             Expr::Try { expr: inner, .. } => {
                 let inner_ty = self.infer_expr_type(inner);
@@ -4481,7 +4515,7 @@ impl Codegen {
                         span: om_span,
                     } = expr
                     {
-                        self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", "");
+                        self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", "");
                     } else if borrow_read {
                         let e = self.lower_branch_as_ref(expr);
                         self.emit_line(*span, &e);
