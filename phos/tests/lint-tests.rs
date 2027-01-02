@@ -93,7 +93,7 @@ fn lint_root_relative_import_block_and_invalid_flags() {
         vec!["--dry-run", "inner/main.phos"],
         vec!["--fix", "--fix", "inner/main.phos"],
         vec!["--fix", "."],
-        vec!["--fix", "inner/main.phos", "local.phos"],
+        vec!["--fix", "inner/main.phos", "./inner/main.phos"],
     ] {
         let out = p.invoke("lint", &args);
         assert!(!out.status.success(), "{out:?}");
@@ -568,4 +568,85 @@ fn lint_macos_automatic_provenance_preserved_or_concretely_refused() {
             .to_string_lossy()
             .starts_with(".phos-lint-")
     }));
+}
+
+#[test]
+fn lint_multiple_previews_order_and_no_write() {
+    let p = Project::new("lint-many-preview");
+    p.write("local.phos", "def answer() -> Int:\n    return 17\n");
+    let before = "import local\n\ndef main():\n    print(1)\n";
+    p.write("a.phos", before);
+    p.write("z.phos", before);
+    p.write("unchanged.phos", "def main():\n    print(1)\n");
+    for args in [
+        vec!["z.phos", "unchanged.phos", "a.phos"],
+        vec!["--fix", "z.phos", "--dry-run", "unchanged.phos", "a.phos"],
+    ] {
+        let out = p.invoke("lint", &args);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "z.phos:1:8-13: local -> .local\na.phos:1:8-13: local -> .local\n"
+        );
+        for name in ["a.phos", "z.phos"] {
+            assert_eq!(fs::read_to_string(p.0.join(name)).unwrap(), before);
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn lint_multiple_ordered_fix_and_preflight_failure() {
+    let p = Project::new("lint-many-apply");
+    p.write("local.phos", "def answer() -> Int:\n    return 17\n");
+    let before = "import local\n\ndef main():\n    print(1)\n";
+    p.write("a.phos", before);
+    p.write("z.phos", before);
+    fs::write(p.0.join("invalid.phos"), [0xff]).unwrap();
+    for args in [
+        vec!["--fix", "a.phos", "z.phos", "missing.phos"],
+        vec!["--fix", "a.phos", "z.phos", "invalid.phos"],
+        vec!["--fix", "a.phos", "z.phos", "./a.phos"],
+        vec!["--fix", "a.phos", "z.phos", "."],
+    ] {
+        let out = p.invoke("lint", &args);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        for name in ["a.phos", "z.phos"] {
+            assert_eq!(fs::read_to_string(p.0.join(name)).unwrap(), before);
+        }
+    }
+    let out = p.invoke("lint", &["--fix", "z.phos", "a.phos"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "z.phos:1:8-13: local -> .local\na.phos:1:8-13: local -> .local\n"
+    );
+    let after = before.replace("import local", "import .local");
+    for name in ["a.phos", "z.phos"] {
+        assert_eq!(fs::read_to_string(p.0.join(name)).unwrap(), after);
+    }
+    let again = p.invoke("lint", &["--fix", "z.phos", "a.phos"]);
+    assert!(
+        again.status.success() && again.stdout.is_empty(),
+        "{again:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn lint_multiple_link_failure_keeps_earlier_target() {
+    let p = Project::new("lint-many-link");
+    p.write("local.phos", "def answer() -> Int:\n    return 17\n");
+    let before = "import local\n\ndef main():\n    print(1)\n";
+    p.write("a.phos", before);
+    p.write("z.phos", before);
+    std::os::unix::fs::symlink(p.0.join("z.phos"), p.0.join("link.phos")).unwrap();
+    fs::hard_link(p.0.join("z.phos"), p.0.join("hard.phos")).unwrap();
+    for alias in ["link.phos", "hard.phos", "z.phos"] {
+        let out = p.invoke("lint", &["--fix", "a.phos", alias]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert_eq!(fs::read_to_string(p.0.join("a.phos")).unwrap(), before);
+        assert_eq!(fs::read_to_string(p.0.join("z.phos")).unwrap(), before);
+    }
 }
