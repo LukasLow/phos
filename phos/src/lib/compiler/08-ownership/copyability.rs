@@ -781,7 +781,7 @@ pub fn check_type_copyable(
 
 fn is_always_copyable_builtin(name: &str) -> bool {
     is_builtin_copy_type_name(name)
-        || WideIntKind::from_name(name).is_some()
+        || WideNumberKind::from_name(name).is_some()
         || matches!(name, "Str" | "str" | "AnyErr")
 }
 
