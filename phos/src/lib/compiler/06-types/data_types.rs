@@ -144,7 +144,8 @@ type Signature = (Vec<Option<String>>, Option<String>);
 #[derive(Clone)]
 struct State<'a> {
     file: &'a str,
-    functions: &'a HashMap<String, Signature>,
+    functions: &'a Signatures,
+    dependencies: &'a Signatures,
     types: HashMap<String, String>,
     constants: HashMap<String, Expr>,
     lengths: HashMap<String, usize>,
@@ -155,15 +156,20 @@ struct State<'a> {
     loops: usize,
     trial: bool,
 }
-pub fn check<'a>(
-    program: &mut Program,
-    file: &str,
-    deps: impl Iterator<Item = (&'a str, &'a Program)>,
-) -> Result<()> {
-    let _timing = crate::timings::span("type-analysis");
-    let mut functions = HashMap::new();
-    let mut collect = |prefix: &str, p: &Program| {
-        for item in &p.items {
+// Keep the finalized, preceding modules' numeric signatures once. The
+// import-order and duplicate-key behavior is identical to collecting all
+// preceding programs afresh; each caller adds modules in analysis order.
+#[derive(Default)]
+pub(crate) struct Signatures(HashMap<String, Signature>);
+
+impl Signatures {
+    pub(crate) fn add_dependency(&mut self, prefix: &str, program: &Program) {
+        let _timing = crate::timings::span("type-analysis");
+        self.add_module(prefix, program);
+    }
+
+    fn add_module(&mut self, prefix: &str, program: &Program) {
+        for item in &program.items {
             if let Item::Fn(f) = item {
                 let key = if prefix.is_empty() {
                     f.name.clone()
@@ -182,19 +188,29 @@ pub fn check<'a>(
                         }
                     })
                     .collect();
-                functions.insert(key, (params, f.ret.as_ref().and_then(|r| numeric(&r.ty))));
+                self.0
+                    .insert(key, (params, f.ret.as_ref().and_then(|r| numeric(&r.ty))));
             }
         }
-    };
-    collect("", program);
-    for (prefix, p) in deps {
-        collect(prefix, p);
     }
+
+    fn lookup<'a>(&'a self, local: &'a Self, key: &str) -> Option<&'a Signature> {
+        // The original table inserted local declarations first and dependency
+        // declarations afterward. Preserve last-definition precedence.
+        self.0.get(key).or_else(|| local.0.get(key))
+    }
+}
+
+pub(crate) fn check(program: &mut Program, file: &str, dependencies: &Signatures) -> Result<()> {
+    let _timing = crate::timings::span("type-analysis");
+    let mut functions = Signatures::default();
+    functions.add_module("", program);
     for item in &mut program.items {
         if let Item::Fn(f) = item {
             let mut state = State {
                 file,
                 functions: &functions,
+                dependencies,
                 ret: f.ret.as_ref().and_then(|r| numeric(&r.ty)),
                 types: HashMap::new(),
                 constants: program.constants.clone(),
@@ -639,7 +655,7 @@ impl State<'_> {
             } => field.clone(),
             _ => return None,
         };
-        self.functions.get(&key)
+        self.dependencies.lookup(self.functions, &key)
     }
     fn expr(&mut self, e: &mut Expr, expected: Option<&str>) -> Result<Option<String>> {
         let span = e.span();
@@ -888,5 +904,54 @@ impl State<'_> {
             return Err(self.error(span, "Ganzzahl-Überlauf in konstantem Ausdruck."));
         }
         Ok(self.expr_type(e))
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+
+    fn program(source: &str) -> Program {
+        let tokens = crate::lexer::lex(source, "test.phos").unwrap();
+        crate::parser::parse(tokens, "test.phos").unwrap()
+    }
+
+    #[test]
+    fn signatures_keep_namespaces_and_last_insert_precedence() {
+        let integer = program("def same(value Int) -> Int:\n    return value\n");
+        let float = program("def same(value Float) -> Float:\n    return value\n");
+        let mut local = Signatures::default();
+        local.add_module("", &integer);
+        let mut dependencies = Signatures::default();
+        dependencies.add_module("first", &integer);
+        dependencies.add_module("second", &float);
+        let int = (vec![Some("i64".to_owned())], Some("i64".to_owned()));
+        let float_sig = (vec![Some("f64".to_owned())], Some("f64".to_owned()));
+        assert_eq!(dependencies.lookup(&local, "same"), Some(&int));
+        assert_eq!(dependencies.lookup(&local, "first:same"), Some(&int));
+        assert_eq!(dependencies.lookup(&local, "second:same"), Some(&float_sig));
+        assert_eq!(dependencies.lookup(&local, "missing:same"), None);
+
+        // A repeated exact key, including an empty prefix supplied to the
+        // signature collector, must still use the last dependency.
+        dependencies.add_module("first", &float);
+        dependencies.add_module("", &float);
+        assert_eq!(dependencies.lookup(&local, "first:same"), Some(&float_sig));
+        assert_eq!(dependencies.lookup(&local, "same"), Some(&float_sig));
+        assert_eq!(dependencies.lookup(&local, "second:same"), Some(&float_sig));
+    }
+
+    #[test]
+    fn signatures_select_the_right_module_for_numeric_diagnostics() {
+        let first = program("def same(value I8) -> I8:\n    return value\n");
+        let second = program("def same(value I16) -> I16:\n    return value\n");
+        let mut dependencies = Signatures::default();
+        dependencies.add_dependency("first", &first);
+        dependencies.add_dependency("second", &second);
+        let source = "def main():\n    second:same(128)\n    first:same(128)\n";
+        let mut caller = program(source);
+        let error = check(&mut caller, "test.phos", &dependencies).unwrap_err();
+        assert_eq!(error.span.line, 3);
+        assert!(error.render(source).contains("Wert passt nicht in I8"));
     }
 }
