@@ -1,0 +1,3 @@
+kind: Added
+body: Add opt-in --jobs 2 to execute independent prepared test programs concurrently.
+time: 2027-01-01T12:58:59.917337079+01:00

@@ -10,7 +10,7 @@ use std::{fs, io::IsTerminal, path::Path, time::Duration};
 #[path = "test_times.rs"]
 mod times;
 
-pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--timings]
+pub const SKILL: &str = r##"phos test [PFAD] [-p dev|prod] [--list] [--filter NAME | -f NAME] [--exact] [--slowest N] [--timeout MS] [--jobs 1|2] [--timings]
 
 Führt benannte Tests auf Dateiebene und in aktiven API-Blöcken aus. Der
 Standardpfad ist der aktuelle Ordner. Ein Datei- oder Ordnerpfad grenzt
@@ -44,6 +44,13 @@ des direkten Testprozesses ab Start. Beim Ablauf meldet Phos TIMEOUT,
 wertet den Fall als fehlgeschlagen und fährt mit den übrigen Tests fort.
 Die Frist umfasst weder Kompilierung noch selbst gestartete weitere Prozesse.
 
+--jobs 2 startet bis zu zwei fertige Testprogramme pro Datei gleichzeitig.
+Standard ist --jobs 1. Nutze --jobs 2 nur, wenn die Tests und ihre
+Build-Eingaben unabhängig sind und keine gemeinsamen Ressourcen verändern.
+Die Prozesse behalten Arbeitsverzeichnis und Benutzerrechte; dies ist keine
+Sandbox. Kompilierung bleibt seriell, Testergebnisse erfolgen in Testreihenfolge.
+Mit --timings wird auch die Ausführung seriell. --list schließt --jobs aus.
+
 --slowest N zeigt auf stderr die N längsten Laufzeiten. Umgeleitet stehen
 die Werte als TSV mit Nanosekunden und ID bereit. Mit --timeout zählen
 Messungen im Testkörper, bei Zeitüberschreitung dient die Frist als
@@ -64,7 +71,10 @@ fn has_tests(root: &Path, path: &Path) -> Result<bool, String> {
 
 /// The global timings scanner must not consume an option's value.
 pub(crate) fn takes_filter_value(arg: &str) -> bool {
-    matches!(arg, "-p" | "--filter" | "-f" | "--slowest" | "--timeout")
+    matches!(
+        arg,
+        "-p" | "--filter" | "-f" | "--slowest" | "--timeout" | "--jobs"
+    )
 }
 
 fn parse_timeout(value: &str) -> Result<Duration, String> {
@@ -76,6 +86,14 @@ fn parse_timeout(value: &str) -> Result<Duration, String> {
         return Ok(Duration::from_millis(ms));
     }
     Err("--timeout erwartet eine positive ganze Zahl (Millisekunden)".into())
+}
+
+fn parse_jobs(value: &str) -> Result<usize, String> {
+    match value {
+        "1" => Ok(1),
+        "2" => Ok(2),
+        _ => Err("--jobs erwartet 1 oder 2".into()),
+    }
 }
 
 fn parse_slowest(value: &str) -> Result<usize, String> {
@@ -120,11 +138,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut list = false;
     let mut slowest = None;
     let mut timeout = None;
+    let mut jobs = None;
     let mut exact = false;
     let mut name = None;
     let mut target = None;
     let mut profile = None;
-    const EXPECTED: &str = "Erwartet Datei oder Ordner, optional -p dev|prod, --list und --filter NAME (-f NAME) [--exact] [--slowest N] [--timeout MS]";
+    const EXPECTED: &str = "Erwartet Datei oder Ordner, optional -p dev|prod, --list und --filter NAME (-f NAME) [--exact] [--slowest N] [--timeout MS] [--jobs 1|2]";
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -142,6 +161,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             }
             value if timeout.is_none() && value.starts_with("--timeout=") => {
                 timeout = Some(parse_timeout(value.strip_prefix("--timeout=").unwrap())?);
+            }
+            "--jobs" if jobs.is_none() => {
+                jobs = Some(parse_jobs(args.next().ok_or(EXPECTED)?)?);
+            }
+            value if jobs.is_none() && value.starts_with("--jobs=") => {
+                jobs = Some(parse_jobs(value.strip_prefix("--jobs=").unwrap())?);
             }
             "--slowest" if slowest.is_none() => {
                 slowest = Some(parse_slowest(args.next().ok_or(EXPECTED)?)?);
@@ -175,7 +200,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             _ => return Err(EXPECTED.into()),
         }
     }
-    if (exact && name.is_none()) || (list && (slowest.is_some() || timeout.is_some())) {
+    if (exact && name.is_none())
+        || (list && (slowest.is_some() || timeout.is_some() || jobs.is_some()))
+    {
         return Err(EXPECTED.into());
     }
     let ctx = profile.unwrap_or_else(BuildContext::dev);
@@ -257,7 +284,13 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         };
         let observer: Option<&mut TestObserver<'_>> = slowest.map(|_| &mut record as _);
         let (count, failures) = driver
-            .execute_prepared_tests(prepared, name_filter.as_ref(), observer, timeout)
+            .execute_prepared_tests_with_jobs(
+                prepared,
+                name_filter.as_ref(),
+                observer,
+                timeout,
+                jobs.unwrap_or(1),
+            )
             .map_err(|e| e.render())?;
         total += count;
         failed += failures;
