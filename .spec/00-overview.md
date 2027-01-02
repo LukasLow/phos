@@ -30,7 +30,7 @@ Die dafür nötigen APIs gehören in Bibliotheken.
 | Ebene | Typische Sprachmittel |
 | --- | --- |
 | Anwendungen schreiben | Funktionen, `type … all` und `one`, `where`, `match`, Fehler und nebenläufige Aufgaben |
-| Bibliotheken entwickeln | Zusätzlich nach Bedarf Generics, `type Name contract:`, Bitmasken mit `any` und Templates mit `templ` und `@` |
+| Bibliotheken entwickeln | Zusätzlich nach Bedarf Generics, `contract Name:`, Bitmasken mit `any` und Templates mit `templ` und `@` |
 | Systemnah arbeiten | Speicherverwaltung, native Schnittstellen mit `def!rs`, `def!c` und `extern` sowie plattformspezifische Optimierungen |
 
 Jede Ebene soll sich nutzen lassen, ohne die nächste beherrschen zu müssen.

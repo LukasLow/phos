@@ -96,6 +96,13 @@ impl<'a> Parser<'a> {
     }
 
     fn expect_ident(&mut self, what: &str) -> Result<(String, Span), PhosError> {
+        if self.check(&TokenKind::Contract) {
+            return Err(PhosError::new(
+                self.file,
+                self.peek().span,
+                "`contract` ist ein reserviertes Schlüsselwort und kein Name.",
+            ));
+        }
         if self.check(&TokenKind::Fail) {
             return Err(PhosError::new(
                 self.file,
@@ -172,19 +179,7 @@ impl<'a> Parser<'a> {
 
         self.skip_newlines();
         while !self.check(&TokenKind::Eof) {
-            if self.word("contract")
-                && let TokenKind::Ident(name) = &self.peek_n(1).kind
-            {
-                return Err(PhosError::new(
-                    self.file,
-                    self.peek().span,
-                    format!("Veraltete Contract-Deklaration. Verwende `type {name} contract:`."),
-                )
-                .with_hint("Schreibe die Signaturen ohne `def` in einen `has:`-Block."));
-            }
-            if self.check(&TokenKind::Type)
-                && matches!(&self.peek_n(2).kind, TokenKind::Ident(kind) if kind == "contract")
-            {
+            if self.check(&TokenKind::Contract) {
                 self.parse_contract(&mut contracts)?;
                 self.skip_newlines();
                 continue;
@@ -293,7 +288,7 @@ impl<'a> Parser<'a> {
                     self.file,
                     self.peek().span,
                     format!(
-                        "Unerwartetes Token auf oberster Ebene: {:?} (erwartet: `import`, `from`, `comptime if`, `def`/`fn`, `struct` oder `enum`).",
+                        "Unerwartetes Token auf oberster Ebene: {:?} (erwartet: `import`, `from`, `comptime if`, `def`/`fn`, `type` oder `contract`).",
                         self.peek().kind
                     ),
                 ));

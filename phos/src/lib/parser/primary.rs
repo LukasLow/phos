@@ -131,6 +131,11 @@ impl Parser<'_> {
 
         let tok = self.peek().clone();
         match tok.kind {
+            TokenKind::Contract => Err(PhosError::new(
+                self.file,
+                tok.span,
+                "`contract` ist ein reserviertes Schlüsselwort und kein Variablenname.",
+            )),
             TokenKind::LBrace => {
                 self.bump();
                 let mut pairs = Vec::new();

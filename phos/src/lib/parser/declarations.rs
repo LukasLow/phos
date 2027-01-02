@@ -5,7 +5,7 @@ impl Parser<'_> {
         &mut self,
         contracts: &mut std::collections::BTreeMap<String, Vec<FnDecl>>,
     ) -> Result<(), PhosError> {
-        self.bump(); // type
+        self.expect(&TokenKind::Contract, "`contract`")?;
         let (name, span) = self.expect_ident("Contract-Name")?;
         if matches!(name.as_str(), "Ord" | "Clone")
             || !name.starts_with(char::is_uppercase)
@@ -17,8 +17,7 @@ impl Parser<'_> {
                 format!("Ungültiger oder bereits belegter Contract `{name}`."),
             ));
         }
-        self.bump(); // contract
-        self.expect(&TokenKind::Colon, "`:` nach `contract`")?;
+        self.expect(&TokenKind::Colon, "`:` nach dem Contract-Namen")?;
         self.skip_newlines();
         self.expect(&TokenKind::Indent, "eingerückter `has:`-Block")?;
         self.skip_newlines();
@@ -81,6 +80,16 @@ impl Parser<'_> {
     pub(super) fn parse_type_decl(&mut self) -> Result<Item, PhosError> {
         let start = self.expect(&TokenKind::Type, "`type`")?.span;
         let (name, name_span) = self.expect_ident("Typname")?;
+        if self.check(&TokenKind::Contract) {
+            return Err(PhosError::new(
+                self.file,
+                start.merge(self.peek().span),
+                format!("Veraltete Contract-Deklaration. Verwende `contract {name}:`."),
+            )
+            .with_hint(
+                "Behalte den eingerückten `has:`-Block mit seinen Methodensignaturen bei.",
+            ));
+        }
         let trimmed = name.strip_prefix('_').unwrap_or(&name);
         if !trimmed
             .chars()

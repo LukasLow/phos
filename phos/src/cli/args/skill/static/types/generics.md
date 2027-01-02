@@ -22,7 +22,7 @@ Ein zweiter Typ mit derselben Methode funktioniert ohne Registrierung.
 ## Eine Anforderung benennen
 
 ```phos
-type Printable contract:
+contract Printable:
     has:
         display(self) -> Str
 
@@ -31,6 +31,8 @@ def label[Item Printable](value Item) -> Str:
 ```
 
 Ersetze im ersten Beispiel die Funktion `label` durch diesen Block.
+`contract` ist ein reserviertes Schlüsselwort. Bei der Umstellung von
+`type Printable contract:` genügt es, die Kopfzeile zu ersetzen.
 Unter `has:` steht nur die geforderte Signatur. Den Code liefert
 `def User.display`. Ein Contract verlangt jede aufgeführte Methode, selbst wenn
 der aktuelle Funktionskörper nur eine davon verwendet. Weitere Anforderungen

@@ -28,6 +28,7 @@ pub enum TokenKind {
     Extern,
     Fn,
     Type,
+    Contract,
     Struct,
     Enum,
     Return,
