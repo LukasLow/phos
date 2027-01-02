@@ -112,7 +112,7 @@ fn wide_decimal_keeps_digits_until_type_checking() {
         panic!("expected function")
     };
     assert!(
-        matches!(&f.body[0], Stmt::Bind { value: Expr::WideInt(WideLiteral::Decimal(text), _), .. } if text == digits)
+        matches!(&f.body[0], Stmt::Bind { value: Expr::WideNumber(WideLiteral::Decimal(text), _), .. } if text == digits)
     );
     assert!(matches!(
         &f.body[1],

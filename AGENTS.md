@@ -31,6 +31,7 @@ an Go und beim Sicherheitsmodell an Rust.
   Fachdateien behalten ihre Namen. Für Phos gilt weiterhin `__init__.phos`.
 - Gib jeder Datei eine klar abgegrenzte Aufgabe und benenne sie danach.
   Vermeide Sammeldateien wie `utils.rs`.
+- Lege Entwicklerwerkzeuge, Vergleichsprogramme und Messhilfen unter `.dev/` ab, lokale Ergebnisse unter `.dev/results/`.
 - Registriere jede neue Rust-Integrationstestdatei in
   [phos/tests/suite.rs](phos/tests/suite.rs). In [phos/Cargo.toml](phos/Cargo.toml)
   ist die automatische Testsuche mit `autotests = false` deaktiviert.
@@ -45,11 +46,14 @@ an Go und beim Sicherheitsmodell an Rust.
 - Stimme jeden neuen Ordner und jede neue Datei unter `stdlib/` vor dem
   Anlegen mit Lukas ab. Kandidaten werden zunächst in `phos_libs` entwickelt.
   Prüfe die öffentliche API, Fehlerfälle, abhängige Module und beide Profile.
-  Lege Vergleichsprogramme und Messhilfen ausschließlich im jeweiligen
-  `.dev/` ab. Halte die Ergebnisse im PR fest.
+  Halte die Ergebnisse im PR fest.
 - Öffne neue PRs als Draft (`gh pr create --draft`). Wähle **Ready for review**
   (`gh pr ready`), sobald die Änderung geprüft ist und Lukas über den Merge
   entscheiden kann. Bei weiterer Arbeit setze den PR zurück auf Draft.
+- Jeder PR soll einen eigenen [Changelog-Eintrag](CONTRIBUTING.md#changelog)
+  unter `.changes/unreleased/` enthalten. Erstelle ihn im Repo-Root mit
+  `nix develop -c changie new`, beschreibe die Änderung kurz auf Englisch
+  und committe die erzeugte YAML-Datei im selben PR.
 - Merge PRs immer mit **Squash and merge** (`gh pr merge --squash`).
 - Öffne vor jedem Merge mit `code-show pr <Nummer>` den vollständigen
   PR-Diff in VS Code und warte auf das ausdrückliche Okay von Lukas.

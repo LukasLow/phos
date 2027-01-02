@@ -8,7 +8,7 @@ macro_rules! evaluate_integer {
         fn $name(e: &Expr) -> Option<Result<$ty, ()>> {
             let value = match e {
                 Expr::Int(n, _) => <$ty>::try_from(*n).ok(),
-                Expr::WideInt(
+                Expr::WideNumber(
                     WideLiteral::Checked {
                         magnitude,
                         negative,
@@ -17,10 +17,11 @@ macro_rules! evaluate_integer {
                     _,
                 ) => {
                     // Evaluate small constants only when the conversion is lossless.
-                    if magnitude[2..].iter().any(|&word| word != 0) {
+                    if magnitude.iter().skip(2).any(|&word| word != 0) {
                         return None;
                     }
-                    let value = u128::from(magnitude[0]) | (u128::from(magnitude[1]) << 64);
+                    let value = u128::from(magnitude.first().copied().unwrap_or(0))
+                        | (u128::from(magnitude.get(1).copied().unwrap_or(0)) << 64);
                     let value = i128::try_from(value).ok()?;
                     <$ty>::try_from(if *negative { -value } else { value }).ok()
                 }
@@ -94,7 +95,7 @@ macro_rules! evaluate_float {
     ($name:ident, $ty:ty) => {
         fn $name(e: &Expr) -> Option<$ty> {
             Some(match e {
-                Expr::Float(n, _) => *n as $ty,
+                Expr::Float(n, _) => n.native as $ty,
                 Expr::Unary {
                     op: UnaryOp::Neg,
                     expr,
@@ -124,7 +125,7 @@ evaluate_float!(eval_f64, f64);
 // Exact cancellation does not require narrowing a 4096-bit literal to i128.
 fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
     let (
-        Expr::WideInt(
+        Expr::WideNumber(
             WideLiteral::Checked {
                 kind: lk,
                 magnitude: l,
@@ -132,7 +133,7 @@ fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
             },
             _,
         ),
-        Expr::WideInt(
+        Expr::WideNumber(
             WideLiteral::Checked {
                 kind: rk,
                 magnitude: r,
@@ -158,10 +159,11 @@ fn wide_terms_cancel(op: BinaryOp, left: &Expr, right: &Expr) -> bool {
 pub(crate) fn zero(e: &Expr) -> bool {
     match e {
         Expr::Int(n, _) => *n == 0,
-        Expr::WideInt(WideLiteral::Checked { magnitude, .. }, _) => {
+        Expr::WideNumber(WideLiteral::Checked { magnitude, .. }, _) => {
             magnitude.iter().all(|&word| word == 0)
         }
-        Expr::Float(n, _) => *n == 0.0,
+        Expr::WideNumber(WideLiteral::Fraction { numerator, .. }, _) => numerator.is_empty(),
+        Expr::Float(n, _) => n.native == 0.0,
         Expr::Unary {
             op: UnaryOp::Neg,
             expr,

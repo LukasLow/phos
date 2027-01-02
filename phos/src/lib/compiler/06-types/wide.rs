@@ -2,17 +2,72 @@
 //! The width comes from a declaration or an operand, never from a shift count.
 use super::*;
 
+// A quotient of integer literals can be stored in a Rust const without
+// a runtime division. Keep the sign on the numerator, including for -1/-3.
+fn integer_words(expr: &Expr) -> Option<(bool, Box<[u64]>)> {
+    let (value, negative) = match expr {
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+            ..
+        } => (expr.as_ref(), true),
+        other => (other, false),
+    };
+    let digits = match value {
+        Expr::Int(n, _) => n.to_string(),
+        Expr::WideNumber(WideLiteral::Decimal(text), _) => text.clone(),
+        _ => return None,
+    };
+    match WideNumberKind::BigInt.literal(&digits, negative)? {
+        WideLiteral::Checked {
+            negative,
+            magnitude,
+            ..
+        } => Some((negative, magnitude)),
+        _ => None,
+    }
+}
+
 pub(super) fn literal(
     expr: &mut Expr,
-    kind: WideIntKind,
+    kind: WideNumberKind,
     file: &str,
-    constant: Option<(u128, bool)>,
+    constant: Option<UntypedNumber>,
 ) -> Result<bool, PhosError> {
     let span = expr.span();
-    let (digits, negative) =
-        if let Some((value, negative)) = constant.or_else(|| expr.integer_literal()) {
-            (value.to_string(), negative)
-        } else {
+    if kind == WideNumberKind::Rational
+        && let Expr::Binary {
+            op: BinaryOp::Div,
+            left,
+            right,
+            ..
+        } = expr
+        && let Some((ln, numerator)) = integer_words(left)
+        && let Some((rn, denominator)) = integer_words(right)
+    {
+        if denominator.is_empty() {
+            return Err(PhosError::new(
+                file,
+                right.span(),
+                "Division durch 0 ist nicht erlaubt.",
+            ));
+        }
+        *expr = Expr::WideNumber(
+            WideLiteral::Fraction {
+                negative: (ln ^ rn) && !numerator.is_empty(),
+                numerator,
+                denominator,
+            },
+            span,
+        );
+        return Ok(true);
+    }
+    let (digits, negative) = match constant.or_else(|| expr.number_literal()) {
+        Some(UntypedNumber::Integer(value, negative)) => (value.to_string(), negative),
+        Some(UntypedNumber::Decimal(digits, negative)) if kind == WideNumberKind::Rational => {
+            (digits, negative)
+        }
+        _ => {
             let (magnitude, negative) = match &*expr {
                 Expr::Unary {
                     op: UnaryOp::Neg,
@@ -21,11 +76,12 @@ pub(super) fn literal(
                 } => (&**expr, true),
                 other => (other, false),
             };
-            let Expr::WideInt(WideLiteral::Decimal(text), _) = magnitude else {
+            let Expr::WideNumber(WideLiteral::Decimal(text), _) = magnitude else {
                 return Ok(false);
             };
             (text.clone(), negative)
-        };
+        }
+    };
     let literal = kind.literal(&digits, negative).ok_or_else(|| {
         PhosError::new(
             file,
@@ -33,7 +89,7 @@ pub(super) fn literal(
             format!("Ganzzahl außerhalb des {}-Bereichs.", kind.name()),
         )
     })?;
-    *expr = Expr::WideInt(literal, span);
+    *expr = Expr::WideNumber(literal, span);
     Ok(true)
 }
 
@@ -52,7 +108,10 @@ pub(super) fn same_width(op: BinaryOp) -> bool {
 }
 
 impl BodyChecker<'_> {
-    fn imported_constant<'b>(&'b self, expr: &'b Expr) -> Option<(&'b ModuleTypeInfo, &'b str)> {
+    fn imported_constant<'b, 'c>(&'b self, expr: &'c Expr) -> Option<(&'b ModuleTypeInfo, &'c str)>
+    where
+        'b: 'c,
+    {
         let (module, member) = match expr {
             Expr::Ident(name, _)
                 if !self.var_types.iter().any(|scope| scope.contains_key(name)) =>
@@ -66,18 +125,57 @@ impl BodyChecker<'_> {
         Some((self.dep_infos.get(module)?, member))
     }
 
-    pub(super) fn untyped_integer(&self, expr: &Expr) -> Option<(u128, bool)> {
-        if let Expr::Ident(name, _) = expr
-            && let Some(binding) = self.var_types.iter().rev().find_map(|s| s.get(name))
-        {
-            return binding.untyped_integer;
-        }
-        let (info, member) = self.imported_constant(expr)?;
-        info.untyped_integers.get(member).copied()
+    fn local_constant(&self, expr: &Expr) -> Option<&LocalBinding> {
+        let Expr::Ident(name, _) = expr else {
+            return None;
+        };
+        self.var_types.iter().rev().find_map(|s| s.get(name))
     }
 
-    pub(super) fn wide_kind(&self, expr: &Expr) -> Option<WideIntKind> {
-        WideIntKind::from_type(&self.infer_expr_type(expr)?)
+    pub(super) fn untyped_number(&self, expr: &Expr) -> Option<UntypedNumber> {
+        if let Some(binding) = self.local_constant(expr) {
+            return binding.untyped_number.clone();
+        }
+        let (info, member) = self.imported_constant(expr)?;
+        info.untyped_numbers.get(member).cloned()
+    }
+
+    pub(super) fn rational_constant(&self, expr: &Expr) -> Option<&WideLiteral> {
+        if let Some(binding) = self.local_constant(expr) {
+            return binding.rational.as_ref();
+        }
+        let (info, member) = self.imported_constant(expr)?;
+        info.rational_constants.get(member)
+    }
+
+    pub(super) fn check_zero_divisor(&self, expr: &Expr) -> Result<(), PhosError> {
+        let mut value = expr;
+        while let Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+            ..
+        } = value
+        {
+            value = inner;
+        }
+        if matches!(constant_fraction::evaluate(expr, |term| self.rational_constant(term)),
+            Some(WideLiteral::Fraction { numerator, .. }) if numerator.is_empty())
+            || self.local_constant(value).is_some_and(|b| b.known_zero)
+            || self
+                .imported_constant(value)
+                .is_some_and(|(info, name)| info.zero_constants.contains(name))
+        {
+            return Err(PhosError::new(
+                self.hl_file,
+                expr.span(),
+                "Division durch 0 ist nicht erlaubt.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn wide_kind(&self, expr: &Expr) -> Option<WideNumberKind> {
+        WideNumberKind::from_type(&self.infer_expr_type(expr)?)
     }
 
     pub(super) fn check_binary(
@@ -88,22 +186,39 @@ impl BodyChecker<'_> {
         expected: Option<&TypeExpr>,
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
-        if matches!(op, BinaryOp::Div | BinaryOp::FloorDiv | BinaryOp::Rem)
-            && self
-                .imported_constant(right)
-                .is_some_and(|(info, name)| info.zero_constants.contains(name))
-        {
-            return Err(PhosError::new(
-                self.hl_file,
-                right.span(),
-                "Division durch 0 ist nicht erlaubt.",
-            ));
-        }
         let shift = matches!(op, BinaryOp::Shl | BinaryOp::Shr);
         let compare = matches!(
             op,
             BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
         );
+        if (same_width(op) || shift || compare || op == BinaryOp::Div)
+            && (expected.and_then(WideNumberKind::from_type) == Some(WideNumberKind::Rational)
+                || self.wide_kind(left) == Some(WideNumberKind::Rational)
+                || self.wide_kind(right) == Some(WideNumberKind::Rational))
+        {
+            if !compare
+                && !matches!(
+                    op,
+                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div
+                )
+            {
+                return Err(PhosError::new(
+                    self.hl_file,
+                    left.span(),
+                    "Dieser Operator ist für Rational nicht definiert.",
+                ));
+            }
+            let ty = WideNumberKind::Rational.ty(left.span());
+            self.check_expected(left, Some(&ty), facts)?;
+            self.check_expected(right, Some(&ty), facts)?;
+            if op == BinaryOp::Div {
+                self.check_zero_divisor(right)?;
+            }
+            return Ok(());
+        }
+        if matches!(op, BinaryOp::Div | BinaryOp::FloorDiv | BinaryOp::Rem) {
+            self.check_zero_divisor(right)?;
+        }
         if !same_width(op) && !shift && !compare {
             self.check_expr(left, facts)?;
             self.check_expr(right, facts)?;
@@ -121,7 +236,7 @@ impl BodyChecker<'_> {
         let hint = if compare {
             None
         } else {
-            expected.and_then(WideIntKind::from_type)
+            expected.and_then(WideNumberKind::from_type)
         };
         let hint = hint.or_else(|| if shift { None } else { self.wide_kind(right) });
         self.check_expected(left, hint.map(|k| k.ty(left.span())).as_ref(), facts)?;
@@ -135,13 +250,13 @@ impl BodyChecker<'_> {
                 ));
             }
             if let Some(kind) = kind {
-                let literal = matches!(right, Expr::Int(..) | Expr::WideInt(..))
+                let literal = matches!(right, Expr::Int(..) | Expr::WideNumber(..))
                     || matches!(right, Expr::Unary { op: UnaryOp::Neg, expr, .. }
-                        if matches!(**expr, Expr::Int(..) | Expr::WideInt(..)));
+                        if matches!(**expr, Expr::Int(..) | Expr::WideNumber(..)));
                 if literal
                     && !right
                         .wide_shift_literal_distance()
-                        .is_some_and(|count| count < kind.width())
+                        .is_some_and(|count| kind.accepts_shift(count))
                 {
                     return Err(PhosError::new(
                         self.hl_file,

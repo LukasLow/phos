@@ -189,7 +189,7 @@ impl Parser<'_> {
             }
             TokenKind::WideDecimal(digits) => {
                 self.bump();
-                Ok(Expr::WideInt(WideLiteral::Decimal(digits), tok.span))
+                Ok(Expr::WideNumber(WideLiteral::Decimal(digits), tok.span))
             }
             TokenKind::Int(v) => {
                 self.bump();

@@ -1,5 +1,8 @@
 //! ABI used by generated Rust. This crate has no dependency on Phos modules.
 pub mod prelude {
+    pub use crate::bigint::BigInt;
+    pub use crate::rational::Rational;
+    use crate::integer_words;
     use std::{
         collections::{BTreeMap, HashMap},
         fmt::{self, Debug},
@@ -94,49 +97,18 @@ pub mod prelude {
         }
 
         fn checked_add(&self, other: &Self) -> Option<Self> {
-            let mut result = [0_u64; N];
-            let mut carry = 0_u128;
-            for (i, limb) in result.iter_mut().enumerate() {
-                let sum = u128::from(self.0[i]) + u128::from(other.0[i]) + carry;
-                *limb = sum as u64;
-                carry = sum >> 64;
-            }
-            (carry == 0).then_some(Self(result))
+            let mut result = self.0;
+            (integer_words::add(&mut result, &other.0) == 0).then_some(Self(result))
         }
 
         fn checked_sub(&self, other: &Self) -> Option<Self> {
-            let mut result = [0_u64; N];
-            let mut borrow = false;
-            for (i, limb) in result.iter_mut().enumerate() {
-                let (difference, first) = self.0[i].overflowing_sub(other.0[i]);
-                let (difference, second) = difference.overflowing_sub(u64::from(borrow));
-                *limb = difference;
-                borrow = first || second;
-            }
-            (!borrow).then_some(Self(result))
+            let mut result = self.0;
+            (!integer_words::subtract(&mut result, &other.0)).then_some(Self(result))
         }
 
         fn checked_mul(&self, other: &Self) -> Option<Self> {
             let mut result = [0_u64; N];
-            for (i, &left) in self.0.iter().enumerate() {
-                if left == 0 { continue; }
-                let remaining = N - i;
-                // All magnitude terms are nonnegative. Any nonzero
-                // omitted term contributes above the representable limbs.
-                if other.0[remaining..].iter().any(|&limb| limb != 0) {
-                    return None;
-                }
-                let mut carry = 0_u128;
-                for (j, &right) in other.0[..remaining].iter().enumerate() {
-                    let k = i + j;
-                    // product + prior limb + carry <= u128::MAX.
-                    let sum = u128::from(left) * u128::from(right) + u128::from(result[k]) + carry;
-                    result[k] = sum as u64;
-                    carry = sum >> 64;
-                }
-                if carry != 0 { return None; }
-            }
-            Some(Self(result))
+            integer_words::multiply(&mut result, &self.0, &other.0).then_some(Self(result))
         }
 
         fn div_rem(&self, divisor: &Self) -> Option<(Self, Self)> {
@@ -168,13 +140,7 @@ pub mod prelude {
         // representation or a wrapping arithmetic rule for source values.
         fn twos_complement_bits(&self) -> Self {
             let mut result = self.0;
-            let mut carry = true;
-            for limb in &mut result {
-                let (value, overflow) = (!*limb).overflowing_add(u64::from(carry));
-                *limb = value;
-                carry = overflow;
-            }
-            // The final carry is discarded only for this modular bit pattern.
+            integer_words::complement(&mut result);
             Self(result)
         }
 
@@ -218,21 +184,8 @@ pub mod prelude {
         }
 
         fn decimal(&self) -> String {
-            let mut limbs = self.0;
-            let mut reversed = Vec::new();
-            while limbs.iter().any(|&limb| limb != 0) {
-                let mut remainder = 0_u128;
-                for limb in limbs.iter_mut().rev() {
-                    let value = (remainder << 64) | u128::from(*limb);
-                    *limb = (value / 10) as u64;
-                    remainder = value % 10;
-                }
-                reversed.push(char::from(b'0' + remainder as u8));
-            }
-            if reversed.is_empty() {
-                return "0".into();
-            }
-            reversed.into_iter().rev().collect()
+            let mut words = self.0;
+            integer_words::decimal(&mut words)
         }
     }
 

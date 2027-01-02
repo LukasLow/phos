@@ -105,7 +105,15 @@ impl Parser<'_> {
         } else if number.contains('.') {
             number
                 .parse()
-                .map(|n| Expr::Float(n, span))
+                .map(|native| {
+                    Expr::Float(
+                        crate::ast::FloatLiteral {
+                            native,
+                            digits: number,
+                        },
+                        span,
+                    )
+                })
                 .map_err(|_| PhosError::new(self.file, span, "Ungültige Zahl."))
         } else {
             number
