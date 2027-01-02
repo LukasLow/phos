@@ -181,6 +181,7 @@ impl Parser<'_> {
                         file: self.file,
                         current_foreign: None,
                         in_test: self.in_test,
+                        returns: self.returns,
                         dotted_paths: Vec::new(),
                     };
                     parts.push(parser.parse_expr()?);
@@ -192,7 +193,7 @@ impl Parser<'_> {
             }
             TokenKind::WideDecimal(digits) => {
                 self.bump();
-                Ok(Expr::WideInt(WideLiteral::Decimal(digits), tok.span))
+                Ok(Expr::WideNumber(WideLiteral::Decimal(digits), tok.span))
             }
             TokenKind::Int(v) => {
                 self.bump();

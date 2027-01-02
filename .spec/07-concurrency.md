@@ -48,12 +48,12 @@ Nach dem Block darf die Funktion weiterarbeiten. Spätestens vor ihrer Rückkehr
 ## Fehler und Abbruch
 
 ```phos
-def read_value(ok Bool) -> Result[Int, Str]:
+def read_value(ok Bool) -> Int || Str:
     if not ok:
-        return Err("fehlt")
+        fail "fehlt"
     return 42
 
-def read_pair() -> Result[Int, Str]:
+def read_pair() -> Int || Str:
     wait:
         first := read_value(true)?
         second := read_value(false)?

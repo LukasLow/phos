@@ -70,19 +70,13 @@ impl Parser<'_> {
             }
             self.bump(); // consume `||`
             if self.check(&TokenKind::Match) {
-                let mspan = self.bump().span;
-                if self.check(&TokenKind::Colon) {
-                    return Err(PhosError::new(
-                        self.file,
-                        mspan.merge(self.peek().span),
-                        "`|| match:` benötigt einen Fehlernamen (z. B. `|| match err:`).",
-                    )
-                    .with_hint(
-                        "`match:` ohne Namen ist für Bedingungen reserviert; benenne den Fehler explizit.",
-                    ));
-                }
-                let (err_name, _) = self.expect_ident("Fehlername nach `|| match`")?;
-                self.expect(&TokenKind::Colon, "`:` nach Fehlername in `|| match`")?;
+                self.bump();
+                let err_name = if self.check(&TokenKind::Colon) {
+                    None
+                } else {
+                    Some(self.expect_ident("Fehlername nach `|| match`")?.0)
+                };
+                self.expect(&TokenKind::Colon, "`:` nach `|| match` oder Fehlername")?;
                 self.expect(&TokenKind::Newline, "Zeilenumbruch nach `:`")?;
                 self.expect(
                     &TokenKind::Indent,

@@ -6,6 +6,11 @@ use crate::span::{PhosError, Span};
 
 pub use crate::types::*;
 
+#[path = "constant_float.rs"]
+mod constant_float;
+#[path = "constant_fraction.rs"]
+mod constant_fraction;
+
 #[path = "wide.rs"]
 mod wide;
 
@@ -426,13 +431,18 @@ pub fn check_module(
     checker.push_scope();
     for item in &mut prog.items {
         if let Item::Const(c) = item
-            && let Some(kind) = c.ty.as_ref().and_then(WideIntKind::from_type)
+            && let Some(kind) = c.ty.as_ref().and_then(WideNumberKind::from_type)
         {
-            if !wide::literal(&mut c.value, kind, hl_file, None)? {
+            let constant = checker.untyped_number(&c.value);
+            if !wide::literal(&mut c.value, kind, hl_file, constant)? {
                 return Err(PhosError::new(
                     hl_file,
                     c.value.span(),
-                    "Breite Modulkonstanten benötigen ein Dezimalliteral.",
+                    if kind == WideNumberKind::Rational {
+                        "Rational-Konstanten benötigen ein Dezimalliteral oder einen Bruch aus zwei Ganzzahlliteralen."
+                    } else {
+                        "Breite Modulkonstanten benötigen ein Dezimalliteral."
+                    },
                 ));
             }
             // Numeric constant propagation must see the checked value, too.
@@ -463,6 +473,7 @@ fn sanitize_ident(s: &str) -> String {
 pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
     match name {
         "isize" => Some("Isize"),
+        "rational" => Some("Rational"),
         "bigint" => Some("BigInt"),
         "int" => Some("Int"),
         "float" => Some("Float"),
@@ -492,6 +503,12 @@ pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
         "usize" => Some("Usize"),
         "f32" => Some("F32"),
         "f64" => Some("F64"),
+        "f128" => Some("F128"),
+        "f256" => Some("F256"),
+        "f512" => Some("F512"),
+        "f1024" => Some("F1024"),
+        "f2048" => Some("F2048"),
+        "f4096" => Some("F4096"),
         "list" => Some("List"),
         "map" => Some("Map"),
         _ => None,
@@ -526,7 +543,7 @@ pub fn is_builtin_copy_type_name(name: &str) -> bool {
 pub fn is_builtin_float_type_name(name: &str) -> bool {
     matches!(
         lowercase_builtin_suggestion(name).unwrap_or(name),
-        "Float" | "F32" | "F64"
+        "Float" | "F32" | "F64" | "F128" | "F256" | "F512" | "F1024" | "F2048" | "F4096"
     )
 }
 
@@ -1221,7 +1238,9 @@ enum IfBranchType {
 
 struct LocalBinding {
     ty: TypeExpr,
-    untyped_integer: Option<(u128, bool)>,
+    untyped_number: Option<UntypedNumber>,
+    known_zero: bool,
+    fractional: Option<WideLiteral>,
 }
 
 struct BodyChecker<'a> {
@@ -1295,19 +1314,28 @@ impl<'a> BodyChecker<'a> {
                 name.to_string(),
                 LocalBinding {
                     ty: t,
-                    untyped_integer: None,
+                    untyped_number: None,
+                    known_zero: false,
+                    fractional: None,
                 },
             );
         }
     }
 
     fn bind_value(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
+        let fixed = crate::checker::is_const_name(name);
+        let fractional = if fixed {
+            self.fractional_value(value)
+        } else {
+            None
+        };
         self.bind_var(name, ty.cloned().or_else(|| self.infer_expr_type(value)));
-        if ty.is_none()
-            && crate::checker::is_const_name(name)
-            && let Some(binding) = self.var_types.last_mut().and_then(|s| s.get_mut(name))
-        {
-            binding.untyped_integer = value.integer_literal();
+        if fixed && let Some(binding) = self.var_types.last_mut().and_then(|s| s.get_mut(name)) {
+            if ty.is_none() {
+                binding.untyped_number = value.number_literal();
+            }
+            binding.known_zero = crate::data_types_check::zero(value);
+            binding.fractional = fractional;
         }
     }
 
@@ -1502,7 +1530,11 @@ impl<'a> BodyChecker<'a> {
             } => {
                 self.check_writable_projection(target)?;
                 let ty = self.infer_expr_type(target);
-                if *op == CompoundOp::Div && ty.as_ref().and_then(WideIntKind::from_type).is_some()
+                if *op == CompoundOp::Div
+                    && ty
+                        .as_ref()
+                        .and_then(WideNumberKind::from_type)
+                        .is_some_and(|kind| !kind.fractional())
                 {
                     return Err(PhosError::new(
                         self.hl_file,
@@ -1511,6 +1543,9 @@ impl<'a> BodyChecker<'a> {
                     ));
                 }
                 self.check_expected(value, ty.as_ref(), facts)?;
+                if *op == CompoundOp::Div {
+                    self.check_zero_divisor(value)?;
+                }
                 self.check_expr(target, facts)?;
                 if let Expr::Ident(name, _) = target {
                     if let Some(ConstVal::Flags(cid, bits)) = self.eval_const(value, facts) {
@@ -1527,12 +1562,19 @@ impl<'a> BodyChecker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, wrapped, .. } => {
                 if let Some(v) = value {
                     if let Some(ret_ty) = self.current_ret.clone() {
-                        let expected = unwrap_result_ok_type(&ret_ty);
-                        self.rewrite_prefix_free_variant(v, expected);
-                        self.check_expected(v, Some(expected), facts)?;
+                        // A legacy return may construct a success variant named Ok or Err.
+                        // Synthetic wrappers on split exits always belong to Result itself.
+                        if !*wrapped
+                            && let Some((ok, _)) = crate::errors_opt::is_result_type(&ret_ty)
+                        {
+                            self.rewrite_prefix_free_variant(v, ok);
+                        }
+                        let (payload, expected) = return_payload(v, &ret_ty, self.hl_file)?;
+                        self.rewrite_prefix_free_variant(payload, expected);
+                        self.check_expected(payload, Some(expected), facts)?;
                     } else {
                         self.check_expr(v, facts)?;
                     }
@@ -1711,8 +1753,24 @@ impl<'a> BodyChecker<'a> {
         expected: Option<&TypeExpr>,
         facts: &mut FactEnv,
     ) -> Result<(), PhosError> {
-        if let Some(kind) = expected.and_then(WideIntKind::from_type) {
-            if wide::literal(expr, kind, self.hl_file, self.untyped_integer(expr))? {
+        // The backend wraps a plain value in Some. Give its literals the
+        // payload context here, without treating optional operands as numbers.
+        let expected = if let Some(inner) = expected.and_then(crate::errors_opt::is_optional_type)
+            && WideNumberKind::from_type(inner).is_some()
+            && !crate::errors_opt::is_none_literal(expr)
+        {
+            if crate::errors_opt::is_explicit_some(expr)
+                && let Expr::Call { args, .. } = expr
+                && let [arg] = args.as_mut_slice()
+            {
+                return self.check_expected(&mut arg.value, Some(inner), facts);
+            }
+            Some(inner)
+        } else {
+            expected
+        };
+        if let Some(kind) = expected.and_then(WideNumberKind::from_type) {
+            if wide::literal(expr, kind, self.hl_file, self.untyped_number(expr))? {
                 return Ok(());
             }
             if !matches!(
@@ -1721,7 +1779,7 @@ impl<'a> BodyChecker<'a> {
             ) && let Some(TypeExpr::Named { path, .. }) = self.infer_expr_type(expr)
                 && let [name] = path.as_slice()
                 && name != kind.name()
-                && (WideIntKind::from_name(name).is_some()
+                && (WideNumberKind::from_name(name).is_some()
                     || crate::data_types_check::number(name).is_some()
                     || matches!(name.as_str(), "Bool" | "Str"))
             {
@@ -1733,16 +1791,16 @@ impl<'a> BodyChecker<'a> {
             }
         }
         match expr {
-            Expr::WideInt(WideLiteral::Decimal(span_digits), span) => Err(PhosError::new(
+            Expr::WideNumber(WideLiteral::Decimal(span_digits), span) => Err(PhosError::new(
                 self.hl_file,
                 *span,
                 format!(
-                    "Ganzzahl mit {} Stellen benötigt einen Typ I256/U256 bis I4096/U4096 oder BigInt.",
+                    "Ganzzahl mit {} Stellen benötigt einen Typ I256/U256 bis I4096/U4096, BigInt oder Rational.",
                     span_digits.len()
                 ),
             )),
             Expr::Int(_, _)
-            | Expr::WideInt(WideLiteral::Checked { .. }, _)
+            | Expr::WideNumber(WideLiteral::Checked { .. } | WideLiteral::Fraction { .. }, _)
             | Expr::Float(_, _)
             | Expr::Str(_, _)
             | Expr::Bool(_, _)
@@ -1796,7 +1854,9 @@ impl<'a> BodyChecker<'a> {
                 for arm in arms {
                     let mut arm_facts = facts.clone();
                     self.push_scope();
-                    self.bind_var(err_name, err_ty.clone());
+                    if let Some(err_name) = err_name {
+                        self.bind_var(err_name, err_ty.clone());
+                    }
                     self.qualify_pattern(&mut arm.pattern, err_ty.as_ref());
                     self.bind_pattern_vars(&arm.pattern, err_ty.as_ref(), true);
                     self.check_match_body(&mut arm.body, &mut arm_facts, &mut mutated, expected)?;
@@ -1865,7 +1925,8 @@ impl<'a> BodyChecker<'a> {
             } => self.check_binary(*op, left, right, expected, facts),
             Expr::OrElse { expr, fallback, .. } => {
                 self.check_expr(expr, facts)?;
-                self.check_expected(fallback, expected, facts)
+                let payload = self.fallback_type(expr);
+                self.check_expected(fallback, payload.as_ref().or(expected), facts)
             }
             Expr::Match {
                 scrutinee, arms, ..
@@ -2471,7 +2532,7 @@ impl<'a> BodyChecker<'a> {
         }
         match expr {
             Expr::Int(v, _) => Some(ConstVal::Int(i64::try_from(*v).ok()?)),
-            Expr::Float(v, _) => Some(ConstVal::Float(*v)),
+            Expr::Float(v, _) => Some(ConstVal::Float(v.native)),
             Expr::Str(s, _) => Some(ConstVal::Str(s.clone())),
             Expr::Bool(b, _) => Some(ConstVal::Bool(*b)),
             Expr::Ident(n, _) => env.get(n).cloned(),
@@ -2721,7 +2782,7 @@ impl<'a> BodyChecker<'a> {
         }
         let sp = expr.span();
         match expr {
-            Expr::WideInt(literal, span) => literal.ty(*span),
+            Expr::WideNumber(literal, span) => literal.ty(*span),
             Expr::Int(_, _) => Some(TypeExpr::Named {
                 path: vec!["Int".to_string()],
                 args: vec![],
@@ -2924,19 +2985,26 @@ impl<'a> BodyChecker<'a> {
                     args: vec![],
                     span: sp,
                 }),
-                BinaryOp::Div => Some(TypeExpr::Named {
-                    path: vec!["Float".to_string()],
-                    args: vec![],
-                    span: sp,
-                }),
+                BinaryOp::Div => self
+                    .wide_kind(left)
+                    .or_else(|| self.wide_kind(right))
+                    .filter(|k| k.fractional())
+                    .map(|kind| kind.ty(sp))
+                    .or_else(|| {
+                        Some(TypeExpr::Named {
+                            path: vec!["Float".to_string()],
+                            args: vec![],
+                            span: sp,
+                        })
+                    }),
                 _ => {
                     let lhs = self.infer_expr_type(left);
                     // A generic call can need the operand width before its argument
                     // has been checked and the left literal has acquired a type.
                     if wide::same_width(*op)
-                        && lhs.as_ref().and_then(WideIntKind::from_type).is_none()
+                        && lhs.as_ref().and_then(WideNumberKind::from_type).is_none()
                         && let Some(rhs) = self.infer_expr_type(right)
-                        && WideIntKind::from_type(&rhs).is_some()
+                        && WideNumberKind::from_type(&rhs).is_some()
                     {
                         return Some(rhs);
                     }
@@ -2944,8 +3012,7 @@ impl<'a> BodyChecker<'a> {
                 }
             },
             Expr::OrElse { expr, fallback, .. } => self
-                .infer_expr_type(expr)
-                .and_then(|t| crate::errors_opt::is_optional_type(&t).cloned())
+                .fallback_type(expr)
                 .or_else(|| self.infer_expr_type(fallback)),
             Expr::If {
                 branches,
@@ -2954,6 +3021,13 @@ impl<'a> BodyChecker<'a> {
             } => self.infer_if_expr_type(branches, else_body, sp),
             _ => None,
         }
+    }
+
+    fn fallback_type(&self, expr: &Expr) -> Option<TypeExpr> {
+        let ty = self.infer_expr_type(expr)?;
+        crate::errors_opt::is_optional_type(&ty)
+            .or_else(|| crate::errors_opt::is_result_type(&ty).map(|(ok, _)| ok))
+            .cloned()
     }
 
     fn free_function_signature(&self, callee: &Expr) -> Option<&FnSigInfo> {
@@ -3489,15 +3563,32 @@ impl<'a> BodyChecker<'a> {
     }
 }
 
-fn unwrap_result_ok_type(ty: &TypeExpr) -> &TypeExpr {
-    if let TypeExpr::Named { path, args, .. } = ty
-        && path.len() == 1
-        && path[0] == "Result"
-        && !args.is_empty()
-    {
-        return &args[0];
-    }
-    ty
+fn return_payload<'a, 'b>(
+    value: &'a mut Expr,
+    ret: &'b TypeExpr,
+    file: &str,
+) -> Result<(&'a mut Expr, &'b TypeExpr), PhosError> {
+    let Some((ok, err)) = crate::errors_opt::is_result_type(ret) else {
+        return Ok((value, ret));
+    };
+    let expected = if crate::errors_opt::is_explicit_err(value) {
+        err
+    } else if crate::errors_opt::is_explicit_ok(value) {
+        ok
+    } else {
+        return Ok((value, ok));
+    };
+    let Expr::Call { args, span, .. } = value else {
+        unreachable!()
+    };
+    let [arg] = args.as_mut_slice() else {
+        return Err(PhosError::new(
+            file,
+            *span,
+            "Ok und Err erwarten genau einen Wert.",
+        ));
+    };
+    Ok((&mut arg.value, expected))
 }
 
 fn value_ident(expr: &Expr) -> Option<&str> {

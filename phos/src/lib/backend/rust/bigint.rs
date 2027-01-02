@@ -1,5 +1,6 @@
 use crate::{
     integer_words as words,
+    unsigned::{compare, trim},
     prelude::{Integer, PhosShow, fail},
 };
 use std::{borrow::Cow, cmp::Ordering, fmt};
@@ -12,17 +13,6 @@ pub struct BigInt {
     magnitude: Cow<'static, [u64]>,
 }
 
-fn trim(words: &mut Vec<u64>) {
-    while words.last() == Some(&0) {
-        words.pop();
-    }
-}
-
-fn compare(a: &[u64], b: &[u64]) -> Ordering {
-    a.len()
-        .cmp(&b.len())
-        .then_with(|| a.iter().rev().cmp(b.iter().rev()))
-}
 
 impl BigInt {
     pub const fn from_words(negative: bool, words: &'static [u64]) -> Self {
@@ -33,11 +23,32 @@ impl BigInt {
         }
     }
 
-    fn new(negative: bool, mut words: Vec<u64>) -> Self {
+    pub(crate) fn new(negative: bool, mut words: Vec<u64>) -> Self {
         trim(&mut words);
         Self {
             negative: negative && !words.is_empty(),
             magnitude: Cow::Owned(words),
+        }
+    }
+
+    pub(crate) fn from_magnitude(negative: bool, value: u128) -> Self {
+        Self::new(negative, vec![value as u64, (value >> 64) as u64])
+    }
+    pub(crate) fn is_negative(&self) -> bool {
+        self.negative
+    }
+    pub(crate) fn is_zero(&self) -> bool {
+        self.magnitude.is_empty()
+    }
+    pub(crate) fn word_count(&self) -> usize {
+        self.magnitude.len()
+    }
+    pub(crate) fn small_magnitude(&self) -> Option<u128> {
+        match self.magnitude.as_ref() {
+            [] => Some(0),
+            [word] => Some(u128::from(*word)),
+            [lo, hi] => Some((u128::from(*hi) << 64) | u128::from(*lo)),
+            _ => None,
         }
     }
 
@@ -106,45 +117,13 @@ impl BigInt {
         Self::new(self.negative ^ rhs.negative, out)
     }
 
-    fn div_rem(&self, rhs: &Self) -> (Self, Self) {
+    pub(crate) fn div_rem(&self, rhs: &Self) -> (Self, Self) {
         let divisor = rhs.magnitude.as_ref();
         if divisor.is_empty() {
             fail("Division durch 0");
         }
         let sign = self.negative ^ rhs.negative;
-        if let [word] = divisor {
-            let mut quotient = self.magnitude.to_vec();
-            let rem = words::divide_word(&mut quotient, *word);
-            return (
-                Self::new(sign, quotient),
-                Self::new(self.negative, vec![rem]),
-            );
-        }
-        if compare(&self.magnitude, divisor).is_lt() {
-            return (Self::from_words(false, &[]), self.clone());
-        }
-        // Append one bit at a time. The previous remainder was smaller
-        // than the divisor, so a single subtraction restores the invariant.
-        let mut quotient = vec![0; self.magnitude.len()];
-        let mut rem = Vec::<u64>::with_capacity(divisor.len() + 1);
-        for (i, &word) in self.magnitude.iter().enumerate().rev() {
-            for bit in (0..64).rev() {
-                let mut carry = (word >> bit) & 1;
-                for part in &mut rem {
-                    let next = *part >> 63;
-                    *part = (*part << 1) | carry;
-                    carry = next;
-                }
-                if carry != 0 {
-                    rem.push(carry);
-                }
-                if !compare(&rem, divisor).is_lt() {
-                    words::subtract(&mut rem, divisor);
-                    trim(&mut rem);
-                    quotient[i] |= 1 << bit;
-                }
-            }
-        }
+        let (quotient, rem) = crate::unsigned::div_rem(&self.magnitude, divisor);
         (Self::new(sign, quotient), Self::new(self.negative, rem))
     }
 

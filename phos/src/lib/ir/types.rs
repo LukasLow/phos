@@ -51,8 +51,9 @@ pub struct ModuleTypeInfo {
     pub mod_name: String,
     pub const_types: HashMap<String, TypeExpr>,
     pub zero_constants: HashSet<String>,
-    /// Magnitude and sign of integer constants that have no declared type.
-    pub untyped_integers: HashMap<String, (u128, bool)>,
+    pub fractional_constants: HashMap<String, WideLiteral>,
+    /// Numeric literals without a declared type, including their original decimal digits.
+    pub untyped_numbers: HashMap<String, UntypedNumber>,
     pub defined_types: HashMap<String, TypeKindInfo>,
     pub copy_types: HashSet<String>,
     /// Local symbol alias -> `(source_module, symbol_name)` from `from ... import ...`

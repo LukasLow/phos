@@ -489,8 +489,8 @@ fn canonical_stmt(s: &Stmt) -> String {
             canonical_expr(target),
             canonical_expr(value)
         ),
-        Stmt::Return { value, .. } => format!(
-            "ret({})",
+        Stmt::Return { value, wrapped, .. } => format!(
+            "ret({wrapped},{})",
             value.as_ref().map(canonical_expr).unwrap_or_default()
         ),
         Stmt::Break { .. } => "break".to_string(),
@@ -617,8 +617,8 @@ fn canonical_expr(e: &Expr) -> String {
             format!("object({},{})", canonical_expr(head), canonical_stmts(body))
         }
         Expr::Int(v, _) => v.to_string(),
-        Expr::WideInt(value, _) => format!("wide({value:?})"),
-        Expr::Float(v, _) => format!("{v:?}"),
+        Expr::WideNumber(value, _) => format!("wide({value:?})"),
+        Expr::Float(v, _) => format!("float({})", v.digits),
         Expr::Str(s, _) => format!("{s:?}"),
         Expr::Bool(b, _) => b.to_string(),
         Expr::Ident(n, _) => n.clone(),
@@ -677,8 +677,9 @@ fn canonical_expr(e: &Expr) -> String {
         } => {
             let a: Vec<String> = arms.iter().map(canonical_arm).collect();
             format!(
-                "({} || match {err_name}: {})",
+                "({} || match {}: {})",
                 canonical_expr(expr),
+                err_name.as_deref().unwrap_or_default(),
                 a.join("|")
             )
         }

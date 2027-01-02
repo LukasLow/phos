@@ -44,6 +44,29 @@ Wert an einen Namen. `print` schreibt eine Zeile auf die Konsole.
   Varianten behalten den Punkt, etwa `user.name`, `names.len()` und
   `Color.Red`. Für Unterordner ist `__init__.phos` der Moduleinstieg.
 
+## Erfolg und Fehler zurückgeben
+
+```phos
+def checked(count Int) -> Int || Str:
+    if count < 0:
+        fail "negative"
+    return count
+
+def main():
+    value := checked(-1) || match:
+        "negative": 0
+        _: 1
+    print(value)
+```
+
+Links von `||` steht der Typ für `return`, rechts der Typ für `fail`.
+`fail` ist wie `return` als Schlüsselwort reserviert.
+Mehrere Ursachen bündelst du in einem `one`-Typ mit `from`. Am Aufruf
+reicht `checked(count)?` einen Fehler weiter. `checked(count) || 0` setzt
+einen Ersatzwert ein. Mit `|| match failure:` kannst du den Fehler im
+Arm als `failure` verwenden. Bei `|| match:` entfällt diese Bindung.
+Die bisherige Signatur `-> Result[Int, Str]` mit `return Err(...)` bleibt gültig.
+
 ## Lokale Ereignisse
 
 Ein eigener nicht-generischer Typ der gleichen Quelldatei ist das Thema.

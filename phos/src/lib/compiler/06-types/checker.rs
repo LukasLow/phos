@@ -305,9 +305,17 @@ impl<'a> Checker<'a> {
                     } => expr.as_ref(),
                     other => other,
                 };
-                if !matches!(magnitude, Expr::WideInt(..))
-                    || c.ty.as_ref().and_then(WideIntKind::from_type).is_none()
-                {
+                let kind = c.ty.as_ref().and_then(WideNumberKind::from_type);
+                let wide_literal = matches!(magnitude, Expr::WideNumber(..)) && kind.is_some();
+                let ratio = kind == Some(WideNumberKind::Rational)
+                    && matches!(
+                        &c.value,
+                        Expr::Binary {
+                            op: BinaryOp::Div,
+                            ..
+                        }
+                    );
+                if !wide_literal && !ratio {
                     self.check_const_expr(&c.value, &c.name)?;
                 }
                 self.module_consts.insert(c.name.clone());
@@ -567,10 +575,10 @@ impl<'a> Checker<'a> {
 
     fn check_const_expr(&mut self, expr: &Expr, const_name: &str) -> Result<(), PhosError> {
         match expr {
-            Expr::WideInt(_, span) => Err(PhosError::new(
+            Expr::WideNumber(_, span) => Err(PhosError::new(
                 self.file,
                 *span,
-                "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096 oder BigInt.",
+                "Breite Modulkonstanten benötigen einen Typ I256/U256 bis I4096/U4096, BigInt oder Rational.",
             )),
             Expr::Int(_, _) | Expr::Float(_, _) | Expr::Str(_, _) | Expr::Bool(_, _) => Ok(()),
             Expr::Quantity { unit, span, .. } => self.check_unit_path(unit.as_deref(), *span),
@@ -1295,7 +1303,9 @@ impl<'a> Checker<'a> {
             } => {
                 self.check_expr(expr)?;
                 self.push_scope();
-                self.bind_implicit(err_name, *span);
+                if let Some(err_name) = err_name {
+                    self.bind_implicit(err_name, *span);
+                }
                 for arm in arms {
                     self.check_match_arm(arm, false)?;
                 }
@@ -1392,7 +1402,7 @@ impl<'a> Checker<'a> {
                 self.pop_scope();
                 Ok(())
             }
-            Expr::WideInt(..) => Ok(()),
+            Expr::WideNumber(..) => Ok(()),
             Expr::ForeignBlock { inputs, ret, .. } => {
                 if let Some(ty) = ret {
                     self.check_type_modules(ty)?;

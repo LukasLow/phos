@@ -8,6 +8,11 @@ pub(super) fn collect(add: &mut impl FnMut(Hit)) {
             "BigInt",
             "Ganze Zahl mit Vorzeichen und dynamischer Bitbreite. Division mit //, Rest mit %.",
         ),
+        (
+            "type",
+            "Rational",
+            "Exakter Bruch aus zwei BigInt-Werten. Division mit /, Dezimalliterale ohne Rundung.",
+        ),
         ("type", "Int", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
         ("type", "I32", "Vorzeichenbehaftete Ganzzahl mit 32 Bit."),
         ("type", "I64", "Vorzeichenbehaftete Ganzzahl mit 64 Bit."),
@@ -43,6 +48,36 @@ pub(super) fn collect(add: &mut impl FnMut(Hit)) {
             "type",
             "I4096",
             "Vorzeichenbehaftete Ganzzahl mit 4096 Bit.",
+        ),
+        (
+            "type",
+            "F128",
+            "Binäre Gleitkommazahl mit 128 Bit und 113 Bit Genauigkeit.",
+        ),
+        (
+            "type",
+            "F256",
+            "Binäre Gleitkommazahl mit 256 Bit und 237 Bit Genauigkeit.",
+        ),
+        (
+            "type",
+            "F512",
+            "Binäre Gleitkommazahl mit 512 Bit und 489 Bit Genauigkeit.",
+        ),
+        (
+            "type",
+            "F1024",
+            "Binäre Gleitkommazahl mit 1024 Bit und 997 Bit Genauigkeit.",
+        ),
+        (
+            "type",
+            "F2048",
+            "Binäre Gleitkommazahl mit 2048 Bit und 2017 Bit Genauigkeit.",
+        ),
+        (
+            "type",
+            "F4096",
+            "Binäre Gleitkommazahl mit 4096 Bit und 4061 Bit Genauigkeit.",
         ),
         ("type", "U4096", "Vorzeichenlose Ganzzahl mit 4096 Bit."),
         ("type", "F32", "Gleitkommazahl mit 32 Bit."),

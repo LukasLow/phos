@@ -55,7 +55,7 @@ impl Parser<'_> {
                 MatchBody::Expr(self.parse_if_expr()?)
             } else if matches!(
                 self.peek().kind,
-                TokenKind::Return | TokenKind::Break | TokenKind::Continue
+                TokenKind::Return | TokenKind::Fail | TokenKind::Break | TokenKind::Continue
             ) {
                 let stmt = self.parse_stmt()?;
                 MatchBody::Block(vec![stmt])

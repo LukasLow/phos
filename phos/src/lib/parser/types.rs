@@ -104,6 +104,37 @@ impl Parser<'_> {
         Ok((path, end, first_dot))
     }
 
+    // Both spellings share one ABI, including in callback and method signatures.
+    pub(super) fn parse_return_type(&mut self) -> Result<(TypeExpr, ReturnStyle), PhosError> {
+        let success = self.parse_type()?;
+        if !self.eat(&TokenKind::PipePipe) {
+            return Ok((success, ReturnStyle::Plain));
+        }
+        let failure = self.parse_type()?;
+        if matches!(self.peek().kind, TokenKind::PipePipe | TokenKind::BitOr) {
+            return Err(PhosError::new(
+                self.file,
+                self.peek().span,
+                "Nach `||` ist genau ein Fehlertyp erlaubt.",
+            )
+            .with_hint("Verbinde mehrere Ursachen in einem `one`-Typ mit `from`."));
+        }
+        let style = if crate::errors_opt::is_result_type(&success).is_some() {
+            ReturnStyle::SplitWithResultValue
+        } else {
+            ReturnStyle::Split
+        };
+        let span = success.span().merge(failure.span());
+        Ok((
+            TypeExpr::Named {
+                path: vec!["Result".into()],
+                args: vec![success, failure],
+                span,
+            },
+            style,
+        ))
+    }
+
     pub(super) fn parse_type(&mut self) -> Result<TypeExpr, PhosError> {
         if self.check(&TokenKind::BitAnd) {
             return Err(PhosError::new(
@@ -124,7 +155,7 @@ impl Parser<'_> {
             }
             let mut end = self.expect(&TokenKind::RParen, "`)`")?.span;
             let ret = if self.eat(&TokenKind::Arrow) {
-                let r = self.parse_type()?;
+                let (r, _) = self.parse_return_type()?;
                 end = r.span();
                 Some(Box::new(r))
             } else {

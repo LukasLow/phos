@@ -340,11 +340,18 @@ impl ModuleApi {
                         api.const_str_values.insert(c.name.clone(), s);
                     }
                     if c.ty.is_none()
-                        && let Some(literal) = c.value.integer_literal()
+                        && let Some(literal) = c.value.number_literal()
                     {
                         api.type_info
-                            .untyped_integers
+                            .untyped_numbers
                             .insert(c.name.clone(), literal);
+                    }
+                    if let Expr::WideNumber(literal, _) = &c.value
+                        && WideNumberKind::from_type(&ty).is_some_and(WideNumberKind::fractional)
+                    {
+                        api.type_info
+                            .fractional_constants
+                            .insert(c.name.clone(), literal.clone());
                     }
                     if crate::data_types_check::zero(&c.value) {
                         api.type_info.zero_constants.insert(c.name.clone());
@@ -587,10 +594,15 @@ impl ModuleApi {
         if src.type_info.zero_constants.contains(symbol) {
             self.type_info.zero_constants.insert(local.to_owned());
         }
-        if let Some(literal) = src.type_info.untyped_integers.get(symbol) {
+        if let Some(literal) = src.type_info.fractional_constants.get(symbol) {
             self.type_info
-                .untyped_integers
-                .insert(local.to_owned(), *literal);
+                .fractional_constants
+                .insert(local.to_owned(), literal.clone());
+        }
+        if let Some(literal) = src.type_info.untyped_numbers.get(symbol) {
+            self.type_info
+                .untyped_numbers
+                .insert(local.to_owned(), literal.clone());
         }
         if let Some(ty) = src.type_info.const_types.get(symbol) {
             self.type_info

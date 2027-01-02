@@ -308,7 +308,7 @@
         },
         {
           "name": "keyword.control.flow.phos",
-          "match": "\\b(if|elseif|elif|else|for|in|while|match|return|break|continue|start|wait|as|where|comptime|extern|base)\\b"
+          "match": "\\b(if|elseif|elif|else|for|in|while|match|return|fail|break|continue|start|wait|as|where|comptime|extern|base)\\b"
         },
         {
           "name": "keyword.control.import.phos",
@@ -332,7 +332,7 @@
       "patterns": [
         {
           "name": "support.type.phos",
-          "match": "\\b([IU](?:8|16|32|64|128|256|512|1024|2048|4096)|F32|F64|Int|BigInt|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
+          "match": "\\b([IU](?:8|16|32|64|128|256|512|1024|2048|4096)|F(?:32|64|128|256|512|1024|2048|4096)|Int|BigInt|Rational|Usize|Char|Float|Str|Bool|List|Map|AnyErr|Result)\\b"
         },
         {
           "name": "support.function.builtin.phos",

@@ -1,0 +1,3 @@
+kind: Added
+body: Support typed success and failure exits with `-> T || E`, `return` and the new reserved keyword `fail`, plus unnamed error matching with `|| match:`.
+time: 2027-01-02T13:47:54.599681+01:00
