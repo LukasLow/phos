@@ -12,6 +12,12 @@ pub struct CallArg {
 pub enum WideNumberKind {
     BigInt,
     Rational,
+    F128,
+    F256,
+    F512,
+    F1024,
+    F2048,
+    F4096,
     I256,
     U256,
     I512,
@@ -29,6 +35,12 @@ impl WideNumberKind {
 
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
+            "F128" => Some(Self::F128),
+            "F256" => Some(Self::F256),
+            "F512" => Some(Self::F512),
+            "F1024" => Some(Self::F1024),
+            "F2048" => Some(Self::F2048),
+            "F4096" => Some(Self::F4096),
             "Rational" => Some(Self::Rational),
             "BigInt" => Some(Self::BigInt),
             "I256" => Some(Self::I256),
@@ -47,6 +59,12 @@ impl WideNumberKind {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::F128 => "F128",
+            Self::F256 => "F256",
+            Self::F512 => "F512",
+            Self::F1024 => "F1024",
+            Self::F2048 => "F2048",
+            Self::F4096 => "F4096",
             Self::Rational => "Rational",
             Self::BigInt => "BigInt",
             Self::I256 => "I256",
@@ -62,9 +80,32 @@ impl WideNumberKind {
         }
     }
 
+    pub(crate) fn float_words(self) -> Option<usize> {
+        match self {
+            Self::F128 => Some(2),
+            Self::F256 => Some(4),
+            Self::F512 => Some(8),
+            Self::F1024 => Some(16),
+            Self::F2048 => Some(32),
+            Self::F4096 => Some(64),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn fractional(self) -> bool {
+        self == Self::Rational || self.float_words().is_some()
+    }
+
     fn fixed_limbs(self) -> Option<usize> {
         Some(match self {
-            Self::BigInt | Self::Rational => return None,
+            Self::F128
+            | Self::F256
+            | Self::F512
+            | Self::F1024
+            | Self::F2048
+            | Self::F4096
+            | Self::BigInt
+            | Self::Rational => return None,
             Self::I256 | Self::U256 => 4,
             Self::I512 | Self::U512 => 8,
             Self::I1024 | Self::U1024 => 16,
@@ -81,16 +122,11 @@ impl WideNumberKind {
     }
 
     pub(crate) fn signed(self) -> bool {
-        matches!(
-            self,
-            Self::Rational
-                | Self::BigInt
-                | Self::I256
-                | Self::I512
-                | Self::I1024
-                | Self::I2048
-                | Self::I4096
-        )
+        self.fractional()
+            || matches!(
+                self,
+                Self::BigInt | Self::I256 | Self::I512 | Self::I1024 | Self::I2048 | Self::I4096
+            )
     }
 
     pub(crate) fn from_type(ty: &TypeExpr) -> Option<Self> {
@@ -113,7 +149,7 @@ impl WideNumberKind {
     }
 
     pub(crate) fn literal(self, digits: &str, negative: bool) -> Option<WideLiteral> {
-        if self == Self::Rational {
+        if self.fractional() {
             let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
             let fraction = fraction.trim_end_matches('0');
             let numerator = format!("{whole}{fraction}");
@@ -123,10 +159,20 @@ impl WideNumberKind {
                 _ => None,
             };
             let numerator = words(&numerator)?;
+            let denominator = words(&divisor)?;
+            if let Some(size) = self.float_words() {
+                let magnitude =
+                    crate::binary_format::Format::new(size).pack(&numerator, &denominator, 0)?;
+                return Some(WideLiteral::Checked {
+                    kind: self,
+                    negative: negative && magnitude.iter().any(|&w| w != 0),
+                    magnitude: magnitude.into(),
+                });
+            }
             return Some(WideLiteral::Fraction {
                 negative: negative && !numerator.is_empty(),
                 numerator,
-                denominator: words(&divisor)?,
+                denominator,
             });
         }
         if digits.is_empty()
@@ -295,7 +341,7 @@ pub enum Expr {
     },
     OrMatch {
         expr: Box<Expr>,
-        err_name: String,
+        err_name: Option<String>,
         arms: Vec<MatchArm>,
         span: Span,
     },

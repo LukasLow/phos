@@ -408,6 +408,7 @@ pub fn lex(source: &str, file: &str) -> Result<Vec<Token>, PhosError> {
                     "struct" => TokenKind::Struct,
                     "enum" => TokenKind::Enum,
                     "return" => TokenKind::Return,
+                    "fail" => TokenKind::Fail,
                     "comptime" => TokenKind::Comptime,
                     "if" => TokenKind::If,
                     "elseif" => TokenKind::ElseIf,

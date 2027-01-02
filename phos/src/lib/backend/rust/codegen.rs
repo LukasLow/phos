@@ -255,6 +255,7 @@ pub fn generate_with_context(
         empty_structs: HashSet::new(),
         field_names: HashMap::new(),
         enums: HashSet::new(),
+        converting_errors: HashSet::new(),
         copy_summaries: HashMap::new(),
         equality: HashMap::new(),
         requirements: Default::default(),
@@ -342,6 +343,7 @@ struct Codegen {
     empty_structs: HashSet<String>,
     field_names: HashMap<String, Vec<String>>,
     enums: HashSet<String>,
+    converting_errors: HashSet<String>,
     requirements: crate::requirements::Functions,
     fn_params: HashMap<String, Vec<ParamPass>>,
     fn_param_types: HashMap<String, Vec<Option<TypeExpr>>>,
@@ -457,6 +459,7 @@ impl Codegen {
         own.type_info.copy_types = own.copy_types.clone();
         self.structs = own.structs;
         self.enums = own.enums;
+        self.converting_errors = own.enum_from_errors.into_keys().collect();
         self.copy_summaries = own.copy_summaries;
         self.equality = own.equality;
         self.any_types = own.any_types;
@@ -2214,7 +2217,14 @@ impl Codegen {
                         Some(t) => format!("let {name}: {} = ", self.lower_type(t)),
                         None => format!("let {name} = "),
                     };
-                    self.emit_or_match_stmt(expr, err_name, arms, *om_span, &prefix, ";");
+                    self.emit_or_match_stmt(
+                        expr,
+                        err_name.as_deref(),
+                        arms,
+                        *om_span,
+                        &prefix,
+                        ";",
+                    );
                     self.declare_binding(name, inferred, value, VarMode::Owned);
                     if rhs_borrowed {
                         self.mark_borrowed(name);
@@ -2330,7 +2340,7 @@ impl Codegen {
                     .infer_expr_type(target)
                     .as_ref()
                     .and_then(WideNumberKind::from_type)
-                    && (*op != CompoundOp::Div || kind == WideNumberKind::Rational)
+                    && (*op != CompoundOp::Div || kind.fractional())
                 {
                     let method = match op {
                         CompoundOp::Add => "add_checked",
@@ -2388,7 +2398,7 @@ impl Codegen {
  "{{ let __hl_rhs = {rhs}; let __hl_slot = &mut {lhs}; *__hl_slot = {prelude}::{operation}(*__hl_slot, __hl_rhs); }}"
  ));
             }
-            Stmt::Return { value, span } => match value {
+            Stmt::Return { value, span, .. } => match value {
                 Some(Expr::OrMatch {
                     expr,
                     err_name,
@@ -2398,7 +2408,7 @@ impl Codegen {
                     let inferred = self.infer_expr_type(value.as_ref().unwrap());
                     self.emit_or_match_stmt(
                         expr,
-                        err_name,
+                        err_name.as_deref(),
                         arms,
                         *om_span,
                         "let __phos_or_match = ",
@@ -2632,7 +2642,7 @@ impl Codegen {
                     span: om_span,
                 } = expr
                 {
-                    self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", ";");
+                    self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", ";");
                     return;
                 }
                 if let Expr::OrElse {
@@ -2673,6 +2683,22 @@ impl Codegen {
             format!("{prefix}{raw}")
         } else {
             format!("{prefix}*({raw})")
+        }
+    }
+
+    // Only Phos error aggregations opt into From. Rust also provides unrelated
+    // conversions such as bool -> i64, which must not change a failure payload.
+    fn converts_errors(&self, ty: &TypeExpr) -> bool {
+        let TypeExpr::Named { path, .. } = ty else {
+            return false;
+        };
+        match path.as_slice() {
+            [name] => name == "AnyErr" || self.converting_errors.contains(name),
+            [module, name] => self
+                .external_apis
+                .get(module)
+                .is_some_and(|api| api.enum_from_errors.contains_key(name)),
+            _ => false,
         }
     }
 
@@ -2720,13 +2746,19 @@ impl Codegen {
             return;
         }
 
-        if let Some((ok_ty, _err_ty)) = is_result_type(&r.ty) {
+        if let Some((ok_ty, err_ty)) = is_result_type(&r.ty) {
             if is_explicit_err(v)
                 && let Expr::Call { args, .. } = v
                 && let Some(arg) = args.first()
             {
-                let inner = self.lower_expr(&arg.value);
-                self.emit_line(span, &format!("return Err(({inner}).into());"));
+                let inner = if is_none_type(err_ty) && is_none_literal(&arg.value) {
+                    "()".to_owned()
+                } else if self.converts_errors(err_ty) {
+                    format!("({}).into()", self.lower_expr(&arg.value))
+                } else {
+                    self.lower_expr_for_expected(&arg.value, Some(err_ty))
+                };
+                self.emit_line(span, &format!("return Err({inner});"));
                 return;
             }
             if is_explicit_ok(v)
@@ -2785,7 +2817,7 @@ impl Codegen {
     fn emit_or_match_stmt(
         &mut self,
         expr: &Expr,
-        err_name: &str,
+        err_name: Option<&str>,
         arms: &[MatchArm],
         span: Span,
         prefix: &str,
@@ -2798,16 +2830,15 @@ impl Codegen {
         self.emit_line(span, &format!("{prefix}match {e} {{"));
         self.indent += 1;
         self.emit_line(span, "Ok(__phos_ok) => __phos_ok,");
-        self.emit_line(span, &format!("Err({err_name}) => match {err_name} {{"));
-        self.indent += 1;
+        if let Some(name) = err_name {
+            self.emit_line(span, &format!("Err({name}) => match {name} {{"));
+            self.indent += 1;
+        }
         for arm in arms {
-            let (pat, _) =
-                self.lower_pattern_for_mode(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
+            self.push_scope();
+            let pat = self.error_pattern(&arm.pattern, err_name, err_ty.as_ref());
             match &arm.body {
                 MatchBody::Expr(arm_expr) => {
-                    self.push_scope();
-                    self.declare(err_name, err_ty.clone(), VarMode::Owned);
-                    self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
                     let val = self.lower_expr(arm_expr);
                     self.pop_scope();
                     self.emit_line(arm.span, &format!("{pat} => {val},"));
@@ -2815,9 +2846,6 @@ impl Codegen {
                 MatchBody::Block(stmts) => {
                     self.emit_line(arm.span, &format!("{pat} => {{"));
                     self.indent += 1;
-                    self.push_scope();
-                    self.declare(err_name, err_ty.clone(), VarMode::Owned);
-                    self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
                     self.emit_block_as_expr_stmts(stmts);
                     self.pop_scope();
                     self.indent -= 1;
@@ -2825,8 +2853,10 @@ impl Codegen {
                 }
             }
         }
-        self.indent -= 1;
-        self.emit_line(span, "}");
+        if err_name.is_some() {
+            self.indent -= 1;
+            self.emit_line(span, "}");
+        }
         self.indent -= 1;
         self.emit_line(span, &format!("}}{suffix}"));
     }
@@ -2848,7 +2878,7 @@ impl Codegen {
                     span: om_span,
                 } = expr
                 {
-                    self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", "");
+                    self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", "");
                 } else {
                     let e = self.lower_expr(expr);
                     self.emit_line(*span, &e);
@@ -3379,7 +3409,7 @@ impl Codegen {
                         span: om_span,
                     } = expr
                     {
-                        self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", "");
+                        self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", "");
                     } else {
                         let e = self.lower_match_arm_expr(expr, result_mode);
                         self.emit_line(*span, &e);
@@ -3677,16 +3707,46 @@ impl Codegen {
             prefix.into()
         }
     }
+    fn error_pattern(
+        &mut self,
+        pattern: &Pattern,
+        name: Option<&str>,
+        ty: Option<&TypeExpr>,
+    ) -> String {
+        // Anonymous arms match Err(pattern) directly, without shadowing a user variable.
+        let (pat, _) = self.lower_pattern(pattern, ty, MatchMode::Take, name.is_none());
+        if let Some(name) = name {
+            self.declare(name, ty.cloned(), VarMode::Owned);
+        }
+        self.declare_pattern_bindings(pattern, ty, MatchMode::Take);
+        pat
+    }
+
     fn lower_pattern_for_mode(
         &self,
         pat: &Pattern,
         scrut_ty: Option<&TypeExpr>,
         mode: MatchMode,
     ) -> (String, Vec<(String, bool)>) {
+        self.lower_pattern(pat, scrut_ty, mode, false)
+    }
+
+    fn lower_pattern(
+        &self,
+        pat: &Pattern,
+        scrut_ty: Option<&TypeExpr>,
+        mode: MatchMode,
+        wrap_error: bool,
+    ) -> (String, Vec<(String, bool)>) {
         let mut guards = Vec::new();
         let mut copy_derefs = Vec::new();
         let pat_str =
             self.lower_pattern_inner(pat, scrut_ty, true, mode, &mut guards, &mut copy_derefs);
+        let pat_str = if wrap_error {
+            format!("Err({pat_str})")
+        } else {
+            pat_str
+        };
         if guards.is_empty() {
             (pat_str, copy_derefs)
         } else {
@@ -4007,7 +4067,7 @@ impl Codegen {
                         BinaryOp::Add => Some("add_checked"),
                         BinaryOp::Sub => Some("sub_checked"),
                         BinaryOp::Mul => Some("mul_checked"),
-                        BinaryOp::Div if kind == WideNumberKind::Rational => Some("divide_checked"),
+                        BinaryOp::Div if kind.fractional() => Some("divide_checked"),
                         BinaryOp::FloorDiv => Some("quotient_checked"),
                         BinaryOp::Rem => Some("remainder_checked"),
                         BinaryOp::BitAnd => Some("bit_and"),
@@ -4178,11 +4238,9 @@ impl Codegen {
                 let e = self.lower_expr(expr);
                 let mut parts = Vec::new();
                 for arm in arms {
-                    let (pat, _) =
-                        self.lower_pattern_for_mode(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
                     self.push_scope();
-                    self.declare(err_name, err_ty.clone(), VarMode::Owned);
-                    self.declare_pattern_bindings(&arm.pattern, err_ty.as_ref(), MatchMode::Take);
+                    let pat =
+                        self.error_pattern(&arm.pattern, err_name.as_deref(), err_ty.as_ref());
                     let rhs = match &arm.body {
                         MatchBody::Expr(ex) => self.lower_expr(ex),
                         MatchBody::Block(stmts) => self.lower_inline_block_expr(stmts),
@@ -4190,10 +4248,11 @@ impl Codegen {
                     self.pop_scope();
                     parts.push(format!("{pat} => {rhs}"));
                 }
-                format!(
-                    "match {e} {{ Ok(__phos_ok) => __phos_ok, Err({err_name}) => match {err_name} {{ {} }} }}",
-                    parts.join(", ")
-                )
+                let mut cases = parts.join(", ");
+                if let Some(name) = err_name {
+                    cases = format!("Err({name}) => match {name} {{ {cases} }}");
+                }
+                format!("match {e} {{ Ok(__phos_ok) => __phos_ok, {cases} }}")
             }
             Expr::Try { expr: inner, .. } => {
                 let inner_ty = self.infer_expr_type(inner);
@@ -4205,6 +4264,19 @@ impl Codegen {
                         return format!("(*(({e}).as_ref()?))");
                     }
                     return format!("(({e}).as_ref()?)");
+                }
+                // Rust's ? also invokes From. Constrain ordinary error payloads
+                // before propagating so they obey the same rules as direct fail.
+                if let Some((_, error)) = self
+                    .current_fn_ret
+                    .as_ref()
+                    .and_then(|ret| is_result_type(&ret.ty))
+                    && !self.converts_errors(error)
+                {
+                    let ty = self.lower_type(error);
+                    return format!(
+                        "({{ let __phos_result: Result<_, {ty}> = {e}; __phos_result }})?"
+                    );
                 }
                 format!("({e})?")
             }
@@ -4481,7 +4553,7 @@ impl Codegen {
                         span: om_span,
                     } = expr
                     {
-                        self.emit_or_match_stmt(inner, err_name, arms, *om_span, "", "");
+                        self.emit_or_match_stmt(inner, err_name.as_deref(), arms, *om_span, "", "");
                     } else if borrow_read {
                         let e = self.lower_branch_as_ref(expr);
                         self.emit_line(*span, &e);

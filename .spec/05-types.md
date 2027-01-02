@@ -85,9 +85,9 @@ type Interval all:
     end Int
     where begin <= end
 
-def parse_percent(raw Int) -> Result[Percent, Str]:
+def parse_percent(raw Int) -> Percent || Str:
     if raw < 0 or raw > 100:
-        return Err("außerhalb des Bereichs")
+        fail "außerhalb des Bereichs"
     return Percent(raw)
 
 def main():

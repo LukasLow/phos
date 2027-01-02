@@ -9,7 +9,7 @@
 | Ganze Zahlen mit dynamischer Bitbreite | `BigInt` |
 | Exakte Brüche | `Rational` |
 | Plattformabhängige Größe | `Usize` |
-| Gleitkommazahlen | `F32`, `F64` |
+| Gleitkommazahlen | `F32`, `F64`, `F128`, `F256`, `F512`, `F1024`, `F2048`, `F4096` |
 
 `Int` steht für `I64`, `Float` für `F64`. Ein nicht typisiertes Zahlenliteral in einer festen Bindung lässt sich in verschiedenen Zieltypen verwenden, solange der Wert hineinpasst. Ein bereits typisiertes Ganzzahlargument lässt sich erweitern, wenn der gesamte Quellbereich in den Zieltyp passt. So passt `U16` in `I32`. Ein kleines Exemplar von `I64` genügt dafür nicht. Die Erweiterung gilt weder für eine veränderbare Ausleihe noch automatisch für jedes Element eines Containers.
 
@@ -29,7 +29,7 @@ def main():
 
 Ein bekannter Nullteiler bei `/`, `//` oder `%` ist ein Übersetzungsfehler. Auch `-0.0` zählt als null. Erkennbare ganzzahlige Überläufe in konstanten Ausdrücken mit feststehendem Typ meldet der Compiler frühzeitig. Dazu gehören die Division und der Rest des kleinsten vorzeichenbehafteten Wertes mit `-1`. Laufzeitprüfungen für dynamische Operationen gelten in Dev und Prod.
 
-Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. Ein erkennbar ungültiges ganzzahliges Abstandsliteral wird bei eindeutig bekannter nativer Bitbreite bereits beim Prüfen des Funktionskörpers abgelehnt, auch bei unbenutzten Funktionen. Explizite Bindungen, Zuweisungen an explizit typisierte lokale Namen und direkte skalare Rückgabewerte können den Typ eines Zahlenausdrucks vorgeben; aus Feldzuweisungen im Objektblock wird die Bitbreite nicht abgeleitet. Auch ein sicher als freie nichtgenerische Phos-Funktion im selben Modul aufgelöster Aufruf gibt für einen positional übergebenen Literalausdruck die explizite native Bitbreite seines nicht mit einem Attachment versehenen Parameters vor. Aufrufe über Funktionswerte, Module, Methoden und implizite Objekt-Empfänger liefern hier keinen zusätzlichen Typkontext. Die Rückgabebreite eines Funktionsaufrufs wird dabei nicht als Bitbreite seines später verschobenen Ergebnisses angenommen. Ist der Typ oder die Auswertung des Abstands nicht vollständig bekannt, bleibt die Laufzeitprüfung aktiv. Explizit typisierte lokale List-/Map-Literale, direkt positional übergebene List-/Map-Literale an eindeutig aufgelöste freie nichtgenerische lokale Phos-Funktionen mit explizitem Parameter ohne Attachment und direkt zurückgegebene List-/Map-Literale in gewöhnlichen freien nichtgenerischen Funktionen mit besessenem Rückgabetyp geben die native Bitbreite passender Literal-Elemente, Schlüssel und Werte vor, auch bei direkt geschachtelten passenden Literalformen. Eine direkte Zuweisung an einen zuvor explizit typisierten, veränderlichen lokalen List-/Map-Wert mit passendem eigenem Literal als Initialisierung erhält denselben Literal-Kontext; Parameter, geliehene oder aufrufbasierte Initialisierung und Projektionsziele erhalten ihn nicht. Eine gewöhnliche explizit mit einem nativen skalaren Optionaltyp (etwa `U8?`) annotierte lokale Bindung eines reinen ganzzahligen Literalausdrucks erhält beim impliziten Verpacken in `Some` die Bitbreite des enthaltenen Werts. Explizite Konstruktoraufrufe und Optional-Zuweisungen, -Rückgaben oder -Argumente erhalten hier keinen zusätzlichen Kontext. Es wird keine Bitbreite aus undurchsichtigen Ausdrücken, Aliasnamen, generischen oder geliehenen Rückgaben, anderen Wrappern oder geschachtelten Rückgabe-Anweisungen abgeleitet. Der Abstand bestimmt nicht den Typ des verschobenen Wertes. `||` ist für [Ersatzwerte](03-errors.md) reserviert.
+Bitweise Operationen verwenden `&`, `|`, `^`, `<<` und `>>`. Eine Verschiebung verlangt einen Abstand von null bis zur Bitbreite minus eins. Ein erkennbar ungültiges ganzzahliges Abstandsliteral wird bei eindeutig bekannter nativer Bitbreite bereits beim Prüfen des Funktionskörpers abgelehnt, auch bei unbenutzten Funktionen. Explizite Bindungen, Zuweisungen an explizit typisierte lokale Namen und direkte skalare Rückgabewerte können den Typ eines Zahlenausdrucks vorgeben; aus Feldzuweisungen im Objektblock wird die Bitbreite nicht abgeleitet. Auch ein sicher als freie nichtgenerische Phos-Funktion im selben Modul aufgelöster Aufruf gibt für einen positional übergebenen Literalausdruck die explizite native Bitbreite seines nicht mit einem Attachment versehenen Parameters vor. Aufrufe über Funktionswerte, Module, Methoden und implizite Objekt-Empfänger liefern hier keinen zusätzlichen Typkontext. Die Rückgabebreite eines Funktionsaufrufs wird dabei nicht als Bitbreite seines später verschobenen Ergebnisses angenommen. Ist der Typ oder die Auswertung des Abstands nicht vollständig bekannt, bleibt die Laufzeitprüfung aktiv. Explizit typisierte lokale List-/Map-Literale, direkt positional übergebene List-/Map-Literale an eindeutig aufgelöste freie nichtgenerische lokale Phos-Funktionen mit explizitem Parameter ohne Attachment und direkt zurückgegebene List-/Map-Literale in gewöhnlichen freien nichtgenerischen Funktionen mit besessenem Rückgabetyp geben die native Bitbreite passender Literal-Elemente, Schlüssel und Werte vor, auch bei direkt geschachtelten passenden Literalformen. Eine direkte Zuweisung an einen zuvor explizit typisierten, veränderlichen lokalen List-/Map-Wert mit passendem eigenem Literal als Initialisierung erhält denselben Literal-Kontext; Parameter, geliehene oder aufrufbasierte Initialisierung und Projektionsziele erhalten ihn nicht. Eine gewöhnliche explizit mit einem nativen skalaren Optionaltyp (etwa `U8?`) annotierte lokale Bindung eines reinen ganzzahligen Literalausdrucks erhält beim impliziten Verpacken in `Some` die Bitbreite des enthaltenen Werts. Explizite Konstruktoraufrufe und Optional-Zuweisungen, -Rückgaben oder -Argumente erhalten hier keinen zusätzlichen Kontext. Es wird keine Bitbreite aus undurchsichtigen Ausdrücken, Aliasnamen, generischen oder geliehenen Rückgaben, anderen Wrappern oder geschachtelten Rückgabe-Anweisungen abgeleitet. Der Abstand bestimmt nicht den Typ des verschobenen Wertes. `||` trennt im Funktionskopf Erfolgs- und Fehlertyp. Am Aufruf leitet es einen [Ersatzwert oder eine Fehlerbehandlung](03-errors.md) ein.
 
 ### Breite Ganzzahlen mit fester Bitbreite
 
@@ -68,6 +68,42 @@ Ein Shift verwendet einen ganzzahligen Abstand bis einschließlich `U128` oder
 `I128` sowie `Usize`. Ungültige literale Abstände meldet der Compiler, dynamische
 prüft die Laufzeit. Links herausgeschobene Bits entfallen. Rechts rückt bei
 negativen Zahlen das Vorzeichen nach.
+
+### Breite binäre Gleitkommazahlen
+
+Ab `F128` bezeichnet die Breite den gesamten Wert einschließlich
+Vorzeichen und Exponent. Die Feldgrößen folgen IEEE 754-2019, Tabelle 3.5.
+
+| Typ | Exponentenbits | Signifikante Bits bei normalen Werten |
+|---|---:|---:|
+| F128 | 15 | 113 |
+| F256 | 19 | 237 |
+| F512 | 23 | 489 |
+| F1024 | 27 | 997 |
+| F2048 | 31 | 2017 |
+| F4096 | 35 | 4061 |
+
+```phos
+def main():
+    before F256 := 9007199254740992.25
+    after F256 := 9007199254740993.25
+    print(after - before)
+```
+
+Die Ausgabe ist `1`. Ziffern aus dem Quelltext werden direkt auf das
+Zielformat gerundet. Bei `+`, `-`, `*` und `/` wird jeder Schritt auf den
+nächsten darstellbaren Wert gerundet, bei Gleichstand zur geraden letzten
+Binärstelle. Ein typisierter Operand bestimmt die Breite für untypisierte
+Literale. Bereits typisierte Operanden müssen dieselbe Breite haben.
+Vergleiche, Negation, Ausleihen und `!copy` sind unterstützt. Eine
+Modulkonstante benötigt ein typisiertes Zahlenliteral.
+
+Die breiten Typen enthalten endliche Werte einschließlich subnormaler
+Zahlen und einer gemeinsamen Null. Überlauf und Division durch null sind
+Fehler. Es gibt weder Unendlichkeiten noch NaN. Die Ausgabe zeigt den
+gespeicherten Wert exakt. Übersteigt der Betrag des binären Exponenten
+der ganzzahligen Mantisse 16384, erscheint der Wert als Mantisse mal
+Zweierpotenz. Für exakte Dezimalbrüche eignet sich `Rational`.
 
 ### BigInt
 

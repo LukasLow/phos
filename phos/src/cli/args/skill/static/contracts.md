@@ -81,7 +81,7 @@ UTF-8-Ausgabe des Tests, ohne sie zu löschen.
   Parameter pro Zeile, etwa `items List[Item]!mut`.
 - `output None` steht für eine Funktion ohne Rückgabewert.
 - `errors None` lässt den Ausgabetyp unverändert. `output Int` und
-  `errors Str` verlangen zusammen `-> Result[Int, Str]`.
+  `errors Str` verlangen zusammen `-> Int || Str` oder `-> Result[Int, Str]`.
 
 Eine aktive `api def` braucht genau eine lokale Definition. Phos prüft
 Parameternamen, Reihenfolge, Typen, Generics und Ownership. Das gilt auch

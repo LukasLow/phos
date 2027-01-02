@@ -114,7 +114,7 @@ def main():
 }
 
 #[test]
-fn rejects_pipe_pipe_inside_compound_expressions_and_unnamed_or_match() {
+fn rejects_pipe_pipe_inside_compound_expressions_and_other_nested_uses() {
     let e_mid = expect_compile_err(
         "mid_expr_or",
         r#"
@@ -139,23 +139,227 @@ def main():
 "#,
     );
     assert!(e_arg.contains("||"), "got:\n{e_arg}");
+}
 
-    let e_unnamed = expect_compile_err(
-        "unnamed_or_match",
-        r#"
-type IoErr one:
-    NotFound
+#[test]
+fn split_returns_use_declared_failure_type() {
+    let source = r#"
+def unsigned() -> Int || U64:
+    fail 1
 
-def load() -> Result[Str, IoErr]:
-    return Err(IoErr.NotFound)
+def large() -> Int || Int:
+    fail 3000000000
+
+def empty() -> Int || None:
+    fail None
+
+def negative() -> Int || Int:
+    fail -7
 
 def main():
-    coord_x := load() || match:
-        IoErr.NotFound: "leer"
-    print(coord_x)
-"#,
-    );
-    assert!(e_unnamed.contains("Fehlernamen"), "got:\n{e_unnamed}");
+    first := unsigned() || match:
+        1: 11
+        _: 0
+    second := large() || match reason:
+        _: reason
+    third := empty() || 33
+    fourth := negative() || match reason:
+        _: reason
+    print(first, second, third, fourth)
+"#;
+    let (ok, out, err) = run_hl("error_types", source, false);
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "11 3000000000 33 -7");
+    let wrong = source.replace("fail 3000000000", "fail true");
+    let err = expect_compile_err("no_bool_into_int", &wrong);
+    assert!(err.contains("bool") || err.contains("Bool"), "{err}");
+    let indirect = source.replace("def large() -> Int || Int:\n    fail 3000000000",
+        "def flag() -> Int || Bool:\n    fail true\n\ndef large() -> Int || Int:\n    return flag()?");
+    let err = expect_compile_err("no_bool_into_int_propagation", &indirect);
+    assert!(err.contains("bool") || err.contains("Bool"), "{err}");
+}
+
+#[test]
+fn split_returns_reserve_fail_like_return() {
+    for source in [
+        "def main():\n    fail := 1\n",
+        "def read(fail Int) -> Int:\n    return fail\n",
+        "def fail() -> Int:\n    return 1\n",
+        "def main():\n    value := read() || match fail:\n        _: fail - 1\n",
+    ] {
+        let err = expect_compile_err("reserved_fail", source);
+        assert!(
+            err.contains("`fail` ist ein reserviertes Schlüsselwort"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn split_returns_keep_legacy_result_variant_resolution() {
+    let source = r#"
+type Value one:
+    Err(code Int)
+    Ok(code Int)
+    Other
+
+def legacy(ok Bool) -> Result[Value, Int]:
+    if ok:
+        return Ok(5)
+    return Err(4)
+
+def current() -> Value || Int:
+    fail 6
+
+def main():
+    first := legacy(false) || Value.Other
+    second := legacy(true) || Value.Other
+    third := current() || Value.Other
+    print(first, second, third)
+"#;
+    let (ok, out, err) = run_hl("legacy_variants", source, false);
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "Err(4) Ok(5) Other");
+}
+
+#[test]
+fn split_returns_and_error_patterns() {
+    let source = r#"
+type ReadError one:
+    Missing
+    Invalid
+
+type AppError one:
+    Other
+    from ReadError
+
+def read(count Int) -> Int || ReadError:
+    if count == 0:
+        fail Missing
+    if count < 0:
+        fail ReadError.Invalid
+    return count
+
+def load(count Int) -> Int || AppError:
+    return read(count)?
+
+def convert() -> Int || AppError:
+    fail ReadError.Invalid
+
+def recover(count Int) -> Int || ReadError:
+    value := read(count) || match failure:
+        ReadError.Missing: 42
+        _: fail failure
+    return value
+
+def text(ok Bool) -> Str || Str:
+    if ok:
+        return "ok"
+    fail "error"
+
+def main():
+    first := load(0) || match:
+        AppError.ReadError(_): 15
+        AppError.Other: 2
+    converted := convert() || match:
+        AppError.ReadError(_): 15
+        _: 0
+    second := recover(0) || 0
+    third := recover(-1) || 3
+    fourth := load(7) || 0
+    good := text(true) || "bad"
+    bad := text(false) || match:
+        "error": "fallback"
+        _: "wrong"
+    print(first, converted, second, third, fourth, good, bad)
+"#;
+    for prod in [false, true] {
+        let (ok, out, err) = run_hl("split_returns", source, prod);
+        assert!(ok, "{err}");
+        assert_eq!(out.trim(), "15 15 42 3 7 ok fallback");
+    }
+}
+
+#[test]
+fn split_returns_reject_ambiguous_or_invalid_exits() {
+    for (tag, signature, body, expected) in [
+        ("plain", "Int", "fail 1", "-> Wert || Fehler"),
+        ("optional", "Int?", "fail 1", "-> Wert || Fehler"),
+        (
+            "double",
+            "Int || Str || Int",
+            "return 1",
+            "genau ein Fehlertyp",
+        ),
+        (
+            "union",
+            "Int || Str | Int",
+            "return 1",
+            "genau ein Fehlertyp",
+        ),
+        (
+            "explicit",
+            "Int || Str",
+            "return Err(\"error\")",
+            "fail fehler",
+        ),
+        ("wrapped", "Int || Str", "return Ok(1)", "return wert"),
+        ("wrong_ok", "Int || Str", "return \"oops\"", "Int"),
+        ("wrong_err", "Int || Str", "fail 42", "Str"),
+        ("missing", "Int || Str", "fail", "Fehlerwert"),
+    ] {
+        let src = format!(
+            "def checked() -> {signature}:\n    {body}\n\ndef main():\n    _ := checked()\n"
+        );
+        let err = expect_compile_err(tag, &src);
+        assert!(err.contains(expected), "{tag}: {err}");
+    }
+}
+
+#[test]
+fn split_returns_require_explicit_propagation() {
+    let source = r#"
+def read() -> Int || Str:
+    fail "missing"
+
+def forward() -> Int || Str:
+    return read()
+
+def main():
+    _ := forward()
+"#;
+    let err = expect_compile_err("split_forward", source);
+    assert!(err.contains("return aufruf()?"), "{err}");
+}
+
+#[test]
+fn split_returns_nested_results_and_legacy_calls() {
+    let source = r#"
+def inner_error() -> Result[Int, Str]:
+    return Err("inner")
+
+def fallback() -> Int || Str:
+    return 22
+
+def outer(ok Bool) -> Result[Int, Str] || Str:
+    if ok:
+        return inner_error()
+    fail "outer"
+
+def save() -> None || Str:
+    return None
+
+def main():
+    save() || None
+    good := outer(true) || fallback()
+    bad := outer(false) || fallback()
+    inner := good || 1
+    other := bad || 2
+    print(inner, other)
+"#;
+    let (ok, out, err) = run_hl("split_nested", source, false);
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "1 22");
 }
 
 #[test]
@@ -260,7 +464,7 @@ def load_or_recover(code Int) -> Result[Str, IoErr]:
 def scan_loop() -> Int:
     total := 0
     for index_i in 0..5:
-        val := load(index_i) || match fail:
+        val := load(index_i) || match failure:
             IoErr.NotFound(_): continue
             IoErr.PermissionDenied(_): "skip_ok"
             IoErr.DiskFull: break
@@ -289,10 +493,7 @@ def main():
         "stdout:\n{stdout}"
     );
 
-    // Exhaustiveness error in `|| match err:`
-    let e_exh = expect_compile_err(
-        "or_match_non_exhaustive",
-        r#"
+    let incomplete = r#"
 type IoErr one:
     NotFound
     DiskFull
@@ -304,9 +505,14 @@ def main():
     coord_x := load() || match err:
         IoErr.NotFound: "leer"
     print(coord_x)
-"#,
-    );
-    assert!(e_exh.contains("IoErr.DiskFull"), "got:\n{e_exh}");
+"#;
+    for src in [
+        incomplete.to_owned(),
+        incomplete.replace("match err:", "match:"),
+    ] {
+        let err = expect_compile_err("or_match_non_exhaustive", &src);
+        assert!(err.contains("IoErr.DiskFull"), "got:\n{err}");
+    }
 }
 
 #[test]

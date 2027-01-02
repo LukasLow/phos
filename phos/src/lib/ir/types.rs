@@ -51,7 +51,7 @@ pub struct ModuleTypeInfo {
     pub mod_name: String,
     pub const_types: HashMap<String, TypeExpr>,
     pub zero_constants: HashSet<String>,
-    pub rational_constants: HashMap<String, WideLiteral>,
+    pub fractional_constants: HashMap<String, WideLiteral>,
     /// Numeric literals without a declared type, including their original decimal digits.
     pub untyped_numbers: HashMap<String, UntypedNumber>,
     pub defined_types: HashMap<String, TypeKindInfo>,

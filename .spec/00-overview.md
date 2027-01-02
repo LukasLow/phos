@@ -101,6 +101,7 @@ Abschnitte gehören noch nicht zum Sprachumfang.
 | `modul:name` | Name aus einem gebundenen Modul |
 | `wert.feld`, `Typ.Variante` | Feld, Methode oder Typmitglied |
 | `Int?` | Optionaler Wert |
+| `-> Int \|\| Str` | `return` liefert eine Zahl, `fail` einen Fehlertext |
 | `aufruf()?`, `aufruf() \|\| 0` | Weitergabe und Ersatzwert |
 | `!read`, `!mut`, `!take`, `!copy` | Zugriffsmodi |
 | `@embed("daten.txt")` | Datei beim Übersetzen einbetten |

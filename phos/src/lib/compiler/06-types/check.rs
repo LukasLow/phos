@@ -6,6 +6,8 @@ use crate::span::{PhosError, Span};
 
 pub use crate::types::*;
 
+#[path = "constant_float.rs"]
+mod constant_float;
 #[path = "constant_fraction.rs"]
 mod constant_fraction;
 
@@ -532,6 +534,12 @@ pub fn lowercase_builtin_suggestion(name: &str) -> Option<&'static str> {
         "usize" => Some("Usize"),
         "f32" => Some("F32"),
         "f64" => Some("F64"),
+        "f128" => Some("F128"),
+        "f256" => Some("F256"),
+        "f512" => Some("F512"),
+        "f1024" => Some("F1024"),
+        "f2048" => Some("F2048"),
+        "f4096" => Some("F4096"),
         "list" => Some("List"),
         "map" => Some("Map"),
         _ => None,
@@ -566,7 +574,7 @@ pub fn is_builtin_copy_type_name(name: &str) -> bool {
 pub fn is_builtin_float_type_name(name: &str) -> bool {
     matches!(
         lowercase_builtin_suggestion(name).unwrap_or(name),
-        "Float" | "F32" | "F64"
+        "Float" | "F32" | "F64" | "F128" | "F256" | "F512" | "F1024" | "F2048" | "F4096"
     )
 }
 
@@ -1295,7 +1303,7 @@ struct LocalBinding {
     ty: TypeExpr,
     untyped_number: Option<UntypedNumber>,
     known_zero: bool,
-    rational: Option<WideLiteral>,
+    fractional: Option<WideLiteral>,
 }
 
 struct BodyChecker<'a> {
@@ -1384,7 +1392,7 @@ impl<'a> BodyChecker<'a> {
                     ty: t,
                     untyped_number: None,
                     known_zero: false,
-                    rational: None,
+                    fractional: None,
                 },
             );
         }
@@ -1392,8 +1400,8 @@ impl<'a> BodyChecker<'a> {
 
     fn bind_value(&mut self, name: &str, ty: Option<&TypeExpr>, value: &Expr) {
         let fixed = crate::checker::is_const_name(name);
-        let rational = if fixed {
-            constant_fraction::evaluate(value, |expr| self.rational_constant(expr))
+        let fractional = if fixed {
+            self.fractional_value(value)
         } else {
             None
         };
@@ -1403,7 +1411,7 @@ impl<'a> BodyChecker<'a> {
                 binding.untyped_number = value.number_literal();
             }
             binding.known_zero = crate::data_types_check::zero(value);
-            binding.rational = rational;
+            binding.fractional = fractional;
         }
     }
 
@@ -1867,7 +1875,7 @@ impl<'a> BodyChecker<'a> {
                     && ty
                         .as_ref()
                         .and_then(WideNumberKind::from_type)
-                        .is_some_and(|kind| kind != WideNumberKind::Rational)
+                        .is_some_and(|kind| !kind.fractional())
                 {
                     return Err(PhosError::new(
                         self.hl_file,
@@ -1895,11 +1903,9 @@ impl<'a> BodyChecker<'a> {
                 }
                 Ok(())
             }
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, wrapped, .. } => {
                 if let Some(v) = value {
                     if let Some(ret_ty) = self.current_ret.clone() {
-                        let expected = unwrap_result_ok_type(&ret_ty);
-                        self.rewrite_prefix_free_variant(v, expected);
                         if let Some(width) =
                             crate::data_types_check::declared_integer_width(&ret_ty)
                         {
@@ -1908,16 +1914,16 @@ impl<'a> BodyChecker<'a> {
                         if let Some(collection) = collection_return {
                             self.check_explicit_collection_literal_shift_context(v, collection)?;
                         }
-                        if crate::errors_opt::is_result_type(&ret_ty).is_some()
-                            && crate::errors_opt::is_explicit_ok(v)
-                            && let Expr::Call { args, .. } = v
-                            && let [arg] = args.as_mut_slice()
-                            && WideNumberKind::from_type(expected).is_some()
+                        // A legacy return may construct a success variant named Ok or Err.
+                        // Synthetic wrappers on split exits always belong to Result itself.
+                        if !*wrapped
+                            && let Some((ok, _)) = crate::errors_opt::is_result_type(&ret_ty)
                         {
-                            self.check_expected(&mut arg.value, Some(expected), facts)?;
-                        } else {
-                            self.check_expected(v, Some(expected), facts)?;
+                            self.rewrite_prefix_free_variant(v, ok);
                         }
+                        let (payload, expected) = return_payload(v, &ret_ty, self.hl_file)?;
+                        self.rewrite_prefix_free_variant(payload, expected);
+                        self.check_expected(payload, Some(expected), facts)?;
                     } else {
                         self.check_expr(v, facts)?;
                     }
@@ -2200,7 +2206,9 @@ impl<'a> BodyChecker<'a> {
                 for arm in arms {
                     let mut arm_facts = facts.clone();
                     self.push_scope();
-                    self.bind_var(err_name, err_ty.clone());
+                    if let Some(err_name) = err_name {
+                        self.bind_var(err_name, err_ty.clone());
+                    }
                     self.qualify_pattern(&mut arm.pattern, err_ty.as_ref());
                     self.bind_pattern_vars(&arm.pattern, err_ty.as_ref(), true);
                     self.check_match_body(&mut arm.body, &mut arm_facts, &mut mutated, expected)?;
@@ -3317,17 +3325,18 @@ impl<'a> BodyChecker<'a> {
                     args: vec![],
                     span: sp,
                 }),
-                BinaryOp::Div
-                    if self.wide_kind(left) == Some(WideNumberKind::Rational)
-                        || self.wide_kind(right) == Some(WideNumberKind::Rational) =>
-                {
-                    Some(WideNumberKind::Rational.ty(sp))
-                }
-                BinaryOp::Div => Some(TypeExpr::Named {
-                    path: vec!["Float".to_string()],
-                    args: vec![],
-                    span: sp,
-                }),
+                BinaryOp::Div => self
+                    .wide_kind(left)
+                    .or_else(|| self.wide_kind(right))
+                    .filter(|k| k.fractional())
+                    .map(|kind| kind.ty(sp))
+                    .or_else(|| {
+                        Some(TypeExpr::Named {
+                            path: vec!["Float".to_string()],
+                            args: vec![],
+                            span: sp,
+                        })
+                    }),
                 _ => {
                     let lhs = self.infer_expr_type(left);
                     // A generic call can need the operand width before its argument
@@ -3905,15 +3914,32 @@ impl<'a> BodyChecker<'a> {
     }
 }
 
-fn unwrap_result_ok_type(ty: &TypeExpr) -> &TypeExpr {
-    if let TypeExpr::Named { path, args, .. } = ty
-        && path.len() == 1
-        && path[0] == "Result"
-        && !args.is_empty()
-    {
-        return &args[0];
-    }
-    ty
+fn return_payload<'a, 'b>(
+    value: &'a mut Expr,
+    ret: &'b TypeExpr,
+    file: &str,
+) -> Result<(&'a mut Expr, &'b TypeExpr), PhosError> {
+    let Some((ok, err)) = crate::errors_opt::is_result_type(ret) else {
+        return Ok((value, ret));
+    };
+    let expected = if crate::errors_opt::is_explicit_err(value) {
+        err
+    } else if crate::errors_opt::is_explicit_ok(value) {
+        ok
+    } else {
+        return Ok((value, ok));
+    };
+    let Expr::Call { args, span, .. } = value else {
+        unreachable!()
+    };
+    let [arg] = args.as_mut_slice() else {
+        return Err(PhosError::new(
+            file,
+            *span,
+            "Ok und Err erwarten genau einen Wert.",
+        ));
+    };
+    Ok((&mut arg.value, expected))
 }
 
 fn value_ident(expr: &Expr) -> Option<&str> {

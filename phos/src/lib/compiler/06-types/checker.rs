@@ -1303,7 +1303,9 @@ impl<'a> Checker<'a> {
             } => {
                 self.check_expr(expr)?;
                 self.push_scope();
-                self.bind_implicit(err_name, *span);
+                if let Some(err_name) = err_name {
+                    self.bind_implicit(err_name, *span);
+                }
                 for arm in arms {
                     self.check_match_arm(arm, false)?;
                 }
