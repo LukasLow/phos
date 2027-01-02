@@ -1,0 +1,3 @@
+kind: Changed
+body: Read large benchmark histories in bounded parallel groups with deterministic row and error ordering.
+time: 2027-01-01T11:21:56.351872097+01:00
