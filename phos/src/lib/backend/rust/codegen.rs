@@ -3867,6 +3867,15 @@ impl Codegen {
                 format!("std::collections::BTreeMap::from([{}])", pairs.join(","))
             }
             Expr::Format(p, _) => {
+                // A sole interpolation is already displayed into an owned
+                // String. No other fragment needs to be concatenated.
+                if let [Expr::Str(before, _), value, Expr::Str(after, _)] = p.as_slice()
+                    && before.is_empty()
+                    && after.is_empty()
+                    && !matches!(value, Expr::Str(..))
+                {
+                    return format!("(&{}).phos_show()", self.lower_expr(value));
+                }
                 let parts = p
                     .iter()
                     .map(|v| format!("(&{}).phos_show()", self.lower_expr(v)))
