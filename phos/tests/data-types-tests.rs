@@ -2716,3 +2716,59 @@ def main():
         "Some(1/10) Some(1/5) 1/3 1/10 1/4 7/10\n",
     );
 }
+
+#[test]
+fn short_primitive_list_iteration_borrows_a_stack_array() {
+    let p = Project::new();
+    let source = r#"def mark(number Int) -> Int:
+    print(number)
+    return number
+
+def main():
+    left := 4
+    right := 7
+    total := 0
+    for item in [left, right]:
+        total += item
+    print(total)
+    for eager in [mark(1), mark(2), mark(3)]:
+        print(eager)
+        break
+    numbers := [left, right]
+    for stored in numbers:
+        print(stored)
+    for large in [1, 2, 3, 4, 5, 6, 7, 8, 9]:
+        if large == 9:
+            print(large)
+    for word in ["a", "b"]:
+        print(word)
+    total = 0
+    for single in [3]:
+        total += single
+    for eight in [1, 2, 3, 4, 5, 6, 7, 8]:
+        total += eight
+    for flag in [true, false, true]:
+        if flag:
+            total += 1
+    for value in [1.5, 2.5]:
+        if value > 1.0:
+            total += 1
+    print(total)
+    total = 0
+    for outer in [1, 2]:
+        for inner in [3, 4]:
+            total += outer + inner
+    print(total)
+"#;
+    p.both(source, "11\n1\n2\n3\n1\n4\n7\n9\na\nb\n43\n20\n");
+    for prod in [false, true] {
+        let rust = p.driver.emit_rust(&p.dir.join("main.phos"), prod).unwrap();
+        assert!(rust.contains("for item in ([left, right]).iter()"));
+        assert!(rust.contains("for eager in ([mark(1), mark(2), mark(3)]).iter()"));
+        assert!(rust.contains("for single in ([3]).iter()"));
+        assert!(rust.contains("for eight in ([1, 2, 3, 4, 5, 6, 7, 8]).iter()"));
+        assert!(rust.contains("vec![left, right]"));
+        assert!(rust.contains("vec![1, 2, 3, 4, 5, 6, 7, 8, 9]"));
+        assert!(rust.contains("vec![String::from(\"a\"), String::from(\"b\")]"));
+    }
+}

@@ -2513,7 +2513,26 @@ impl Codegen {
                 span,
                 ..
             } => {
-                let mut it = self.lower_expr(iter);
+                // A short literal of primitive values is only borrowed for
+                // this loop. Emit a bounded stack array instead of a heap Vec.
+                // Keep all other list values on the normal lowering path.
+                let mut it = if let Expr::List(items, _) = iter
+                    && (1..=8).contains(&items.len())
+                    && items.iter().all(|item| {
+                        matches!(
+                            self.infer_expr_type(item),
+                            Some(TypeExpr::Named { path, args, .. })
+                                if path.len() == 1
+                                    && args.is_empty()
+                                    && is_builtin_copy_type_name(&path[0])
+                        )
+                    }) {
+                    let elems: Vec<String> =
+                        items.iter().map(|item| self.lower_expr(item)).collect();
+                    format!("[{}]", elems.join(", "))
+                } else {
+                    self.lower_expr(iter)
+                };
                 let borrowed = !matches!(
                     iter,
                     Expr::Range { .. }

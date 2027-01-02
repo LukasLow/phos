@@ -1,0 +1,3 @@
+kind: Changed
+body: Avoid heap allocation for short primitive list literals directly borrowed by a for loop.
+time: 2027-01-01T11:07:26.305250567+01:00
